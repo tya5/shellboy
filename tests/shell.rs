@@ -544,6 +544,10 @@ async fn stop_after_reaped_natural_exit_does_not_relabel_the_process_as_stopped(
 #[ignore = "isolated owner-death lifeline fixture child"]
 fn lifeline_owner_fixture() {
     use std::io::Write;
+    let fifo = std::env::var("LIFELINE_FIXTURE_INPUT").expect("isolated fixture input");
+    let fifo = fifo.replace('\'', "'\"'\"'");
+    let command =
+        format!("exec 3<'{fifo}'; (IFS= read -r unused <&3) & printf '%s\\n' \"$$\"; wait");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -558,7 +562,7 @@ fn lifeline_owner_fixture() {
                 .spawn(
                     format!("lifeline-{index}"),
                     PathBuf::from("/"),
-                    args("sleep 600 & printf '%s\\n' \"$$\"; wait"),
+                    args(&command),
                     BTreeMap::new(),
                 )
                 .await
@@ -598,6 +602,7 @@ fn lifeline_owner_fixture() {
 #[cfg(unix)]
 #[tokio::test]
 async fn owner_pid_and_owner_group_death_close_independent_lifelines() {
+    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
     use tokio::io::{AsyncBufReadExt, BufReader};
     struct Groups(Vec<i32>);
     impl Drop for Groups {
@@ -611,6 +616,16 @@ async fn owner_pid_and_owner_group_death_close_independent_lifelines() {
     }
     for whole_group in [false, true] {
         let root = tempfile::tempdir().unwrap();
+        // Keep input open in this parent, outside the owner group being killed.
+        let fifo = root.path().join("hold-native-shells");
+        let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let _held_input = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo)
+            .unwrap();
         let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
         command
             .args([
@@ -624,7 +639,8 @@ async fn owner_pid_and_owner_group_death_close_independent_lifelines() {
             .stderr(std::process::Stdio::inherit())
             .kill_on_drop(true)
             .process_group(0)
-            .env("HOME", root.path());
+            .env("HOME", root.path())
+            .env("LIFELINE_FIXTURE_INPUT", &fifo);
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("SHELLBOY_") {
                 command.env_remove(key);

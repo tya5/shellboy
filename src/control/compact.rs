@@ -6,7 +6,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 #[cfg(test)]
 #[derive(Default)]
 pub(super) struct SummaryObservers {
-    admitted: SummaryBoundary,
+    rate_wait: SummaryBoundary,
     settled: SummaryBoundary,
 }
 
@@ -23,7 +23,7 @@ impl SummaryObservers {
         let boundary = if settled {
             &self.settled
         } else {
-            &self.admitted
+            &self.rate_wait
         };
         let (send, receive) = tokio::sync::oneshot::channel();
         assert!(boundary.lock().unwrap().insert(operation, send).is_none());
@@ -207,8 +207,6 @@ impl Control {
                     break;
                 }
             };
-            #[cfg(test)]
-            SummaryObservers::publish(&self.summary_observers.admitted, &operations);
             self.changed(thread);
             let result = if guard.is_none() {
                 Err(ApiError::new(
@@ -218,8 +216,19 @@ impl Control {
             } else if let Err(error) = self.gc.require_capacity().await {
                 Err(error)
             } else {
-                self.perform_compact(thread, args.as_ref(), token.clone(), guard.as_mut())
-                    .await
+                let work =
+                    self.perform_compact(thread, args.as_ref(), token.clone(), guard.as_mut());
+                #[cfg(test)]
+                let work = {
+                    let mut observers = self.summary_observers.rate_wait.lock().unwrap();
+                    let senders = operations
+                        .iter()
+                        .filter_map(|operation| observers.remove(operation))
+                        .collect();
+                    crate::model::request_path::RATE_WAIT_PENDING
+                        .scope(std::cell::RefCell::new(senders), work)
+                };
+                work.await
             };
             let save_failed = result
                 .as_ref()

@@ -542,6 +542,11 @@ pub(crate) trait RequestCaller: Send {
     }
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static RATE_WAIT_PENDING: std::cell::RefCell<Vec<tokio::sync::oneshot::Sender<()>>>;
+}
+
 pub(crate) struct RequestScope<'a> {
     pub database: &'a DbWorker,
     pub client: &'a super::http::HttpModelClient,
@@ -603,6 +608,22 @@ pub(crate) async fn execute_request<C: RequestCaller>(
         let wait = scope
             .client
             .resolve_rate_reservation(reservation, cancel, bypass);
+        #[cfg(test)]
+        let wait = async {
+            tokio::pin!(wait);
+            std::future::poll_fn(|cx| {
+                let polled = std::future::Future::poll(wait.as_mut(), cx);
+                if waited && polled.is_pending() {
+                    let _ = RATE_WAIT_PENDING.try_with(|observers| {
+                        for observer in observers.take() {
+                            let _ = observer.send(());
+                        }
+                    });
+                }
+                polled
+            })
+            .await
+        };
         let rate = if waited {
             let Some(result) = caller.pause(cancel, wait).await else {
                 return Ok(Execution::InputChanged);

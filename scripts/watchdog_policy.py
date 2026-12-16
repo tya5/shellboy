@@ -67,10 +67,11 @@ def module_file(path, name):
             return candidate
     return None
 
-def test_scopes(root):
+def test_scopes(root, module_names=None):
     root = root.resolve()
     files = {p: [(0, len(p.read_text(encoding='utf-8')))] for p in (root / 'tests').rglob('*.rs')}
     external = set()
+    module_names = {} if module_names is None else module_names
     source_roots = [root / 'src', *(root / 'crates').glob('*/src')]
     for p in (p for source in source_roots for p in source.rglob('*.rs')):
         text = p.read_text(encoding='utf-8')
@@ -89,6 +90,7 @@ def test_scopes(root):
                     target = None
                 if target:
                     external.add(target)
+                    module_names[target] = (*file_modules(root, p), *inline_modules(masked, attr.start()), declaration[1])
             # A cfg(test) argument/field ends at its comma or closing paren;
             # it must not accidentally mark the following production function.
             item = re.match(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const)\s+)*(?:fn|mod|impl|struct|enum)\b", rest)
@@ -117,16 +119,33 @@ def test_scopes(root):
             continue
         text = p.read_text(encoding='utf-8')
         files[p] = [(0, len(text))]
-        for m in re.finditer('\\bmod\\s+(\\w+)\\s*;', mask(text)):
+        masked = mask(text)
+        for m in re.finditer('\\bmod\\s+(\\w+)\\s*;', masked):
             target = module_file(p, m[1])
             if target:
                 external.add(target)
+                module_names[target] = (*module_names[p], *inline_modules(masked, m.start()), m[1])
     return files
+
+def file_modules(root, path):
+    parts = path.relative_to(root).parts
+    if parts[0] == 'tests':
+        return (*parts[1:-1], path.stem)
+    source = parts[parts.index('src') + 1:]
+    return (*source[:-1], *((path.stem,) if path.stem not in ('lib', 'main', 'mod') else ()))
+
+
+def inline_modules(masked, position):
+    return tuple(m[1] for m in re.finditer(r'\bmod\s+(\w+)\s*\{', masked) if
+                 m.start() < position < call(None, masked, m.end() - 1)[0])
+
 
 def findings(root):
     root = root.resolve()
     import hashlib
-    for path, spans in sorted(test_scopes(root).items()):
+    module_names = {}
+    scopes = test_scopes(root, module_names)
+    for path, spans in sorted(scopes.items()):
         text = path.read_text(encoding='utf-8')
         masked = mask(text)
         raw_waits = ('timeout', 'timeout_at', 'recv_timeout', 'recv_deadline',
@@ -137,7 +156,7 @@ def findings(root):
         clocks = re.findall(r'\bInstant\s+as\s+(\w+)', masked)
         patterns = {
             'native-absence': r'\bobserve_process_disappearance\b',
-            'raw-timeout': r'\b(?:' + '|'.join((*raw_waits, *aliases)) + r')\s*\(',
+            'raw-timeout': r'\b(?:' + '|'.join((*raw_waits, *aliases)) + r')\b',
             'wall-deadline': r'\bInstant::now\s*\(\s*\)\s*(?:[+<>]|[!=]=)',
             'elapsed-comparison': r'\.elapsed\s*\(\s*\)\s*(?:[<>!=]=?|\.as_(?:millis|secs|micros)\(\)\s*[<>!=])',
         }
@@ -152,7 +171,18 @@ def findings(root):
                     if path.relative_to(root).as_posix() == 'tests/support/watchdog.rs' and re.search(r'\bfn\s*$', masked[:m.start()]):
                         continue
                 elif rule == 'raw-timeout':
-                    end, _ = call(text, masked, masked.index('(', m.start()))
+                    after = masked[m.end():]
+                    if opening := re.match(r'\s*\(', after):
+                        end, _ = call(text, masked, m.end() + opening.end() - 1)
+                    else:
+                        start = masked[:m.start()].rstrip()
+                        # Ignore unrelated fields/bindings named `timeout`.
+                        if not (start.endswith('::') or
+                                (re.search(r'(?<![=!<>])=$', start) and re.match(r'\s*[;,)]', after)) or
+                                re.match(r'\s*(?:::|as\b)', after) or
+                                re.search(r'\buse\b[^;]*$', start)):
+                            continue
+                        end = m.end() - 1
                 else:
                     end = masked.find(';', m.end())
                     if end < 0:
@@ -164,7 +194,10 @@ def findings(root):
                                  and f.end() + opening.start() < m.start() < call(text, masked, f.end() + opening.start())[0]]
                 function = functions[-1][1] if functions else '<module>'
                 signature = function + ':' + re.sub('\\s+', '', masked[m.start():end + 1])
-                fingerprint = function if rule == 'native-absence' and re.match(r'\s*\(', masked[m.end():]) else hashlib.sha256(signature.encode()).hexdigest()
+                fingerprint = hashlib.sha256(signature.encode()).hexdigest()
+                if rule == 'native-absence' and re.match(r'\s*\(', masked[m.end():]) and functions:
+                    modules = module_names.get(path, file_modules(root, path))
+                    fingerprint = '::'.join((*modules, *inline_modules(masked, m.start()), function))
                 yield {'file': path.relative_to(root).as_posix(), 'rule': rule, 'fingerprint': fingerprint, 'line': text.count('\n', 0, m.start()) + 1, 'function': function}
 
 def check(root, allowances):
@@ -175,7 +208,7 @@ def check(root, allowances):
     for v in allowances:
         if not v.get('reason', '').strip():
             raise ValueError('allowance must give a reason')
-        if v['rule'] == 'native-absence' and (v['count'] != 1 or not re.fullmatch(r'tests/[a-z][a-z0-9_]*\.rs', v['file']) or not re.fullmatch(r'[a-z][a-z0-9_]*', v['fingerprint']) or '/issues/701' not in v['reason']):
+        if v['rule'] == 'native-absence' and (v['count'] != 1 or not re.fullmatch(r'(?:tests|src)/(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.rs', v['file']) or not re.fullmatch(r'[a-z][a-z0-9_]*(?:::[a-z][a-z0-9_]*)+', v['fingerprint']) or '/issues/701' not in v['reason']):
             raise ValueError('expected an exact single-use #701 test name')
         key = (v['file'], v['rule'], v['fingerprint'])
         if key in allowed:
