@@ -425,13 +425,15 @@ When the person reviews a deck, workbook or page, show it in the reply instead o
 ![Slide 4](review/deck-v2/slide-04.png)
 ```
 
-Windows, PowerPoint through PowerShell COM. Use absolute paths. `Presentation.Export` writes one PNG per slide into a folder (named `Slide1.PNG`, `Slide2.PNG`, ...); `Slide.Export` writes one file.
+Windows, PowerPoint through PowerShell COM. Use absolute paths. Export each slide with `Slide.Export` and your own file names. `Presentation.Export` also writes one file per slide, but PowerPoint chooses those names, and they can depend on the Office language.
 
 ```powershell
 $app = New-Object -ComObject PowerPoint.Application
 $pres = $app.Presentations.Open("C:\work\deck-v2.pptx", -1, 0, 0)  # ReadOnly, Untitled, WithWindow = false
-$pres.Export("C:\work\review\deck-v2", "PNG", 1280, 720)
-$pres.Slides.Item(3).Export("C:\work\review\deck-v2\slide-03.png", "PNG", 1280, 720)
+New-Item -ItemType Directory -Force "C:\work\review\deck-v2" | Out-Null
+foreach ($slide in $pres.Slides) {
+  $slide.Export(("C:\work\review\deck-v2\slide-{0:D2}.png" -f $slide.SlideIndex), "PNG", 1280, 720)
+}
 $pres.Close(); $app.Quit()
 ```
 
@@ -451,7 +453,7 @@ soffice --headless --convert-to pdf --outdir review deck-v2.pptx
 mkdir -p review/deck-v2 && pdftoppm -png -r 80 review/deck-v2.pdf review/deck-v2/slide
 ```
 
-`pdftoppm` pads the page number to the width of the page count (`slide-03.png` for a 12-page file), so list the folder before you write the image paths. These commands follow the vendors' documentation and are untested here: the PowerPoint and Excel COM examples on Windows, and the LibreOffice and Poppler pair against a real deck. Check that the output files exist before you link them. On Windows without Office, `soffice` may be an option.
+`pdftoppm` pads the page number to the width of the page count (`slide-03.png` for a 12-page file), so list the folder before you write the image paths. These commands are untested: the PowerPoint and Excel COM examples have not been run on Windows, and the LibreOffice and Poppler pair has not been run against a real deck. Check that the output files exist before you link them. On Windows without Office, `soffice` may be an option.
 
 - **First draft, or when asked:** show every slide.
 - **Revision:** show only the changed slides, labelled with their slide numbers, plus a link to the full deck. A deck can have 20 or more slides; do not repeat the unchanged ones.
