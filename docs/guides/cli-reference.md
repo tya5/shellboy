@@ -1994,8 +1994,10 @@ batch); this is an exact lookup with no cursor, not another discovery page.
 
 `attachment list --thread THREAD [--limit N] [--cursor CURSOR]` discovers saved
 references for one Thread (default 50). `attachment remove --thread THREAD
---attachment ID` removes a reference by ID. See [Outputs discovery](agent-guide.md#discover-artifacts-and-attachments)
-for continuing from a native Outputs window.
+--attachment ID` excludes the attachment from future sends for that Thread.
+It does not delete the saved reference or file. See
+[Outputs discovery](agent-guide.md#discover-artifacts-and-attachments) for
+continuing from a native Outputs window.
 
 ### Next actions for shell, attachment and search failures
 
