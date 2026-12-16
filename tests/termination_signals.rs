@@ -86,22 +86,50 @@ async fn endpoint_removed(path: &Path, trigger: impl FnOnce()) {
     // Wait in the OS with the existing watchdog budget. On Darwin a kqueue
     // cannot be nested inside the reactor's kqueue.
     let waiter = tokio::task::spawn_blocking(move || {
-        let mut poll = libc::pollfd {
-            fd: fd.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        };
         let deadline = crate::test_watchdog::deadline::Deadline::new("listener withdraws locator");
         loop {
             let left = deadline.at().saturating_duration_since(Instant::now());
-            let result = unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32) };
+            #[cfg(target_os = "linux")]
+            let result = {
+                let mut poll = libc::pollfd {
+                    fd: fd.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let result = unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32) };
+                if result == 1 {
+                    assert_ne!(poll.revents & libc::POLLIN, 0);
+                }
+                result
+            };
+            #[cfg(target_os = "macos")]
+            let result = {
+                let bound = libc::timespec {
+                    tv_sec: left.as_secs() as _,
+                    tv_nsec: left.subsec_nanos() as _,
+                };
+                let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
+                let result = unsafe {
+                    libc::kevent(
+                        fd.as_raw_fd(),
+                        std::ptr::null(),
+                        0,
+                        event.as_mut_ptr(),
+                        1,
+                        &bound,
+                    )
+                };
+                if result == 1 {
+                    assert_ne!(unsafe { event.assume_init() }.fflags & libc::NOTE_DELETE, 0);
+                }
+                result
+            };
             if result < 0
                 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
             {
                 continue;
             }
             assert_eq!(result, 1, "listener never withdrew its locator");
-            assert_ne!(poll.revents & libc::POLLIN, 0);
             break;
         }
     });
