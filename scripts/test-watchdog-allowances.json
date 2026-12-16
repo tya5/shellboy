@@ -10,7 +10,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "c995a8491dab41c290332932bbba54d5724cdf00c91847d335680253feb7ef1f",
+    "fingerprint": "f41404216c5d78e7b3007e2d188068e995eba3699229917308703a71d01f8294",
     "function": "sequence_metadata_overflow_schedules_one_resync_and_retires_old_generation",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -18,7 +18,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "8200476e3984ffaec724ef10d5a7e5ecb52edbbe8d026fd63daaa888289c428e",
+    "fingerprint": "58d82b740446828dcf1b72d782e579ce64eb9d255d189348b7e9ee00df636631",
     "function": "sequence_metadata_overflow_schedules_one_resync_and_retires_old_generation",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -26,7 +26,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "7f5cca751e8e68c008bf4ed54efff6989621b92575b97d2b9d6ca045ba3dfe23",
+    "fingerprint": "ec500577e0b0e9f4c4a9608de2a28928294cd71f9fbf528da9844598dd75fdb5",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -34,7 +34,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "bb6cd2f1ce9791d594d548a88b419799bbedc8211679ea658ee7eec4fc2003b9",
+    "fingerprint": "8912ee51a9e994d045baa1626a6e1eabdba87c80037f5fcd006b885c9927d171",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -42,7 +42,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "fcd5a56afee8a3be69484574763e0a8d69640b6868707f135e685e364b85201e",
+    "fingerprint": "abb27ee4d96ef315f7f5005981aa1ebff5c8aab57e6e6f12476f5c18ba7dbf1a",
     "function": "actual_ui_filter_covered_before_deadline_resumes_one_latest_page_request",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
@@ -50,7 +50,7 @@
   {
     "file": "crates/shellboy-tui/src/ui/threads.rs",
     "rule": "wall-deadline",
-    "fingerprint": "ae9954e133ecafec10167cb6e88fe7390477c9bfd3f22926a8cb1c05795afa10",
+    "fingerprint": "c35137b634bb1ab6dff0e89972175325672a3441c7e4f3432382d60760616537",
     "function": "covered_pagination_retries_same_cursor_once_unless_success_was_already_accepted",
     "count": 1,
     "reason": "Pure supplied UI clock sample passed to take_filter_request/take_deferred_actions_at; fixed future offsets exercise debounce/coverage semantics without sleep, elapsed comparison or a real-time success deadline."
