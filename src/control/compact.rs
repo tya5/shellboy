@@ -51,6 +51,11 @@ impl SummaryObservers {
     }
 }
 
+pub(super) struct QueueTask {
+    pub(super) token: CancellationToken,
+    enqueued: bool,
+}
+
 struct CompactBatch {
     operations: Vec<String>,
     edit: Option<ContextEditArgs>,
@@ -157,17 +162,35 @@ impl Control {
                 return;
             }
             let mut tasks = control.compact_tasks.lock().await;
-            if tasks.contains_key(&thread) {
+            if let Some(task) = tasks.get_mut(&thread) {
+                task.enqueued = true;
                 return;
             }
             let token = control.stop.child_token();
-            tasks.insert(thread.clone(), token.clone());
+            tasks.insert(
+                thread.clone(),
+                QueueTask {
+                    token: token.clone(),
+                    enqueued: false,
+                },
+            );
             drop(tasks);
             tokio::spawn(async move {
-                control.clone().run_compact_queue(&thread, token).await;
-                control.compact_tasks.lock().await.remove(&thread);
+                let aborted = control.clone().run_compact_queue(&thread, token).await;
+                let enqueued = control
+                    .compact_tasks
+                    .lock()
+                    .await
+                    .remove(&thread)
+                    .is_some_and(|task| task.enqueued);
                 control.changed(&thread);
                 if !control.stop.is_cancelled() {
+                    if aborted {
+                        if enqueued {
+                            control.queue_compact(thread).await;
+                        }
+                        return;
+                    }
                     let key = CompactionKeys::new(&thread).pending();
                     if matches!(
                         control
@@ -190,12 +213,16 @@ impl Control {
         })
     }
 
-    async fn run_compact_queue(self: Arc<Self>, thread: &str, token: CancellationToken) {
+    // True for an aborted take, which must not use the normal drain handoff.
+    async fn run_compact_queue(self: Arc<Self>, thread: &str, token: CancellationToken) -> bool {
         let boundary = self.boundary(thread).await;
         loop {
             let guard = tokio::select! {biased; _=token.cancelled()=>None, guard=boundary.lock()=>Some(guard)};
             let mut guard =
                 guard.map(|guard| crate::compaction::boundary::Boundary::new(&boundary, guard));
+            if let Some(task) = self.compact_tasks.lock().await.get_mut(thread) {
+                task.enqueued = false;
+            }
             let target = thread.to_owned();
             let next = self
                 .store
@@ -213,6 +240,13 @@ impl Control {
             } = match next {
                 Ok(Some(next)) => next,
                 Ok(None) => break,
+                Err(error) if error.is_operation_scoped() => {
+                    self.diagnostics.record_storage_error(
+                        crate::diagnostics::DiagnosticEvent::CompactionTakeFailed,
+                        error.sqlite_primary_code(),
+                    );
+                    return true;
+                }
                 Err(error) => {
                     self.fail_storage(error.sqlite_primary_code()).await;
                     break;
@@ -284,6 +318,7 @@ impl Control {
             // A cancelled queue still consumes all pending intents as failed.
             // It must not respawn them under a fresh token after a Run stop.
         }
+        false
     }
 
     async fn perform_compact(

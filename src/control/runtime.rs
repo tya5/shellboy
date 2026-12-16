@@ -397,7 +397,11 @@ impl Control {
                                 operation.observation_cancel = ObservationCancel::Ended;
                             }
                             if let Err(error) = &result
-                                && error.is_storage_failure()
+                                && error.requires_storage_stop()
+                                && !(observes
+                                    && crate::storage::is_operation_scoped_sqlite(
+                                        error.sqlite_primary_code(),
+                                    ))
                             {
                                 control.fail_storage(error.sqlite_primary_code()).await;
                             }
@@ -413,6 +417,9 @@ impl Control {
                                 .finalize_runtime(operation_id.clone(), result.clone())
                                 .await
                             {
+                                Ok(()) if observes => {
+                                    result.map_err(ApiError::scope_storage_operation)
+                                }
                                 Ok(()) => result,
                                 Err(error) => {
                                     if error.is_storage_failure() {
@@ -425,7 +432,7 @@ impl Control {
                     }
                 };
                 if let Err(error) = &result
-                    && error.is_storage_failure()
+                    && error.requires_storage_stop()
                 {
                     control.fail_storage(error.sqlite_primary_code()).await;
                 }
@@ -534,7 +541,9 @@ impl Control {
         match thread {
             Ok(thread) => Settlement(thread.into_iter().collect()),
             Err(error) => {
-                if error.is_storage_failure() {
+                if error.requires_storage_stop()
+                    && !crate::storage::is_operation_scoped_sqlite(error.sqlite_primary_code())
+                {
                     self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 Settlement(Vec::new())

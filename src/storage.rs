@@ -122,6 +122,8 @@ pub enum StorageError {
     Configuration(String),
     #[error("Storage observation cancelled")]
     ObservationCancelled,
+    #[error("writer transaction cleanup failed: {0}")]
+    CleanupRollback(rusqlite::Error),
     #[error("database worker has shut down")]
     Closed,
     #[error("database worker queue is full; operation was not accepted")]
@@ -147,10 +149,17 @@ impl From<crate::protocol::ApiError> for StorageError {
 impl StorageError {
     pub(crate) fn sqlite_primary_code(&self) -> Option<i32> {
         match self {
-            Self::Sqlite(error) => sqlite_primary_code(error).map(|code| i32::from(code.get())),
+            Self::Sqlite(error) | Self::CleanupRollback(error) => {
+                sqlite_primary_code(error).map(|code| i32::from(code.get()))
+            }
             Self::Operation(error) => error.sqlite_primary_code(),
             _ => None,
         }
+    }
+
+    pub(crate) fn is_operation_scoped(&self) -> bool {
+        !matches!(self, Self::CleanupRollback(_))
+            && is_operation_scoped_sqlite(self.sqlite_primary_code())
     }
 
     /// Preserve domain failures across DB work without turning them into fatal
@@ -171,6 +180,15 @@ impl StorageError {
                 .hint("Check storage capacity and permissions; existing data was preserved"),
         }
     }
+}
+
+/// The caller must establish that no admitted effect is unresolved before using this.
+pub(crate) fn is_operation_scoped_sqlite(code: Option<i32>) -> bool {
+    use rusqlite::ffi::{SQLITE_BUSY, SQLITE_FULL, SQLITE_INTERRUPT, SQLITE_LOCKED};
+    matches!(
+        code,
+        Some(SQLITE_FULL | SQLITE_BUSY | SQLITE_LOCKED | SQLITE_INTERRUPT)
+    )
 }
 
 /// Common classification for genuine source-store failures; callers retain
@@ -228,7 +246,8 @@ impl ObservationInterrupt {
     }
 
     fn classify(&self, error: StorageError) -> StorageError {
-        let interrupted = error.sqlite_primary_code() == Some(rusqlite::ffi::SQLITE_INTERRUPT);
+        let interrupted = !matches!(error, StorageError::CleanupRollback(_))
+            && error.sqlite_primary_code() == Some(rusqlite::ffi::SQLITE_INTERRUPT);
         if interrupted && self.fired.swap(false, Ordering::Relaxed) {
             StorageError::ObservationCancelled
         } else {
@@ -304,6 +323,7 @@ struct JobOutcome {
     steps: u64,
     deferred: bool,
     background: bool,
+    cleanup_failed: bool,
 }
 
 type Job = Box<
@@ -496,7 +516,18 @@ pub(crate) struct InspectionProgressProbe {
     pub interrupted: Option<oneshot::Sender<()>>,
 }
 
+#[cfg(test)]
+type InjectedSqliteErrors = Arc<Mutex<HashMap<&'static str, i32>>>;
+
+#[cfg(test)]
+thread_local! {
+    static INJECTED_SQLITE_ERROR: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
 struct Shared {
+    #[cfg(test)]
+    injected_sqlite_errors: InjectedSqliteErrors,
+    cleanup_failed: tokio_util::sync::CancellationToken,
     diagnostic_clock: DiagnosticClock,
     wait_wakes: crate::control::wait::wakes::Wakes,
     path: PathBuf,
@@ -932,10 +963,16 @@ impl DbWorker {
         #[cfg(test)]
         let background_steps = Arc::new(Mutex::new(Vec::new()));
         let diagnostic_clock = DiagnosticClock::default();
+        let cleanup_failed = tokio_util::sync::CancellationToken::new();
+        #[cfg(test)]
+        let injected_sqlite_errors = InjectedSqliteErrors::default();
         let worker = WorkerState {
             quiet_time: Duration::from_millis(quiet_time_ms.get().into()),
             #[cfg(any(test, feature = "quiet-test-support"))]
             manual_quiet,
+            #[cfg(test)]
+            injected_sqlite_errors: injected_sqlite_errors.clone(),
+            cleanup_failed: cleanup_failed.clone(),
             diagnostic_clock: diagnostic_clock.clone(),
             diagnostics: diagnostics.clone(),
             foreground_waiting: foreground_waiting.clone(),
@@ -973,6 +1010,9 @@ impl DbWorker {
         }
         Ok(Self {
             shared: Arc::new(Shared {
+                #[cfg(test)]
+                injected_sqlite_errors,
+                cleanup_failed,
                 diagnostic_clock,
                 wait_wakes: Default::default(),
                 path: stored_path,
@@ -1255,6 +1295,22 @@ impl DbWorker {
     }
 
     /// The owner observes the worker without acquiring a request slot or polling.
+    #[cfg(test)]
+    pub(crate) fn inject_sqlite_error_once(&self, job: &'static str, code: i32) {
+        assert!(
+            self.shared
+                .injected_sqlite_errors
+                .lock()
+                .unwrap()
+                .insert(job, code)
+                .is_none()
+        );
+    }
+
+    pub(crate) async fn observe_cleanup_failure(&self) {
+        self.shared.cleanup_failed.cancelled().await;
+    }
+
     pub(crate) async fn observe_slow_jobs(&self) {
         let mut activity = self.subscribe_activity();
         loop {
@@ -1720,14 +1776,16 @@ impl BackgroundRequester {
     }
 }
 
-fn finish_transaction<T>(connection: &Connection, result: &mut Result<T, StorageError>) {
+fn finish_transaction<T>(connection: &Connection, result: &mut Result<T, StorageError>) -> bool {
     if !connection.is_autocommit() {
         if let Err(error) = connection.execute_batch("ROLLBACK") {
-            *result = Err(error.into());
+            *result = Err(StorageError::CleanupRollback(error));
+            return true;
         } else if result.is_ok() {
             *result = Err(StorageError::UncommittedTransaction);
         }
     }
+    false
 }
 
 fn make_gc_capture_job<F, L, Fut>(
@@ -1762,7 +1820,7 @@ where
         let mut result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(db, &stage)))
                 .unwrap_or(Err(StorageError::JobPanicked));
-        finish_transaction(db, &mut result);
+        let cleanup_failed = finish_transaction(db, &mut result);
         let result = result.and_then(|capture| match capture {
             crate::compaction::GcCaptureOutcome::NoTarget => Ok(GcCaptureAdmission::NoTarget),
             crate::compaction::GcCaptureOutcome::Cancelled => Ok(GcCaptureAdmission::Cancelled),
@@ -1772,7 +1830,10 @@ where
                 .map_err(|message| StorageError::InvalidInput(message.into())),
         });
         let _ = sender.send(result.map(GcCaptureReply::Finished));
-        JobOutcome::default()
+        JobOutcome {
+            cleanup_failed,
+            ..JobOutcome::default()
+        }
     });
     (
         Command::Run {
@@ -1810,9 +1871,13 @@ fn make_gc_completion_job(
             None
         };
         let completion = Ok(coordinator.complete_job(id, result));
-        let result = write.unwrap_or(Ok(())).and(completion);
+        let mut result = write.unwrap_or(Ok(())).and(completion);
+        let cleanup_failed = finish_transaction(db, &mut result);
         let _ = sender.send(result);
-        JobOutcome::default()
+        JobOutcome {
+            cleanup_failed,
+            ..JobOutcome::default()
+        }
     });
     (
         Command::Run {
@@ -1848,10 +1913,13 @@ where
             Ok(value)
         }))
         .unwrap_or(Err(StorageError::JobPanicked));
-        finish_transaction(db, &mut result);
+        let cleanup_failed = finish_transaction(db, &mut result);
         drop(guard);
         let _ = sender.send(result);
-        JobOutcome::default()
+        JobOutcome {
+            cleanup_failed,
+            ..JobOutcome::default()
+        }
     });
     (
         Command::Run {
@@ -1893,6 +1961,12 @@ where
             )
             .is_ok();
         let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            #[cfg(test)]
+            if let Some(code) = INJECTED_SQLITE_ERROR.take() {
+                return Err(
+                    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None).into(),
+                );
+            }
             operation(connection)
         })) {
             Ok(result) => result,
@@ -1901,9 +1975,12 @@ where
         if installed {
             let _ = connection.progress_handler(0, None::<fn() -> bool>);
         }
-        finish_transaction(connection, &mut result);
+        let cleanup_failed = finish_transaction(connection, &mut result);
         let _ = sender.send(result);
-        JobOutcome::default()
+        JobOutcome {
+            cleanup_failed,
+            ..JobOutcome::default()
+        }
     });
     (
         Command::Run {
@@ -2012,8 +2089,8 @@ where
             // Remove both hooks before the cleanup ROLLBACK so it cannot be interrupted.
             let _ = connection.progress_handler(0, None::<fn() -> bool>);
             let _ = connection.commit_hook(None::<fn() -> bool>);
-            finish_transaction(connection, &mut result);
-            let deferred = budget.hit.load(Ordering::Acquire);
+            let cleanup_failed = finish_transaction(connection, &mut result);
+            let deferred = !cleanup_failed && budget.hit.load(Ordering::Acquire);
             let steps = budget.ticks.load(Ordering::Acquire) * PROGRESS_GRANULARITY;
             let reply = if deferred {
                 Ok(Background::Deferred)
@@ -2025,6 +2102,7 @@ where
                 steps,
                 deferred,
                 background: true,
+                cleanup_failed,
             }
         },
     );
@@ -2079,6 +2157,9 @@ struct WorkerState {
     quiet_time: Duration,
     #[cfg(any(test, feature = "quiet-test-support"))]
     manual_quiet: bool,
+    #[cfg(test)]
+    injected_sqlite_errors: InjectedSqliteErrors,
+    cleanup_failed: tokio_util::sync::CancellationToken,
     diagnostic_clock: DiagnosticClock,
     diagnostics: Arc<Mutex<Option<crate::diagnostics::Diagnostics>>>,
     foreground_waiting: Arc<AtomicUsize>,
@@ -2340,12 +2421,25 @@ fn run_worker(
                     active.backtrace = Some(slow_backtrace.clone());
                     active.requester = requester;
                 }
+                #[cfg(test)]
+                INJECTED_SQLITE_ERROR
+                    .set(state.injected_sqlite_errors.lock().unwrap().remove(kind));
                 let outcome = job(
                     observation.connection(),
                     &state.foreground_waiting,
                     slow_backtrace.clone(),
                     &mut state.gc_coordinator,
                 );
+                #[cfg(test)]
+                assert!(
+                    INJECTED_SQLITE_ERROR.take().is_none(),
+                    "job does not accept injected SQLite errors: {kind}"
+                );
+                if outcome.cleanup_failed {
+                    state.cleanup_failed.cancel();
+                    // Queued jobs must never run on a connection with an unresolved transaction.
+                    break;
+                }
                 let counters = observation
                     .available()
                     .then(|| observation.counters())
@@ -2438,12 +2532,19 @@ fn run_worker(
             checkpoint_on_quiet(&connection, &state, &mut quiet_at, &mut observed_changes);
         }
     }
-    // All accepted commands have completed. Admission is closed, so any producer
+    drop(lanes.foreground);
+    drop(lanes.background);
+    // Under normal shutdown all accepted commands have completed. Admission is closed, so any producer
     // not yet admitted to a writer command observes Closed and exits; join it here
     // before SQLite closes. Commands admitted before shutdown were drained above.
     if !lanes.runtime.block_on(state.gc_coordinator.shutdown()) {
         return Err(StorageError::Worker(
             "GC producer shutdown did not acknowledge retirement".into(),
+        ));
+    }
+    if state.cleanup_failed.is_cancelled() {
+        return Err(StorageError::Worker(
+            "writer stopped after failed transaction cleanup".into(),
         ));
     }
     // A concurrent reader may keep an older snapshot, preventing truncation.

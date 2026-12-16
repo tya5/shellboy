@@ -82,7 +82,7 @@ impl Control {
             })?;
         let outcome = self.live.admit_turn_interrupt(self, &thread, &turn).await;
         if let Err(error) = &outcome
-            && error.is_storage_failure()
+            && error.requires_storage_stop()
         {
             self.fail_storage(error.sqlite_primary_code()).await;
         }
@@ -151,7 +151,7 @@ pub(super) async fn admit_locked(
                 state:crate::protocol::TurnInterruptState::InterruptRequested,
                 interrupt_requested_at:at,
             }))
-        }).await.map_err(storage_error);
+        }).await.map_err(|error| storage_error(error).scope_storage_operation());
     if let Ok(result) = &outcome
         && (result["requested"] == true || result["already_requested"] == true)
     {

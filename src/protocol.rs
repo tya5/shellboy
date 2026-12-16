@@ -99,6 +99,10 @@ pub struct ApiError {
     #[serde(skip)]
     #[schemars(skip)]
     pub(crate) sqlite_primary_code: Option<std::num::NonZeroU8>,
+    // Set only at the boundary that proves no effect is unresolved.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) storage_operation_scoped: bool,
     // In-memory capability only: provider JSON and persisted errors cannot mint it.
     #[serde(skip)]
     #[schemars(skip)]
@@ -109,7 +113,17 @@ impl ApiError {
         self.sqlite_primary_code.map(|code| i32::from(code.get()))
     }
 
-    /// Only source-store failure closes admission and stops owned resources.
+    pub(crate) fn scope_storage_operation(mut self) -> Self {
+        self.storage_operation_scoped =
+            crate::storage::is_operation_scoped_sqlite(self.sqlite_primary_code());
+        self
+    }
+
+    pub(crate) fn requires_storage_stop(&self) -> bool {
+        self.is_storage_failure() && !self.storage_operation_scoped
+    }
+
+    /// Whether the failure originated at the source store.
     pub fn is_storage_failure(&self) -> bool {
         self.code == ErrorCode::SaveFailed
     }
@@ -122,6 +136,7 @@ impl ApiError {
             details: None,
             compaction_cause: None,
             sqlite_primary_code: None,
+            storage_operation_scoped: false,
         }
     }
     pub(crate) fn protocol_mismatch(client: u32, owner: u32, may_have_applied: bool) -> Self {
