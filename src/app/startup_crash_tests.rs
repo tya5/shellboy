@@ -43,7 +43,7 @@ async fn startup_crash_child() {
     let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) else {
         return;
     };
-    if crash_selected("vacuum_in_progress") || crash_selected("vacuum_after_dirty_check") {
+    if std::env::var(POINT).is_ok_and(|point| point.starts_with("vacuum_")) {
         crate::storage::vacuum(
             Some(&root.join("config.toml")),
             Some(&root.join("data")),
@@ -60,7 +60,12 @@ async fn startup_crash_child() {
     )
     .await
     .unwrap();
-    if crash_selected("failed_core_shutdown") {
+    if std::env::var(POINT).is_ok_and(|point| point.starts_with("corruption_marker_")) {
+        let control = crate::control::Control::new(&owner, owner.loaded.data_dir.clone());
+        control
+            .fail_storage(Some(rusqlite::ffi::SQLITE_CORRUPT))
+            .await;
+    } else if crash_selected("failed_core_shutdown") {
         let control = crate::control::Control::new(&owner, owner.loaded.data_dir.clone());
         let native = rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR_WRITE),
@@ -103,6 +108,128 @@ fn fixture() -> tempfile::TempDir {
         .unwrap();
     crate::storage::bootstrap_current(&db).unwrap();
     root
+}
+
+#[tokio::test]
+async fn ordinary_unclean_start_skips_whole_check_but_detects_a_marked_check_violation() {
+    for marked in [false, true] {
+        let root = fixture();
+        let data = root.path().join("data");
+        let lock = OwnerLock::acquire(&data).unwrap();
+        lock.finish_session().unwrap();
+        drop(lock);
+        abort_owner(root.path(), "owner_begin_synced").await;
+        let db = Connection::open(data.join("shellboy.db")).unwrap();
+        db.execute_batch("PRAGMA ignore_check_constraints=ON;
+            INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,result_ref_json,created_at)
+            VALUES('corrupt','fixture','{}','hash','failed','malformed','now');").unwrap();
+        if !marked {
+            db.execute("DELETE FROM recovery_dirty_unit", []).unwrap();
+        }
+        drop(db);
+        let result = DataOwner::start(
+            Some(root.path().join("config.toml")),
+            Some(data.clone()),
+            root.path().into(),
+        )
+        .await;
+        if marked {
+            let Err(error) = result else {
+                panic!("marked CHECK violation was admitted")
+            };
+            assert!(
+                error
+                    .message
+                    .contains("dirty-unit verification: CHECK constraint violation")
+            );
+            assert!(error.hint.unwrap().contains("storage check"));
+        } else {
+            result.unwrap().shutdown().await.unwrap();
+            let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+            assert!(!logs.contains("database_quick_check"));
+            assert!(
+                crate::storage::manual_check(
+                    Some(&root.path().join("config.toml")),
+                    Some(&data),
+                    root.path()
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn dropped_table_mark_requires_whole_check_before_admission() {
+    for damaged in [false, true] {
+        let root = fixture();
+        let data = root.path().join("data");
+        let lock = OwnerLock::acquire(&data).unwrap();
+        lock.finish_session().unwrap();
+        drop(lock);
+        abort_owner(root.path(), "owner_begin_synced").await;
+        let db = Connection::open(data.join("shellboy.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE future_retired_table(value TEXT);
+            INSERT INTO recovery_dirty_unit VALUES('bucket','future_retired_table',0,'');
+            DROP TABLE future_retired_table;",
+        )
+        .unwrap();
+        if damaged {
+            // This table represents damage outside the marked scopes. Only
+            // the full-scan fallback can see it.
+            db.execute_batch(
+                "CREATE TABLE unmarked_witness(value INTEGER CHECK(value>0));
+                PRAGMA ignore_check_constraints=ON; INSERT INTO unmarked_witness VALUES(0);",
+            )
+            .unwrap();
+        }
+        drop(db);
+        let result = DataOwner::start(
+            Some(root.path().join("config.toml")),
+            Some(data.clone()),
+            root.path().into(),
+        )
+        .await;
+        if damaged {
+            let Err(error) = result else {
+                panic!("whole check failed to refuse unmarked damage")
+            };
+            assert!(error.message.contains("quick_check"));
+        } else {
+            result.unwrap().shutdown().await.unwrap();
+            let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
+            assert!(logs.contains("database_quick_check"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn marker_write_abort_edges_only_allow_scoped_after_verification() {
+    use super::lock_holder::Mode;
+    for (point, expected) in [
+        ("owner_begin_truncated", StartupRecovery::Full),
+        ("owner_begin_written", StartupRecovery::Full),
+        ("owner_begin_synced", StartupRecovery::Full),
+        ("corruption_marker_truncated", StartupRecovery::Full),
+        ("corruption_marker_written", StartupRecovery::Full),
+        ("corruption_marker_synced", StartupRecovery::Full),
+        ("verified_marker_truncated", StartupRecovery::Full),
+        ("verified_marker_written", StartupRecovery::Scoped),
+        ("verified_marker_synced", StartupRecovery::Scoped),
+        ("clean_marker_truncated", StartupRecovery::Full),
+        ("clean_marker_written", StartupRecovery::Clean),
+        ("clean_marker_synced", StartupRecovery::Clean),
+    ] {
+        let root = fixture();
+        abort_owner(root.path(), point).await;
+        let lock = OwnerLock::acquire(&root.path().join("data")).unwrap();
+        assert_eq!(
+            lock.begin_session(Mode::Serve).unwrap(),
+            expected,
+            "{point}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -175,6 +302,38 @@ async fn interrupted_vacuum_invalidates_clean_marker_and_forces_check() {
     abort_owner(root.path(), "vacuum_in_progress").await;
     assert_ne!(std::fs::read(&marker).unwrap(), clean);
     abort_owner(root.path(), "after_dirty_startup_check").await;
+}
+
+#[tokio::test]
+async fn vacuum_persistence_edges_keep_full_startup_verification() {
+    for point in [
+        "vacuum_initial_checkpoint",
+        "vacuum_rewrite_committed",
+        "vacuum_rewrite_checkpointed",
+        "vacuum_units_retired",
+        "vacuum_retirement_checkpointed",
+        "vacuum_closed",
+    ] {
+        let root = fixture();
+        let data = root.path().join("data");
+        Connection::open(data.join("shellboy.db"))
+            .unwrap()
+            .execute(
+                "INSERT INTO node(rowid,id,kind,created_at) VALUES(512,'bucket','user','now')",
+                [],
+            )
+            .unwrap();
+        let lock = OwnerLock::acquire(&data).unwrap();
+        lock.finish_session().unwrap();
+        drop(lock);
+        abort_owner(root.path(), point).await;
+        let lock = OwnerLock::acquire(&data).unwrap();
+        assert_eq!(
+            lock.begin_session(super::lock_holder::Mode::Serve).unwrap(),
+            StartupRecovery::Full,
+            "{point}"
+        );
+    }
 }
 
 #[tokio::test]

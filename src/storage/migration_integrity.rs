@@ -237,7 +237,9 @@ mod tests {
     fn interrupted_check_stays_pending_across_reopen_at_current_version() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("db");
-        let db = super::super::open_connection(&path, None, None, true).unwrap();
+        let db =
+            super::super::open_connection(&path, None, None, crate::app::StartupRecovery::Clean)
+                .unwrap();
         persist(&db, Check::Full).unwrap();
         let scope = pending(&db).unwrap().unwrap();
         db.progress_handler(1, Some(|| true)).unwrap();
@@ -246,7 +248,9 @@ mod tests {
         assert_eq!(pending(&db).unwrap(), Some(Check::Full));
         drop(db);
         // Simulate a restart after the migration already committed its version.
-        let db = super::super::open_connection(&path, None, None, true).unwrap();
+        let db =
+            super::super::open_connection(&path, None, None, crate::app::StartupRecovery::Clean)
+                .unwrap();
         assert_eq!(pending(&db).unwrap(), None);
     }
 
@@ -304,7 +308,9 @@ mod tests {
             super::super::SCHEMA_VERSION,
         );
         drop(db);
-        let db = super::super::open_connection(&path, None, None, true).unwrap();
+        let db =
+            super::super::open_connection(&path, None, None, crate::app::StartupRecovery::Clean)
+                .unwrap();
         assert!(Check::Full.run(&db).is_err());
         assert_eq!(pending(&db).unwrap(), None);
         // Recreate the persisted checkpoint after the schema commits but before validation clears it.
@@ -319,14 +325,18 @@ mod tests {
         )
         .unwrap();
         drop(db);
-        let error = super::super::open_connection(&path, None, None, true).unwrap_err();
+        let error =
+            super::super::open_connection(&path, None, None, crate::app::StartupRecovery::Clean)
+                .unwrap_err();
         assert!(error.to_string().contains("foreign key violations"));
         let db = Connection::open(&path).unwrap();
         assert_eq!(pending(&db).unwrap(), Some(scope));
         db.execute("DELETE FROM schedule WHERE id='affected'", [])
             .unwrap();
         drop(db);
-        let db = super::super::open_connection(&path, None, None, true).unwrap();
+        let db =
+            super::super::open_connection(&path, None, None, crate::app::StartupRecovery::Clean)
+                .unwrap();
         assert_eq!(pending(&db).unwrap(), None);
         assert!(
             Check::Full.run(&db).is_err(),

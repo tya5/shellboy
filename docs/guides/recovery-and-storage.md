@@ -571,10 +571,10 @@ Actual database/I/O failures still stop startup instead of being treated as a
 recoverable conversation defect.
 
 Per-conversation isolation does not bypass database integrity checks. For example,
-invalid JSON syntax in `turn.recovery_reason_json` violates its database CHECK
-is detected by `quick_check` when it runs after an unclean or unknown shutdown,
-or by `shellboy storage check`. A clean restart does not run that scan and can
-therefore leave pre-existing CHECK violations undetected. Preserve the database
+invalid JSON syntax in `turn.recovery_reason_json` violates its database CHECK.
+Ordinary unclean startup detects it if the row is in a marked unit. A full-scan
+exception or `shellboy storage check` can detect it outside the marked units.
+Clean startup does not scan for this damage. Preserve the database
 and inspect any reported storage/integrity failure; do not treat corruption as a
 successfully isolated conversation defect.
 
@@ -584,12 +584,14 @@ Stop the owner and preserve the original data directory. Copy the entire
 stopped directory, including the SQLite sidecars and managed files, to another
 volume with enough free space. Run `shellboy --data-dir COPY storage check`
 against the copy only, with the matching configuration. Do not run it on the
-original. The command takes the copy's owner lock and runs SQLite `quick_check`
+original. The command takes the copy's owner lock and runs SQLite `integrity_check`
 and `foreign_key_check` without creating or migrating a database. It opens
 SQLite read-write, so SQLite may recover WAL state even though the checks use
 `query_only`.
-Normal startup checks foreign keys after migrations and runs `quick_check` after
-an unclean or unknown previous shutdown; a clean restart skips those scans.
+Normal startup checks foreign keys after migrations. After an ordinary unclean
+stop it checks the recently modified units, not the whole database. Unknown
+recovery metadata, unclean upgrades or VACUUM, and corruption evidence retain
+the whole `quick_check`, which does not verify full index/table agreement.
 A successful check does not prove that every application-level invariant holds.
 
 ## End only a CLI Wait

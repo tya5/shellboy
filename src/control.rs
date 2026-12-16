@@ -256,6 +256,7 @@ pub struct Control {
     stop: CancellationToken,
     diagnostics: crate::diagnostics::Diagnostics,
     storage_failure: OnceLock<Option<i32>>,
+    storage_owner: std::sync::Weak<crate::app::OwnerLock>,
     admission: Arc<request_admission::RequestAdmission>,
     waits: wait::WaitRegistry,
     #[cfg(test)]
@@ -579,6 +580,7 @@ impl Control {
             stop: owner_lifetime,
             diagnostics: owner.diagnostics.clone(),
             storage_failure: OnceLock::new(),
+            storage_owner: Arc::downgrade(&owner.width_cache_guard()),
             admission: request_admission::RequestAdmission::new(changed),
             waits,
             #[cfg(test)]
@@ -1851,6 +1853,12 @@ impl Control {
             .record_database_failure(sqlite_primary_code);
         self.begin_shutdown();
         self.index.cancel();
+        if crate::storage::is_corruption(sqlite_primary_code)
+            && let Some(owner) = self.storage_owner.upgrade()
+            && let Err(error) = owner.persist_recovery_marker(true).await
+        {
+            eprintln!("Could not persist required storage verification: {error}");
+        }
         // A read observer may disappear after recognizing the failure. Retain
         // shell-stop work independently; orderly shutdown later joins collectors
         // and index workers before closing the DB.

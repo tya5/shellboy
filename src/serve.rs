@@ -645,7 +645,9 @@ mod attach_deadline_tests {
             "pid": 1234,
             "command": "shellboy serve",
             "core_version": "0.20.0",
-            "started_at": "2026-12-01 06:14 UTC"
+            "started_at": "2026-12-01 06:14 UTC",
+            "mode": "serve",
+            "verify_required": false
         });
         for completed in [true, false] {
             let (send, receive) = tokio::sync::oneshot::channel();

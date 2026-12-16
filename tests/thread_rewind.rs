@@ -654,7 +654,12 @@ fn dump(db: &Connection) -> String {
         // The executor's request journal (one receipt and its quota counters
         // per request, dry run or not) is bookkeeping about the call, not state
         // of the conversation.
-        if matches!(table.as_str(), "operation_receipt" | "quota_counter") {
+        // Recovery marks can also be retired by the writer's idle checkpoint
+        // between snapshots, independently of the rewind request.
+        if matches!(
+            table.as_str(),
+            "operation_receipt" | "quota_counter" | "recovery_dirty_unit"
+        ) {
             continue;
         }
         let mut statement = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();

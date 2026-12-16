@@ -14,13 +14,16 @@ pub(super) fn retire(db: &Connection) -> Result<usize> {
 }
 
 // Standalone VACUUM can operate on a database that has not been migrated yet.
-pub(super) fn retire_after_vacuum(db: &Connection) -> Result<usize> {
-    let installed: bool = db.query_row(
+pub(super) fn installed(db: &Connection) -> Result<bool> {
+    db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery_dirty_unit')",
         [],
         |r| r.get(0),
-    )?;
-    if installed { retire(db) } else { Ok(0) }
+    )
+}
+
+pub(super) fn retire_after_vacuum(db: &Connection) -> Result<usize> {
+    if installed(db)? { retire(db) } else { Ok(0) }
 }
 
 #[cfg(test)]

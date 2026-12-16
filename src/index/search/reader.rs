@@ -304,6 +304,10 @@ fn refresh_hits(
 mod tests {
     use super::*;
 
+    fn fixture_body_hash() -> String {
+        crate::digest::sha256_hex(b"{}")
+    }
+
     async fn fixture() -> (tempfile::TempDir, DbWorker, Space) {
         let root = tempfile::tempdir().unwrap();
         let worker = DbWorker::open(root.path().join("history.sqlite"))
@@ -313,9 +317,11 @@ mod tests {
             let tx = db.transaction()?;
             let embedding = identity::EmbeddingIdentity { requested_dimensions: None, key:"fixture-key".into(), profile:"fixture".into(), model:"synthetic".into(), query_key:"fixture-query".into() };
             let space = ensure_space(&tx, &embedding, "active", 2)?;
-            tx.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread','/','/a','fixture','synthetic','now'); INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('first','user','now','{}','body'),('second','user','now','{}','body'); INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',0,'first'),('thread',1,'second');")?;
+            tx.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread','/','/a','fixture','synthetic','now');  ")?;
+            tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('first','user','now','{}',?1),('second','user','now','{}',?1)", [fixture_body_hash()])?;
+            tx.execute_batch("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',0,'first'),('thread',1,'second');")?;
             for (ordinal, id) in [(1, "first"), (2, "second")] {
-                let watermark=json!({"witness":{"node_id":id,"revision":0,"body_hash":"body","raw":null}}).to_string();
+                let watermark=json!({"witness":{"node_id":id,"revision":0,"body_hash":fixture_body_hash(),"raw":null}}).to_string();
                 tx.execute("INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state,authorized_watermark)VALUES(?1,?2,?1,0,'canonical','body',0,1,'done',?3)",params![id,space.id,watermark])?;
                 tx.execute(&format!("INSERT INTO {}(rowid,embedding)VALUES(?1,'[0.1,0.2]')",space.table),[ordinal])?;
                 tx.execute("INSERT INTO embedding_chunk(id,job_id,space_id,source_node_id,source_revision,span_start,span_end,content_hash,vec_row_id)VALUES(?1,?1,?2,?1,0,0,1,'body',?3)",params![id,space.id,ordinal])?;
@@ -361,7 +367,7 @@ mod tests {
                 .map(|id| Witness {
                     node_id: (*id).into(),
                     revision: 0,
-                    body_hash: Some("body".into()),
+                    body_hash: Some(fixture_body_hash()),
                     raw: None,
                 })
                 .collect(),
@@ -483,7 +489,7 @@ mod tests {
                 let mut ranked = ranked(&["first", "second"]);
                 let mut span = ranked.hits[0].spans[0].clone(); span.body_kind = "tool_raw".into();
                 ranked.hits[0].spans.push(span);
-                ranked.witnesses.push(Witness { node_id:"first".into(),revision:0,body_hash:Some("body".into()),raw:Some(RawWitness {execution:"shell".into(),generation:0,saved_sequence:1,encoding:"UTF-8".into()}) });
+                ranked.witnesses.push(Witness { node_id:"first".into(),revision:0,body_hash:Some(fixture_body_hash()),raw:Some(RawWitness {execution:"shell".into(),generation:0,saved_sequence:1,encoding:"UTF-8".into()}) });
                 ranked
             };
             assert_eq!(refresh_hits(db,make(),&HistorySearchArgs::default(),&CancellationToken::new()).unwrap().len(),2);
@@ -732,8 +738,10 @@ mod tests {
             let tx = db.transaction()?;
             let embedding = identity::EmbeddingIdentity::configured(&config, identity::profile_key(&config).unwrap());
             let space = ensure_space(&tx, &embedding, "active", 2)?;
-            tx.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread','/','/a','fixture','synthetic','now'); INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('first','user','now','{}','body'); INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',0,'first');")?;
-            let watermark=json!({"witness":{"node_id":"first","revision":0,"body_hash":"body","raw":null}}).to_string();
+            tx.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('thread','/','/a','fixture','synthetic','now');  ")?;
+            tx.execute("INSERT INTO node(id,kind,created_at,payload_json,body_hash)VALUES('first','user','now','{}',?1)", [fixture_body_hash()])?;
+            tx.execute_batch("INSERT INTO thread_path(thread_id,ordinal,node_id)VALUES('thread',0,'first');")?;
+            let watermark=json!({"witness":{"node_id":"first","revision":0,"body_hash":fixture_body_hash(),"raw":null}}).to_string();
             tx.execute("INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state,authorized_watermark)VALUES('first',?1,'first',0,'canonical','body',0,1,'done',?2)", params![space.id,watermark])?;
             tx.execute(&format!("INSERT INTO {}(rowid,embedding)VALUES(1,'[0.1,0.2]')", space.table), [])?;
             tx.execute("INSERT INTO embedding_chunk(id,job_id,space_id,source_node_id,source_revision,span_start,span_end,content_hash,vec_row_id)VALUES('first','first',?1,'first',0,0,1,'body',1)", [&space.id])?;

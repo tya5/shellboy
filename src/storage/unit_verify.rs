@@ -2,6 +2,7 @@
 use super::StorageError;
 use rusqlite::{Connection, ToSql, params};
 
+mod checks;
 mod indexes;
 
 const ROWID_BUCKET_WIDTH: i64 = 256;
@@ -104,6 +105,7 @@ impl Table {
         predicate: &str,
         args: &[&dyn ToSql],
     ) -> Result<(), StorageError> {
+        checks::verify(db, self, access, predicate, args)?;
         verify_foreign_keys(db, &self.name, access, predicate, args)?;
         for index in indexes::Index::read(db, self)? {
             index.verify(db, self, access, predicate, args)?;
@@ -263,7 +265,17 @@ impl Table {
     }
 }
 
-pub(super) fn verify(db: &Connection) -> Result<(), StorageError> {
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Coverage {
+    Scoped,
+    NeedsWholeCheck,
+}
+
+pub(super) fn verify(db: &Connection) -> Result<Coverage, StorageError> {
+    let mut coverage = Coverage::Scoped;
+    let mut table_exists = db.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?1)",
+    )?;
     let mut marks = db.prepare("SELECT kind,scope,bucket,prefix FROM recovery_dirty_unit")?;
     let mut rows = marks.query([])?;
     let mut thread_tables = None;
@@ -295,13 +307,26 @@ pub(super) fn verify(db: &Connection) -> Result<(), StorageError> {
                     }
                 }
             }
-            "bucket" if prefix.is_empty() => Table::read(db, &scope)?.check_bucket(db, bucket)?,
-            "prefix" if bucket == 0 => Table::read(db, &scope)?.check_prefix(db, &prefix)?,
+            "bucket" if !scope.is_empty() && prefix.is_empty() => {
+                rowid_bounds(bucket)?;
+                if table_exists.query_row([&scope], |r| r.get(0))? {
+                    Table::read(db, &scope)?.check_bucket(db, bucket)?;
+                } else {
+                    coverage = Coverage::NeedsWholeCheck;
+                }
+            }
+            "prefix" if !scope.is_empty() && bucket == 0 => {
+                if table_exists.query_row([&scope], |r| r.get(0))? {
+                    Table::read(db, &scope)?.check_prefix(db, &prefix)?;
+                } else {
+                    coverage = Coverage::NeedsWholeCheck;
+                }
+            }
             // No current Core table has an approved whole-table unit.
             _ => return Err(invalid("invalid or unmapped recovery unit")),
         }
     }
-    Ok(())
+    Ok(coverage)
 }
 
 struct ForeignKey {
@@ -485,6 +510,60 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("foreign key mismatch")
+        );
+    }
+
+    #[tokio::test]
+    async fn scoped_verifier_leaves_a_quiet_bucket_out_of_the_next_dirty_window() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("fixture.db");
+        let writer = super::super::DbWorker::open_with_manual_quiet(&path)
+            .await
+            .unwrap();
+        writer
+            .call(|db| {
+                // Inject a hash mismatch in the old window. A real quiet checkpoint
+                // retires its mark; the next write affects only the adjacent bucket.
+                db.execute(
+                    "INSERT INTO node(rowid,id,kind,created_at,payload_json,body_hash)
+                        VALUES(255,'old','user','now','{}','mismatch')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(writer.quiet_test(true).await.is_some());
+        writer
+            .call(|db| {
+                assert!(!super::super::dirty_units::pending(db)?);
+                db.execute(
+                    "INSERT INTO node(rowid,id,kind,created_at,payload_json,body_hash)
+                        VALUES(256,'new','user','now','{}',?1)",
+                    [crate::digest::sha256_hex(b"{}")],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        writer.shutdown().await.unwrap();
+        let db =
+            Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let marks = db
+            .prepare("SELECT bucket FROM recovery_dirty_unit WHERE kind='bucket' AND scope='node'")
+            .unwrap()
+            .query_map([], |row| row.get::<_, i64>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(marks, [1]);
+        verify(&db).unwrap();
+        // Prove the unaffected defect is still present, not repaired by the checkpoint.
+        assert!(
+            verify_node_bucket(&db, 0, 255)
+                .unwrap_err()
+                .to_string()
+                .contains("node body_hash mismatch")
         );
     }
 

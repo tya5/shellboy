@@ -2011,7 +2011,10 @@ including the database sidecars and managed files, to another volume with
 sufficient space. Do not run maintenance against the original.
 
 Run `shellboy --data-dir COPY storage check` on the stopped copy only. SQLite
-opens the copy read-write and may recover WAL state before it runs its checks.
+opens the copy read-write and may recover WAL state before running the full
+`integrity_check` and `foreign_key_check`. Ordinary unclean startup verifies
+recently written units, so a successful restart is not a substitute for this
+manual check.
 Record the findings and any data you could or could not recover. Salvage only
 into a separate new database; do not replay saved operations to reconstruct
 missing data. Verify any candidate and ask the person before adopting it.
