@@ -69,7 +69,6 @@ impl Source {
 #[cfg(all(test, unix))]
 struct ServeFixture {
     grace: CancellationToken,
-    accepted: AtomicBool,
 }
 
 struct Shared {
@@ -108,7 +107,7 @@ impl Shared {
         }
     }
     fn signal(&self, source: Source) {
-        let _ = self
+        let _previous = self
             .state
             .try_update(Ordering::AcqRel, Ordering::Acquire, |old| {
                 let count = old & 3;
@@ -130,9 +129,7 @@ impl Shared {
                 Some(next)
             });
         #[cfg(all(test, unix))]
-        if let Some(fixture) = self.fixture.get()
-            && !fixture.accepted.swap(true, Ordering::Relaxed)
-        {
+        if self.fixture.get().is_some() && _previous.is_ok_and(|old| old & 3 == 0) {
             eprintln!("serve-stop-accepted");
         }
         #[cfg(unix)]
@@ -332,7 +329,6 @@ impl Termination {
                 .fixture
                 .set(ServeFixture {
                     grace: grace.clone(),
-                    accepted: AtomicBool::new(false),
                 })
                 .is_ok()
         );
