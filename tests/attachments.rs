@@ -1604,6 +1604,108 @@ async fn attachment_list_pages_in_selected_order_and_observes_only_page_items() 
 }
 
 #[tokio::test]
+async fn attachment_cursor_survives_append_compaction_and_rewind_without_order_reuse() {
+    use shellboy::{control::db::Store, history, protocol::*};
+
+    let f = Fixture::new(Config::default()).await;
+    let mut original = Vec::new();
+    for index in 0..4 {
+        original.push(f.add(&format!("original-{index}"), b"x").await);
+    }
+    let store = Store::new(
+        f.db.clone(),
+        std::sync::Arc::new(Config::default()),
+        f.path.clone(),
+        "instance-test".into(),
+    );
+    let page = |thread: &str, cursor| {
+        let store = &store;
+        let request = Request::new(
+            uuid::Uuid::new_v4().to_string(),
+            Command::AttachmentList(AttachmentListArgs {
+                attachment_ids: None,
+                thread_id: Some(thread.into()),
+                limit: 2,
+                cursor,
+            }),
+        );
+        async move {
+            serde_json::from_value::<Page<AttachmentDetails>>(
+                store.execute(request, None).await.unwrap().result,
+            )
+            .unwrap()
+        }
+    };
+    let ids = |page: &Page<AttachmentDetails>| {
+        page.items
+            .iter()
+            .map(|row| row.attachment_id.clone())
+            .collect::<Vec<_>>()
+    };
+    let first = page("thread", None).await;
+    assert_eq!(ids(&first), original[..2]);
+    let cursor = first.next_cursor.unwrap();
+
+    f.db.call(|db| {
+        let tx = db.transaction()?;
+        // Fixture::register prepares the source path, but does not update its tail pointer.
+        tx.execute_batch("UPDATE thread SET cursor_node_id=(SELECT node_id FROM thread_path WHERE thread_id='thread' ORDER BY ordinal DESC LIMIT 1) WHERE id='thread';")?;
+        history::append_node(&tx, "thread", "append", None, "assistant", &serde_json::json!({"role":"assistant","content":[]}), "now")?;
+        // A separate scope with its own captured order fence, unaffected by this Thread's writes.
+        tx.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at,attachment_order_watermark) SELECT 'other',cwd,agents_path,profile_id,model_id,updated_at,attachment_order_watermark FROM thread WHERE id='thread';
+            INSERT INTO attachment_selection(thread_id,attachment_id,state,reason,selected_at,selected_order,revision,protected) SELECT 'other',attachment_id,state,reason,selected_at,selected_order,revision,protected FROM attachment_selection WHERE thread_id='thread';")?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let other_cursor = page("other", None).await.next_cursor.unwrap();
+    f.add("appended-attachment", b"x").await;
+    f.db.call(|db| {
+        let tx = db.transaction()?;
+        let mut path = tx.prepare("SELECT node_id FROM thread_path WHERE thread_id='thread' ORDER BY ordinal")?
+            .query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        // Use compaction's transactional attachment exclusion and path adoption.
+        assert_eq!(exclude_replaced_sources_tx(&tx, "thread", &path[3..4])?, 1);
+        tx.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES('summary','summary','now','{}')", [])?;
+        path[3] = "summary".into();
+        let revision = tx.query_row("SELECT selection_revision FROM thread WHERE id='thread'", [], |r| r.get::<_, i64>(0))?;
+        history::select_path(&tx, "thread", revision as u64, &path, "now")?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let continued = page("thread", Some(cursor.clone())).await;
+    assert_eq!(ids(&continued), original[2..]);
+    assert!(!continued.items[0].selected);
+    assert!(continued.next_cursor.is_none());
+
+    f.db.call(|db| {
+        let tx = db.transaction()?;
+        tx.execute_batch("UPDATE turn SET state='completed' WHERE id='turn'; UPDATE run SET state='completed' WHERE id='run';")?;
+        let result = history::rewind::rewind_thread(&tx, "thread", "summary", false, false, "rewound", "now").unwrap();
+        assert_eq!(result["attachment_selections_removed"], 2);
+        let marks: (i64, i64) = tx.query_row(
+            "SELECT t.attachment_order_watermark, child.attachment_order_watermark FROM thread t JOIN thread child ON child.parent_thread_id=t.id WHERE t.id='thread' AND child.id='rewound'",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(marks, (5, 5));
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let after_removal = page("thread", Some(cursor.clone())).await;
+    assert_eq!(ids(&after_removal), original[2..3]);
+    assert!(after_removal.next_cursor.is_none());
+    let new_id = f.add("after-rewind", b"x").await;
+    let continued = page("thread", Some(cursor)).await;
+    assert_eq!(ids(&continued), original[2..3]);
+    assert!(continued.next_cursor.is_none());
+    let fresh = page("thread", None).await;
+    assert_eq!(
+        ids(&page("thread", fresh.next_cursor).await),
+        [original[2].clone(), new_id]
+    );
+    assert_eq!(ids(&page("other", Some(other_cursor)).await), original[2..]);
+}
+
+#[tokio::test]
 async fn managed_path_uses_ordinary_hash_baselines_missing_facts_and_gc() {
     crate::test_watchdog::watchdog("managed attachment observations", async {
         use std::io::Write;

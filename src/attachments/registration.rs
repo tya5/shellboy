@@ -53,26 +53,26 @@ pub fn add_tx(
             "Source payload must declare each planned attachment before registration; existing node content cannot be appended",
         ));
     }
-    let revision: Option<i64> = tx
+    let current: Option<(i64, i64)> = tx
         .query_row(
-            "SELECT selection_revision FROM thread WHERE id=?1 AND deleted_at IS NULL",
+            "SELECT selection_revision, attachment_order_watermark FROM thread WHERE id=?1 AND deleted_at IS NULL",
             [&plan.thread_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(sql_error)?;
-    if revision != Some(plan.selection_revision) {
+    let Some((revision, watermark)) = current else {
+        return Err(stale());
+    };
+    if revision != plan.selection_revision {
         return Err(stale());
     }
-    let first_order:i64=tx.query_row("SELECT COALESCE(MAX(selected_order),-1)+1 FROM attachment_selection WHERE thread_id=?1",[&plan.thread_id],|r|r.get(0)).map_err(sql_error)?;
+    let overflow = || ApiError::new(ErrorCode::InputLimit, "Attachment selection order overflow");
+    let count = i64::try_from(plan.files.len()).map_err(|_| overflow())?;
+    let next_order = watermark.checked_add(count).ok_or_else(overflow)?;
     let mut result = Vec::new();
-    for (offset, file) in plan.files.iter().enumerate() {
-        let order = i64::try_from(offset)
-            .ok()
-            .and_then(|offset| first_order.checked_add(offset))
-            .ok_or_else(|| {
-                ApiError::new(ErrorCode::InputLimit, "Attachment selection order overflow")
-            })?;
+    for (order, file) in (watermark..next_order).zip(&plan.files) {
+        let offset = result.len();
         if !file.path.is_absolute() {
             return Err(ApiError::new(
                 ErrorCode::InvalidArgument,
@@ -140,7 +140,7 @@ pub fn add_tx(
         });
     }
     if !plan.files.is_empty() {
-        tx.execute("UPDATE thread SET selection_revision=selection_revision+1,revision=revision+1 WHERE id=?1",[&plan.thread_id]).map_err(sql_error)?;
+        tx.execute("UPDATE thread SET selection_revision=selection_revision+1,revision=revision+1,attachment_order_watermark=?2 WHERE id=?1",params![plan.thread_id,next_order]).map_err(sql_error)?;
     }
     Ok(result)
 }
