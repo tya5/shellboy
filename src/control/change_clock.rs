@@ -2339,6 +2339,7 @@ impl Inner {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn poll(
         &self,
         after: u64,

@@ -428,7 +428,7 @@ pub(crate) fn admit_run_stop_tx(
     tx.execute("UPDATE run SET state='stopping',stop_reason=COALESCE(?2,stop_reason) WHERE id=?1 AND state='live'",params![run,reason])?;
     tx.execute("UPDATE turn SET generation=generation+1 WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait')",[run])?;
     let retired = tx.execute("DELETE FROM turn_foreground_hold WHERE turn_id IN (SELECT id FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait'))", [run])?;
-    super::attachment_delivery::hold_run_tx(tx, run, outputs)?;
+    super::attachment_delivery::hold_run_with_outputs(tx, run, outputs)?;
     if let Some(at) = hold_at {
         tx.execute("UPDATE receipt SET state='held',hold_reason='stopping',updated_at=?2 WHERE run_id=?1 AND state='accepted'",params![run,at])?;
     }
