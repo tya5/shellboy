@@ -78,9 +78,9 @@ async fn starting_stop_and_eof_survive_the_real_driver_pre_spawn_boundary() {
     }
 }
 
-async fn assert_saved_signal(control: &Control, execution: &str, eof: bool) {
+async fn saved_signal(control: &Control, execution: &str, eof: bool) -> bool {
     let execution = execution.to_owned();
-    let saved = control
+    control
         .store
         .database
         .call(move |db| {
@@ -95,8 +95,7 @@ async fn assert_saved_signal(control: &Control, execution: &str, eof: bool) {
             )?)
         })
         .await
-        .unwrap();
-    assert!(saved);
+        .unwrap()
 }
 
 fn readiness_pipe(
@@ -175,10 +174,16 @@ async fn stop_and_eof_during_real_spawn_registration_are_reapplied() {
             )
             .await
         });
-        crate::test_watchdog::watchdog("shell signal committed", committed.notify.notified())
-            .await
-            .unwrap();
-        assert_saved_signal(&control, &execution, eof).await;
+        crate::test_watchdog::watchdog("exact shell signal committed", async {
+            loop {
+                committed.notify.notified().await;
+                if saved_signal(&control, &execution, eof).await {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
         drop(registration_gate);
         assert_eq!(signal.await.unwrap()["accepted"], true);
         let (next, reply) = incoming(&mut requests).await;
@@ -252,7 +257,7 @@ async fn self_stop_during_registration_keeps_reply_grace_owned_until_shutdown_dr
             .await
             .contains_key(&execution)
     );
-    assert_saved_signal(&control, &execution, false).await;
+    assert!(saved_signal(&control, &execution, false).await);
     let published = control.live.observe_shell_published(&execution);
     drop(registration_gate);
     crate::test_watchdog::watchdog("self-stop handle publication", published)
@@ -404,7 +409,7 @@ async fn starting_signal_acknowledges_saved_intent_without_a_live_handle() {
             matches!(changes.try_recv(), Ok(EngineEvent::Changed { .. })),
             "saved intent must notify reactive observers before handle registration"
         );
-        assert_saved_signal(&control, execution, eof).await;
+        assert!(saved_signal(&control, execution, eof).await);
     }
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
@@ -414,28 +419,22 @@ async fn starting_signal_acknowledges_saved_intent_without_a_live_handle() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_grace_owner_does_not_swallow_another_saved_stop() {
     let (_root, owner, control, mut requests, server) = fixture().await;
+    let origin_gate = control.origins.lock().await;
     let thread = start(&control).await;
-    let commits = control
-        .waits
-        .keyed
-        .subscribe([super::wait::wakes::Key::Output(Some(thread))]);
+    let reserved = control.observe_shell_reservation_committed(thread);
     let (_, reply) = incoming(&mut requests).await;
-    reply.send(tool("printf READY; cat")).unwrap();
-    crate::test_watchdog::watchdog(
-        "registered shell collected its first output",
-        commits.notify.notified(),
-    )
-    .await
-    .unwrap();
-    let (execution, handle) = control
-        .live
-        .test_shells()
-        .lock()
+    reply.send(tool("cat")).unwrap();
+    let execution = crate::test_watchdog::watchdog("shell reservation committed", reserved)
         .await
-        .iter()
-        .next()
-        .map(|(id, shell)| (id.clone(), shell.handle.clone()))
+        .unwrap()
         .unwrap();
+    let registered = control.live.observe_shell_published(&execution);
+    drop(origin_gate);
+    crate::test_watchdog::watchdog("exact shell handle published", registered)
+        .await
+        .unwrap()
+        .unwrap();
+    let handle = control.live.clone_shell_handle(&execution).await.unwrap();
     // Isolate a pending self-stop owner which will fail. Another caller's
     // already-saved stop must still reach the real registered process.
     let (result, receive) = tokio::sync::watch::channel(None);
@@ -461,13 +460,17 @@ async fn failed_grace_owner_does_not_swallow_another_saved_stop() {
         })
         .await
         .unwrap();
-    let applying = control.reapply_shell_intent(&execution, &handle);
+    let waiting = std::rc::Rc::new(std::cell::Cell::new(false));
+    let applying = super::runtime::REAPPLY_OWNER_PENDING.scope(
+        waiting.clone(),
+        control.reapply_shell_intent(&execution, &handle),
+    );
     tokio::pin!(applying);
     crate::test_watchdog::watchdog(
         "reapplying intent awaits the outstanding owner",
         std::future::poll_fn(|cx| {
             assert!(std::future::Future::poll(applying.as_mut(), cx).is_pending());
-            if result.receiver_count() == 2 {
+            if waiting.get() {
                 std::task::Poll::Ready(())
             } else {
                 std::task::Poll::Pending
@@ -476,6 +479,10 @@ async fn failed_grace_owner_does_not_swallow_another_saved_stop() {
     )
     .await
     .unwrap();
+    assert_eq!(
+        handle.write("still held\n", "UTF-8").await.unwrap().status,
+        crate::shell::StdinWriteStatus::Complete
+    );
     result
         .send(Some(Err(ApiError::new(
             ErrorCode::OperationConflict,
@@ -483,6 +490,12 @@ async fn failed_grace_owner_does_not_swallow_another_saved_stop() {
         ))))
         .unwrap();
     applying.await.unwrap();
+    crate::test_watchdog::watchdog(
+        "rejected owner lets saved stop reach the real shell",
+        handle.finished_for_test(),
+    )
+    .await
+    .unwrap();
     control
         .runtime_operations
         .lock()
@@ -499,28 +512,22 @@ async fn failed_grace_owner_does_not_swallow_another_saved_stop() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn failed_self_stop_owner_does_not_preempt_another_saved_reply_grace() {
     let (_root, owner, control, mut requests, server) = fixture().await;
+    let origin_gate = control.origins.lock().await;
     let thread = start(&control).await;
-    let commits = control
-        .waits
-        .keyed
-        .subscribe([super::wait::wakes::Key::Output(Some(thread))]);
+    let reserved = control.observe_shell_reservation_committed(thread);
     let (_, reply) = incoming(&mut requests).await;
-    reply.send(tool("printf READY; cat")).unwrap();
-    crate::test_watchdog::watchdog(
-        "registered shell collected its first output",
-        commits.notify.notified(),
-    )
-    .await
-    .unwrap();
-    let (execution, handle) = control
-        .live
-        .test_shells()
-        .lock()
+    reply.send(tool("cat")).unwrap();
+    let execution = crate::test_watchdog::watchdog("shell reservation committed", reserved)
         .await
-        .iter()
-        .next()
-        .map(|(id, shell)| (id.clone(), shell.handle.clone()))
+        .unwrap()
         .unwrap();
+    let registered = control.live.observe_shell_published(&execution);
+    drop(origin_gate);
+    crate::test_watchdog::watchdog("exact shell handle published", registered)
+        .await
+        .unwrap()
+        .unwrap();
+    let handle = control.live.clone_shell_handle(&execution).await.unwrap();
     let (failed, failed_watch) = tokio::sync::watch::channel(Some(Err(ApiError::new(
         ErrorCode::OperationConflict,
         "fixture rejected owner",
