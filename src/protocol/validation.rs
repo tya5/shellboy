@@ -1756,24 +1756,21 @@ impl Validate for Command {
                 Some(attempt) => validate_agent_attempt(&a.handler, attempt),
                 None => validate_handler(&a.handler),
             },
-            Self::AgentTurnAppend(a) => validate_agent_attempt(&a.handler, &a.attempt_id),
+            Self::AgentTurnAppend(a) => {
+                validate_agent_attempt(&a.handler, &a.attempt_id)?;
+                if let shellboy_protocol::agent::Update::Session { session } = &a.update
+                    && (session.id().is_empty() || session.id().len() > 8192)
+                {
+                    return Err(invalid("backend session ID must contain 1 to 8192 bytes"));
+                }
+                Ok(())
+            }
             Self::AgentTurnFinish(a) => {
                 validate_agent_attempt(&a.handler, &a.attempt_id)?;
                 if a.failure_reason.is_some()
                     && a.outcome != shellboy_protocol::agent::Outcome::Failed
                 {
                     return Err(invalid("Agent failure reason requires a failed outcome"));
-                }
-                if a.session_started_fresh
-                    && (a.outcome != shellboy_protocol::agent::Outcome::Completed
-                        || a.backend_session.as_ref().is_none_or(String::is_empty))
-                {
-                    return Err(invalid(
-                        "A fresh session notice requires completed session adoption",
-                    ));
-                }
-                if a.backend_session.as_ref().is_some_and(|s| s.len() > 8192) {
-                    return Err(invalid("backend session exceeds byte limit"));
                 }
                 if let Some(selection) = &a.reported_selection
                     && ((selection.model.is_none() && selection.effort.is_none())

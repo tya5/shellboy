@@ -1935,6 +1935,7 @@ async fn explicit_effort_clear_is_null_and_model_change_retains_an_existing_effo
     let changed = execute(
         &store,
         Command::ThreadSet(Box::new(ThreadSetArgs {
+            agent_session_reset: false,
             auto_compact_target_percent: None,
             summary_max_chars: None,
             max_tokens: None,
@@ -1955,6 +1956,7 @@ async fn explicit_effort_clear_is_null_and_model_change_retains_an_existing_effo
     let changed = execute(
         &store,
         Command::ThreadSet(Box::new(ThreadSetArgs {
+            agent_session_reset: false,
             auto_compact_target_percent: None,
             summary_max_chars: None,
             max_tokens: None,
@@ -1975,6 +1977,7 @@ async fn explicit_effort_clear_is_null_and_model_change_retains_an_existing_effo
     let cleared = execute(
         &store,
         Command::ThreadSet(Box::new(ThreadSetArgs {
+            agent_session_reset: false,
             auto_compact_target_percent: None,
             summary_max_chars: None,
             max_tokens: None,

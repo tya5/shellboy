@@ -1487,9 +1487,32 @@ mod tests {
             });
     }
 
+    async fn saved_session(
+        owner: &DataOwner,
+        thread: &str,
+        connection: &str,
+    ) -> (Option<String>, Vec<Value>) {
+        let definition = owner.loaded.config.connections[connection]
+            .agent
+            .clone()
+            .unwrap();
+        let connection = connection.to_owned();
+        let thread = thread.to_owned();
+        owner.db.call(move |db| {
+            let raw: Option<String> = db.query_row("SELECT backend_session FROM thread WHERE id=?1", [&thread], |row| row.get(0))?;
+            let session = raw.map(|raw| crate::config::AgentSession::recover(&raw, &connection, &definition).expect("current saved session identity"));
+            let mut query = db.prepare("SELECT n.payload_json FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.kind='event' AND json_extract(n.payload_json,'$.kind')='agent_session_started_fresh' ORDER BY p.ordinal")?;
+            let notices = query.query_map([thread], |row| row.get::<_, String>(0))?.map(|raw| {
+                let notice: Value = serde_json::from_str(&raw?).unwrap();
+                Ok(json!([notice["start"], notice["cause"]]))
+            }).collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((session, notices))
+        }).await.unwrap()
+    }
+
     #[test]
     fn turn_child() {
-        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update};
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, SessionUpdate, Update};
         let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
             return;
         };
@@ -1521,6 +1544,16 @@ mod tests {
                     let texts = input
                         .iter()
                         .filter_map(|item| item.pointer("/content/0/text").and_then(Value::as_str));
+                    let update_session = |session| {
+                        invoke(
+                            Command::AgentTurnAppend(AppendArgs {
+                                handler: key.clone(),
+                                attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                                update: Update::Session { session },
+                            }),
+                            None,
+                        )
+                    };
                     match prompt {
                         0 => {
                             assert!(texts.clone().any(|text| text == "fixture input"));
@@ -1539,7 +1572,7 @@ mod tests {
                                     }),
                                 "{attachments:?}"
                             );
-                            assert!(grant["backend_session"].is_null());
+                            assert_eq!(grant["session"], json!({"mode":"fresh"}));
                             assert_eq!(grant["model"], "fixture/careful");
                             let edited = invoke(
                                 Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
@@ -1552,10 +1585,25 @@ mod tests {
                             .await
                             .unwrap();
                             assert!(edited.ok, "{:?}", edited.error);
+                            let opened = update_session(SessionUpdate::Fresh {
+                                id: "fixture-session".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(opened.result.unwrap()["kind"], "accepted");
                         }
                         1 => {
                             assert!(texts.clone().any(|text| text.contains("fixture ask")));
-                            assert_eq!(grant["backend_session"], "fixture-session");
+                            assert_eq!(
+                                grant["session"],
+                                json!({"mode":"continue", "id":"fixture-session"})
+                            );
+                            let loaded = update_session(SessionUpdate::Loaded {
+                                id: "fixture-session".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(loaded.result.unwrap()["kind"], "accepted");
                             ask_run = Some(grant["run_id"].clone());
                         }
                         2 => {
@@ -1627,26 +1675,26 @@ mod tests {
                             .await
                             .unwrap();
                             assert_eq!(late.result.unwrap(), cancelled);
-                            let finish = |outcome, backend_session| {
+                            let late_session = update_session(SessionUpdate::Handoff {
+                                id: "must-not-save".into(),
+                                cause: Some(shellboy_protocol::agent::ResumeUnavailable::NotFound),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(late_session.result.unwrap(), cancelled);
+                            let finish = |outcome| {
                                 Command::AgentTurnFinish(FinishArgs {
                                     reported_selection: None,
-                                    session_started_fresh: false,
                                     failure_reason: None,
                                     handler: key.clone(),
                                     attempt_id: attempt_id.clone(),
                                     outcome,
-                                    backend_session,
                                     usage: None,
                                 })
                             };
-                            let late = invoke(
-                                finish(Outcome::Completed, Some("must-not-save".into())),
-                                None,
-                            )
-                            .await
-                            .unwrap();
+                            let late = invoke(finish(Outcome::Completed), None).await.unwrap();
                             assert_eq!(late.result.unwrap(), cancelled);
-                            let settle = finish(Outcome::Cancelled, None);
+                            let settle = finish(Outcome::Cancelled);
                             let settled = invoke(settle.clone(), None).await.unwrap();
                             assert_eq!(settled.result.unwrap(), cancelled);
                             assert_eq!(
@@ -1661,6 +1709,30 @@ mod tests {
                         }
                         _ => {
                             assert!(texts.clone().any(|text| text == "fixture crash"));
+                            assert_eq!(
+                                grant["session"],
+                                json!({"mode":"continue","id":"fixture-session"})
+                            );
+                            let line = grant["instructions"]["handoff_line"].as_str().unwrap();
+                            assert!(line.contains(&format!(
+                                "shellboy history window --thread {}",
+                                grant["thread_id"].as_str().unwrap()
+                            )));
+                            let replacement = SessionUpdate::Handoff {
+                                id: "replacement".into(),
+                                cause: Some(shellboy_protocol::agent::ResumeUnavailable::NotFound),
+                            };
+                            let opened = update_session(replacement.clone()).await.unwrap();
+                            assert_eq!(opened.result.unwrap()["kind"], "accepted");
+                            assert_eq!(
+                                update_session(replacement)
+                                    .await
+                                    .unwrap()
+                                    .error
+                                    .unwrap()
+                                    .code,
+                                ErrorCode::OperationConflict
+                            );
                             let response = invoke(
                                 Command::AgentTurnAppend(AppendArgs {
                                     handler: key.clone(),
@@ -1749,12 +1821,10 @@ mod tests {
                                 effort: Some("different".into()),
                             }
                         }),
-                        session_started_fresh: false,
                         failure_reason: None,
                         handler: key.clone(),
                         attempt_id,
                         outcome: Outcome::Completed,
-                        backend_session: Some("fixture-session".into()),
                         usage: (prompt == 0).then_some(shellboy_protocol::agent::AttemptUsage {
                             input_tokens: Some(11),
                             cached_tokens: Some(0),
@@ -1891,6 +1961,8 @@ mod tests {
             assert_eq!(crash_turn["state"], "recovery_wait");
             assert!(crash_turn["end_message_node_id"].is_null());
             assert!(crash_turn["recovery_hint"].is_string());
+            let session = saved_session(&owner, &thread, "fixture").await;
+            assert_eq!(session, (Some("replacement".into()), vec![json!(["fresh","no_saved"]), json!(["handoff","not_found"])]));
             let completion = control.agent_handlers.entries.lock().await[&Slot::turn("fixture", &thread)].completion.clone();
             let mut completion = completion;
             assert!(confirm_cleanup(completion.clone()).await);
@@ -1954,7 +2026,7 @@ mod tests {
 
     #[tokio::test]
     async fn restart_handler_child() {
-        use shellboy_protocol::agent::{AppendArgs, Update};
+        use shellboy_protocol::agent::{AppendArgs, SessionUpdate, Update};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
             return;
@@ -1977,6 +2049,24 @@ mod tests {
         .unwrap()
         .result
         .unwrap();
+        assert_eq!(grant["session"], json!({"mode":"fresh"}));
+        let binding = Command::AgentTurnAppend(AppendArgs {
+            handler: key.clone(),
+            attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+            update: Update::Session {
+                session: SessionUpdate::Fresh {
+                    id: "survives-restart".into(),
+                },
+            },
+        });
+        assert_eq!(
+            crate::ipc::call(&data, binding, None, None)
+                .await
+                .unwrap()
+                .result
+                .unwrap()["kind"],
+            "accepted"
+        );
         let append = AppendArgs {
             handler: key,
             attempt_id: grant["attempt_id"].as_str().unwrap().into(),
@@ -2049,10 +2139,11 @@ mod tests {
             let dispatch = tokio::spawn(control.clone().serve(receive));
             control.start().await.unwrap();
             assert!(control.agent_handlers.entries.lock().await.is_empty());
+            assert_eq!(saved_session(&owner, &thread, "fixture").await, (Some("survives-restart".into()), vec![json!(["fresh","no_saved"])]));
             let status = owner.db.call(move |db| {
                 Ok(db.query_row("SELECT r.stop_reason,u.state,u.answer_node_id IS NULL,u.recovery_reason_json,a.state,t.backend_session IS NULL FROM run r JOIN turn u ON u.run_id=r.id JOIN thread t ON t.id=u.thread_id JOIN model_attempt a ON a.turn_id=u.id WHERE r.id=?1 AND u.id=?2 AND a.id=?3 AND t.id=?4", rusqlite::params![run,turn,attempt,thread], |row| Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,bool>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,bool>(5)?)))?)
             }).await.unwrap();
-            assert_eq!((&*status.0, &*status.1, status.2, &*status.4, status.5), ("previous_instance_interrupted", "stopped", true, "incomplete", true));
+            assert_eq!((&*status.0, &*status.1, status.2, &*status.4, status.5), ("previous_instance_interrupted", "stopped", true, "incomplete", false));
             assert_eq!(serde_json::from_str::<Value>(&status.3).unwrap()["result_uncertain"], true);
             let exact = invoke(Command::AgentTurnAppend(append.clone()), Some(report["operation_id"].as_str().unwrap().into())).await;
             assert!(!exact.is_ok_and(|reply| reply.ok));
@@ -2069,7 +2160,7 @@ mod tests {
     // Holds its granted Turn open until the harness releases it; "crash" exits.
     #[test]
     fn isolated_turn_child() {
-        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update};
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, SessionUpdate, Update};
         use std::io::{BufRead, Read, Write};
         let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
             return;
@@ -2110,6 +2201,59 @@ mod tests {
                         .find_map(|item| item.pointer("/content/0/text").and_then(Value::as_str))
                         .unwrap()
                         .to_owned();
+                    if text == "ambiguous session open" {
+                        assert_eq!(
+                            grant["session"],
+                            json!({"mode":"continue","id":"finish C later"})
+                        );
+                        let reported = invoke(Command::AgentTurnFinish(FinishArgs {
+                            handler: key.clone(),
+                            attempt_id,
+                            outcome: Outcome::Failed,
+                            failure_reason: Some(
+                                shellboy_protocol::agent::AgentFailureReason::SessionResumeFailed,
+                            ),
+                            usage: None,
+                            reported_selection: None,
+                        }))
+                        .await
+                        .unwrap();
+                        assert_eq!(reported.result.unwrap()["kind"], "reported");
+                        break;
+                    }
+                    let session = match text.as_str() {
+                        "finish C" => {
+                            assert_eq!(grant["session"], json!({"mode":"fresh"}));
+                            Some(SessionUpdate::Fresh {
+                                id: "before-switch".into(),
+                            })
+                        }
+                        "finish C again" | "finish C later" => {
+                            assert_eq!(grant["session"], json!({"mode":"handoff"}));
+                            assert!(grant["instructions"]["head"].is_object());
+                            assert!(grant["instructions"]["handoff_line"].is_string());
+                            assert!(
+                                !grant["input"]
+                                    .to_string()
+                                    .contains("shellboy history window --thread")
+                            );
+                            Some(SessionUpdate::Handoff {
+                                id: text.clone(),
+                                cause: None,
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(session) = session {
+                        let response = invoke(Command::AgentTurnAppend(AppendArgs {
+                            handler: key.clone(),
+                            attempt_id: attempt_id.clone(),
+                            update: Update::Session { session },
+                        }))
+                        .await
+                        .unwrap();
+                        assert_eq!(response.result.unwrap()["kind"], "accepted");
+                    }
                     if text != "finish B" {
                         let append = |update| {
                             invoke(Command::AgentTurnAppend(AppendArgs {
@@ -2197,11 +2341,9 @@ mod tests {
                         } else {
                             Outcome::Completed
                         },
-                        backend_session: None,
                         usage: None,
                         failure_reason: None,
                         reported_selection: None,
-                        session_started_fresh: false,
                     }))
                     .await
                     .unwrap();
@@ -2213,7 +2355,10 @@ mod tests {
                             "reported"
                         }
                     );
-                    if !matches!(text.as_str(), "finish B" | "finish C again") {
+                    if !matches!(
+                        text.as_str(),
+                        "finish B" | "finish C again" | "finish C later"
+                    ) {
                         let _ = std::io::BufReader::new(socket).lines().next();
                         break;
                     }
@@ -2279,7 +2424,9 @@ mod tests {
             let switch = |connection: &str| Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
                 thread_id: Some(turns["finish C"].2.clone()), connection: Some(connection.into()), ..Default::default()
             }));
+            assert_eq!(saved_session(&owner, &turns["finish C"].2, "fixture").await.0.as_deref(), Some("before-switch"));
             assert_eq!(invoke(switch("alternate")).await["connection"], "alternate");
+            assert_eq!(saved_session(&owner, &turns["finish C"].2, "alternate").await.0, None);
             at_departure.await.unwrap();
             assert_eq!(invoke(switch("fixture")).await["connection"], "fixture");
             let wait_run = async |run_id: &str| invoke(Command::Wait(crate::protocol::WaitArgs {
@@ -2292,6 +2439,7 @@ mod tests {
             assert_eq!(wait_run(crash_run).await, "recovery_wait");
             let crashed = turn(crash_turn).await;
             assert_eq!(crashed["state"], "recovery_wait");
+            assert_eq!(saved_session(&owner, &turns["crash"].2, "fixture").await, (None, vec![]));
             assert_eq!(crashed["context"]["recovery_reason"]["details"]["agent_stop"], json!({"kind":"handler_exited","exit_code":17,"exit_signal":null}));
             for text in ["finish B", "finish C"] {
                 held.get_mut(text).unwrap().get_mut().write_all(b"x").await.unwrap();
@@ -2323,6 +2471,26 @@ mod tests {
             fresh_child.get_mut().write_all(b"x").await.unwrap();
             assert_eq!(wait_run(fresh["run_id"].as_str().unwrap()).await, "satisfied");
             assert_eq!(turn(fresh["turn_id"].as_str().unwrap()).await["state"], "completed");
+            let handoff_turn = fresh["turn_id"].as_str().unwrap().to_owned();
+            let handoff_history = owner.db.call(move |db| {
+                let mut rows = db.prepare("SELECT n.kind,n.payload_json FROM thread_path p JOIN node n ON n.id=p.node_id JOIN turn u ON u.id=n.turn_id AND u.thread_id=p.thread_id WHERE u.id=?1 ORDER BY p.ordinal")?;
+                let history = rows.query_map([handoff_turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(history)
+            }).await.unwrap();
+            assert_eq!(handoff_history.iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["user", "event", "assistant_response"]);
+            assert!(handoff_history[0].1.contains("finish C again"));
+            assert_eq!(serde_json::from_str::<Value>(&handoff_history[1].1).unwrap(), json!({"kind":"agent_session_started_fresh","start":"handoff","cause":"no_saved"}));
+            assert!(handoff_history[2].1.contains("working on finish C again"));
+            for (_, payload) in &handoff_history {
+                assert!(!payload.contains("shellboy history window --thread"));
+                assert!(!payload.contains("Shellboy Agent Guide"));
+            }
+            let thread = &turns["finish C"].2;
+            assert_eq!(saved_session(&owner, thread, "fixture").await, (Some("finish C again".into()), vec![json!(["fresh","no_saved"]), json!(["handoff","no_saved"])]));
+            invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(thread.clone()), agent_session_reset: true, ..Default::default()
+            }))).await;
+            assert_eq!(saved_session(&owner, thread, "fixture").await.0, None);
             for (parent, text, child) in [
                 ("finish C", "finish C later", &mut fresh_child),
                 ("finish B", "finish B later", held.get_mut("finish B").unwrap()),
@@ -2332,6 +2500,11 @@ mod tests {
                 child.get_mut().write_all(b"x").await.unwrap();
                 assert_eq!(wait_run(later["run_id"].as_str().unwrap()).await, "satisfied");
             }
+            let ambiguous = send("finish C", "ambiguous session open").await;
+            assert_eq!(wait_run(ambiguous["run_id"].as_str().unwrap()).await, "recovery_wait");
+            let failed = turn(ambiguous["turn_id"].as_str().unwrap()).await;
+            assert_eq!(failed["context"]["recovery_reason"]["details"]["agent_failure_reason"], "session_resume_failed");
+            assert_eq!(saved_session(&owner, &turns["finish C"].2, "fixture").await, (Some("finish C later".into()), vec![json!(["fresh","no_saved"]), json!(["handoff","no_saved"]), json!(["handoff","no_saved"])]));
             let (run, turn_id, thread) = &turns["stop after tools"];
             let step_ids = async || {
                 let history = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
@@ -2549,10 +2722,9 @@ mod tests {
             assert_eq!(invoke(pull(&handler, None), Some(quiet_pull.clone())).await.0, cancelled);
             let finish = |handler: &HandlerKey, grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs {
                 reported_selection: None,
-                session_started_fresh: false,
                 failure_reason: None,
                 handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
-                outcome, backend_session: None,
+                outcome,
                 usage: (outcome == Outcome::Cancelled).then_some(shellboy_protocol::agent::AttemptUsage {
                     input_tokens: Some(4), output_tokens: Some(0), ..Default::default()
                 }),
@@ -2828,10 +3000,9 @@ mod tests {
             assert_eq!(preview["kind"], "accepted");
             let failure = Command::AgentTurnFinish(FinishArgs {
                 reported_selection: None,
-                session_started_fresh: false,
                 failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::NotSignedIn),
                 handler: competing.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
-                backend_session: None, usage: Some(shellboy_protocol::agent::AttemptUsage {
+                usage: Some(shellboy_protocol::agent::AttemptUsage {
                     input_tokens: Some(7), output_tokens: Some(0), ..Default::default()
                 }),
             });

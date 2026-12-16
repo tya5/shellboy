@@ -51,6 +51,9 @@ pub struct AppendArgs {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Update {
+    Session {
+        session: SessionUpdate,
+    },
     Text {
         delta: String,
     },
@@ -69,6 +72,37 @@ pub enum Update {
     },
 }
 
+/// The handler's observation of how it opened the granted session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "start", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SessionUpdate {
+    Loaded {
+        id: String,
+    },
+    Fresh {
+        id: String,
+    },
+    Handoff {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<ResumeUnavailable>,
+    },
+}
+
+impl SessionUpdate {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Loaded { id } | Self::Fresh { id } | Self::Handoff { id, .. } => id,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ResumeUnavailable {
+    NotFound,
+}
+
 /// An automatic handler policy observation, not authorization from Core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -85,9 +119,6 @@ pub struct FinishArgs {
     pub outcome: Outcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<AgentFailureReason>,
-    pub backend_session: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub session_started_fresh: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<AttemptUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,7 +141,7 @@ pub struct ReportedSelection {
 pub enum AgentFailureReason {
     NotSignedIn,
     SelectionRefused,
-    SavedSessionLoadFailed,
+    SessionResumeFailed,
     AgentExited,
     Refused,
 }

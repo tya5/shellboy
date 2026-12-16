@@ -887,6 +887,7 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
             ],
             |form, cwd| {
                 Ok(Command::ThreadSet(Box::new(ThreadSetArgs {
+                    agent_session_reset: false,
                     agents: form.optional("agents")?,
                     title: match form.value("title_mode")? {
                         "set" => Some(form.owned("title")?),
