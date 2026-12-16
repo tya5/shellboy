@@ -95,6 +95,37 @@ let deadline = crate::test_clock::tokio_now() + hold;
         self.assertEqual([(v['rule'], v['line']) for v in findings(root)],
                          [('wall-deadline', 3)])
 
+    def test_fixture_clock_scope_rejects_imports_and_non_call_references(self):
+        diagnostic = ('call crate::test_clock::std_now() '
+                      'or crate::test_clock::tokio_now() directly')
+        for reference in (
+            'use crate::test_clock::std_now;',
+            'use crate::{test_clock as clock};',
+            'use crate::test_clock::*;',
+            'use crate::test_clock::{tokio_now as now};',
+            'const SAMPLE: fn() -> Instant = crate::test_clock::std_now;',
+        ):
+            with self.subTest(reference=reference):
+                root = self.fixture({
+                    'Cargo.toml': '[package]\nname = "fixture"',
+                    'src/lib.rs': f'{reference}\n{DENY}\n#[cfg(test)] mod tests {{}}',
+                })
+                self.assertEqual(check_lint_scopes(root), [f'src/lib.rs:1: {diagnostic}'])
+
+    def test_fixture_clock_scope_accepts_declaration_and_direct_calls(self):
+        root = self.fixture({
+            'Cargo.toml': '[[test]]\npath = "tests/native.rs"',
+            'tests/native.rs': DENY.replace('#[', '#![') + """
+mod test_clock;
+fn witness() {
+    let _ = crate::test_clock::std_now();
+    let _ = crate::test_clock::tokio_now();
+    // use crate::test_clock::*;
+}
+""",
+        })
+        self.assertEqual(check_lint_scopes(root), [])
+
 
 if __name__ == '__main__':
     unittest.main()

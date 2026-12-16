@@ -6,6 +6,11 @@ check does not resolve Rust imports.
 import re, json
 from pathlib import Path
 
+FIXTURE_CLOCK_PATH = r'\bcrate::test_clock::(?:std|tokio)_now\b'
+FIXTURE_CLOCK_REFERENCE = re.compile(
+    rf'{FIXTURE_CLOCK_PATH}(?=\s*\()|\bmod\s+test_clock\s*;|(?P<noncanonical>\btest_clock\b)'
+)
+
 def mask(s):
     out = list(s)
     i = 0
@@ -153,6 +158,16 @@ def check_lint_scopes(root):
     attributes = re.compile(r'(?m)^[ \t]*#\[[^\]]*\](?:\s*#\[[^\]]*\])*')
     items = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const)\s+)*(fn|mod|impl|struct|enum|type|static|const|use|trait)\b')
     scopes = test_scopes(root)
+    for path in sorted(scopes):
+        # An import outside the test span can still supply a name inside it.
+        text = mask(path.read_text(encoding='utf-8'))
+        for reference in FIXTURE_CLOCK_REFERENCE.finditer(text):
+            if reference['noncanonical']:
+                line = text.count('\n', 0, reference.start()) + 1
+                errors.append(
+                    f'{path.relative_to(root.resolve())}:{line}: call crate::test_clock::std_now() '
+                    'or crate::test_clock::tokio_now() directly'
+                )
     sources = chain((root / 'src').rglob('*.rs'), (root / 'crates').glob('*/src/**/*.rs'))
     for path in sorted(sources):
         source = path.read_text(encoding='utf-8')
@@ -192,7 +207,7 @@ def findings(root):
         masked = mask(text)
         clocks = re.findall('\\bInstant\\s+as\\s+(\\w+)', masked)
         instant_names = '|'.join(['Instant', *clocks])
-        clock_sample = rf'\b(?:(?:{instant_names})::now|crate::test_clock::(?:std|tokio)_now)'
+        clock_sample = rf'(?:\b(?:{instant_names})::now|{FIXTURE_CLOCK_PATH})'
         patterns = {
             'wall-deadline': clock_sample + r'\s*\(\s*\)\s*(?:[+<>]|[!=]=)',
             'elapsed-comparison': r'\.elapsed\s*\(\s*\)\s*(?:[<>!=]=?|\.as_(?:millis|secs|micros)\(\)\s*[<>!=])',
