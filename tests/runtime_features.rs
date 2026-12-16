@@ -867,25 +867,37 @@ async fn manual_compact_accepts_during_http_wait_and_adopts_without_starting_an_
     assert!(summary.body.get("prompt_cache_key").is_none());
     assert_eq!(summary.body["tools"], json!([]));
     assert_eq!(summary.body["store"], false);
+    let mut changes = control.subscribe();
     summary
         .reply
         .send((200, answer("## 目的\nSummarized earlier turns")))
         .unwrap();
-    crate::test_watchdog::wait_for_condition("tests/runtime_features.rs: manual_compact_accepts_during_http_wait_and_adopts_without_starting_an_extra_turn", async || {
-            let value = request(
-                &control,
-                Command::OperationGet(OperationTarget {
-                    operation_id: accepted["operation_id"].as_str().unwrap().into(),
-                }),
-            )
-            .await;
-            if value["downstream"]["outcome"]["result"]["summary_node_id"].is_string() {
-                return Some(());
+    let outcome =
+        crate::test_watchdog::watchdog("manual compaction publishes its outcome", async {
+            loop {
+                let value = request(
+                    &control,
+                    Command::OperationGet(OperationTarget {
+                        operation_id: accepted["operation_id"].as_str().unwrap().into(),
+                    }),
+                )
+                .await;
+                if matches!(
+                    value["downstream"]["state"].as_str(),
+                    Some("completed" | "failed")
+                ) {
+                    break value;
+                }
+                match changes.recv().await {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(error) => panic!("compaction change stream: {error}"),
+                }
             }
-            None
-    })
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome["downstream"]["state"], "completed", "{outcome}");
+    assert!(outcome["downstream"]["outcome"]["result"]["summary_node_id"].is_string());
     let counts=control.store.database.call(|db|Ok((db.query_row("SELECT count(*) FROM turn",[],|r|r.get::<_,i64>(0))?,db.query_row("SELECT count(*) FROM node WHERE kind='summary'",[],|r|r.get::<_,i64>(0))?,db.query_row("SELECT count(*) FROM node WHERE kind='user_message' AND payload_json IS NOT NULL",[],|r|r.get::<_,i64>(0))?))).await.unwrap();
     assert_eq!(counts.0, 3);
     assert_eq!(counts.1, 1);
@@ -1217,6 +1229,7 @@ async fn stopping_recovery_cancels_an_inflight_manual_summary_without_adopting_i
         }),
     )
     .await;
+    let mut changes = control.subscribe();
     request(
         &control,
         Command::RunStop(shellboy::protocol::RunStopTarget::exact(
@@ -1227,24 +1240,34 @@ async fn stopping_recovery_cancels_an_inflight_manual_summary_without_adopting_i
     let _ = summary
         .reply
         .send((200, answer("late summary must not be selected")));
-    crate::test_watchdog::wait_for_condition("tests/runtime_features.rs: stopping_recovery_cancels_an_inflight_manual_summary_without_adopting_it", async || {
-            let status = request(
-                &control,
-                Command::OperationGet(OperationTarget {
-                    operation_id: compact["operation_id"].as_str().unwrap().into(),
-                }),
-            )
-            .await;
-            if status["downstream"]["state"] == "failed" {
-                assert_eq!(status["state"], "completed");
-                assert_eq!(status["outcome"]["result"], compact);
-                assert_eq!(status["replay_policy"], "return_saved_outcome");
-                return Some(());
+    let outcome =
+        crate::test_watchdog::watchdog("manual compaction publishes its outcome", async {
+            loop {
+                let value = request(
+                    &control,
+                    Command::OperationGet(OperationTarget {
+                        operation_id: compact["operation_id"].as_str().unwrap().into(),
+                    }),
+                )
+                .await;
+                if matches!(
+                    value["downstream"]["state"].as_str(),
+                    Some("completed" | "failed")
+                ) {
+                    break value;
+                }
+                match changes.recv().await {
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(error) => panic!("compaction change stream: {error}"),
+                }
             }
-            None
-    })
-    .await
-    .unwrap();
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome["downstream"]["state"], "failed", "{outcome}");
+    assert_eq!(outcome["state"], "completed");
+    assert_eq!(outcome["outcome"]["result"], compact);
+    assert_eq!(outcome["replay_policy"], "return_saved_outcome");
     let count = control
         .store
         .database
