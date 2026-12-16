@@ -221,7 +221,7 @@ fn instruction_message(source: &std::path::Path, body: &str) -> Result<String, A
         }
     }
     Ok(format!(
-        "Working instructions from {safe} (user-editable; re-read at each new Turn start; same-Turn retries use the saved snapshot):\n{body}"
+        "Working instructions from {safe} (user-editable; Shellboy loads the file at the start of each new Turn, so the text below is current for this Turn and its retries):\n{body}"
     ))
 }
 
@@ -543,7 +543,7 @@ mod instruction_header_tests {
                 .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
         );
         let quoted = header.strip_prefix("Working instructions from ").unwrap()
-            .strip_suffix(" (user-editable; re-read at each new Turn start; same-Turn retries use the saved snapshot):").unwrap();
+            .strip_suffix(" (user-editable; Shellboy loads the file at the start of each new Turn, so the text below is current for this Turn and its retries):").unwrap();
         assert_eq!(serde_json::from_str::<String>(quoted).unwrap(), source);
         for escaped in [
             "\\n", "\\r", "\\t", "\\u007f", "\\u0085", "\\u2028", "\\u2029",
@@ -557,7 +557,7 @@ mod instruction_header_tests {
         let message = instruction_message(std::path::Path::new("/role.md"), "").unwrap();
         assert_eq!(
             message,
-            "Working instructions from \"/role.md\" (user-editable; re-read at each new Turn start; same-Turn retries use the saved snapshot):\n"
+            "Working instructions from \"/role.md\" (user-editable; Shellboy loads the file at the start of each new Turn, so the text below is current for this Turn and its retries):\n"
         );
         assert_eq!(message.split_once('\n').unwrap().1, "");
     }

@@ -414,7 +414,7 @@ continues using its durable snapshot.
 ## Working-instruction provenance header (#48)
 
 The actual AGENTS developer message begins with exactly one metadata line:
-`Working instructions from <JSON-quoted snapshot path> (user-editable; re-read at each new Turn start; same-Turn retries use the saved snapshot):`
+`Working instructions from <JSON-quoted snapshot path> (user-editable; Shellboy loads the file at the start of each new Turn, so the text below is current for this Turn and its retries):`
 followed by one LF and the captured original body unchanged. Quote the path as
 JSON and escape remaining control characters and Unicode line separators so a
 path cannot introduce another physical header line. The source is the current
