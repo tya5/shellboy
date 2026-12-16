@@ -1,5 +1,5 @@
 //! Bounded, transaction-local Outputs effects. Bodies are projected from the committed cut.
-use crate::protocol::MAX_EVENT_CHANGES;
+use crate::protocol::{MAX_EVENT_CHANGES, MAX_PAGE_CURSOR_BYTES};
 use rusqlite::Connection;
 use shellboy_protocol::outputs_reply::{
     ArtifactOutputChange, AttachmentOutputChange, OUTPUTS_WINDOW_LIMIT, OutputsChange,
@@ -8,7 +8,7 @@ use shellboy_protocol::outputs_reply::{
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 // Operation and Thread IDs may escape sixfold. A cursor is URL-safe base64.
-// Size the fixed envelope once, including the longest truncation marker.
+// Size the fixed envelope once, including both continuation tokens and the longest compatible marker.
 pub(super) fn content_budget() -> usize {
     static BUDGET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *BUDGET.get_or_init(|| {
@@ -18,8 +18,10 @@ pub(super) fn content_budget() -> usize {
             thread_id: escaped.clone(),
             artifacts: vec![],
             attachments: vec![],
-            attachment_window: OutputsPrefix::FirstRowTooLarge,
+            attachment_window: OutputsPrefix::ByteLimit,
             artifacts_truncated: false,
+            artifact_next_cursor: Some("A".repeat(MAX_PAGE_CURSOR_BYTES)),
+            attachment_next_cursor: Some("A".repeat(MAX_PAGE_CURSOR_BYTES)),
             change_cursor: "A".repeat(token),
         };
         crate::protocol::MAX_FRAME_BYTES
@@ -73,12 +75,32 @@ pub(super) fn window(
         },
     )?
     .expect("baseline visitor never stops");
+    let artifact_next_cursor = artifacts_truncated
+        .then(|| {
+            crate::artifacts::thread_list_cursor(
+                thread,
+                artifacts
+                    .last()
+                    .expect("truncated artifact prefix is nonempty"),
+            )
+        })
+        .transpose()?;
+    let attachment_next_cursor = if attachment_window == OutputsPrefix::Complete {
+        None
+    } else {
+        attachments
+            .last()
+            .map(|last| crate::attachments::outputs_list_cursor(db, thread, last))
+            .transpose()?
+    };
     Ok(OutputsWindow {
         thread_id: thread.into(),
         artifacts,
         artifacts_truncated,
         attachments,
         attachment_window,
+        artifact_next_cursor,
+        attachment_next_cursor,
         change_cursor,
     })
 }
@@ -380,12 +402,18 @@ mod tests {
                     attachments: vec![],
                     attachment_window: marker,
                     artifacts_truncated: false,
+                    artifact_next_cursor: Some("A".repeat(MAX_PAGE_CURSOR_BYTES)),
+                    attachment_next_cursor: matches!(
+                        marker,
+                        OutputsPrefix::RowLimit | OutputsPrefix::ByteLimit
+                    )
+                    .then(|| "A".repeat(MAX_PAGE_CURSOR_BYTES)),
                     change_cursor: "_".repeat(MAX_OPAQUE_TOKEN_BYTES),
                 },
             ))
             .unwrap();
             assert!(used + content_budget() <= MAX_FRAME_BYTES);
-            if marker == OutputsPrefix::FirstRowTooLarge {
+            if marker == OutputsPrefix::ByteLimit {
                 assert_eq!(used + content_budget(), MAX_FRAME_BYTES);
             }
         }

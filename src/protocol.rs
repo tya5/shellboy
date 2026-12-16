@@ -763,6 +763,8 @@ pub(crate) fn wait_timeout_reason(timeout_ms: u64) -> String {
     format!("wait reached its {timeout_ms} ms deadline; targets continue")
 }
 
+pub(crate) const MAX_PAGE_CURSOR_BYTES: usize = 8192;
+
 /// Versioned opaque page cursor. Scope, filters, and revision bind it to one query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PageCursor {
@@ -789,7 +791,7 @@ impl PageCursor {
                 "cursor no longer matches this query",
             )
         };
-        if token.len() > 8192 {
+        if token.len() > MAX_PAGE_CURSOR_BYTES {
             return Err(expired());
         }
         let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| expired())?;

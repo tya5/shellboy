@@ -22,6 +22,7 @@ fn valid_scheme(name: &str) -> bool {
 }
 
 type Result<T> = std::result::Result<T, ApiError>;
+const THREAD_LIST_ORDER: &str = "updated_at";
 const LIST: &str = "artifact.list.updated_at_desc.id_asc";
 const OWNER_LIST: &str = "artifact.list.owner.created_at_desc.id_asc";
 const SCHEME_LIST: &str = "artifact.list.scheme.updated_at_desc.id_asc";
@@ -218,6 +219,18 @@ fn list_cursor(scope: &str, target: &str, key: String) -> Result<String> {
     }
     .encode()
 }
+fn artifact_sort_key(timestamp: &str, id: &str) -> String {
+    serde_json::json!([timestamp, id]).to_string()
+}
+
+pub(crate) fn thread_list_cursor(thread: &str, after: &ArtifactSummary) -> Result<String> {
+    list_cursor(
+        LIST,
+        thread,
+        artifact_sort_key(&after.updated_at, &after.artifact_id),
+    )
+}
+
 fn page<T, F>(
     mut items: Vec<T>,
     limit: usize,
@@ -253,7 +266,7 @@ pub(crate) fn outputs_window(
 ) -> Result<Vec<ArtifactSummary>> {
     let query = format!(
         "SELECT {FIELDS} FROM artifact a INDEXED BY artifact_thread_page {LATEST_JOIN}
-         WHERE a.thread_id=?1 ORDER BY a.updated_at DESC,a.id LIMIT ?2"
+         WHERE a.thread_id=?1 ORDER BY a.{THREAD_LIST_ORDER} DESC,a.id LIMIT ?2"
     );
     let mut stmt = db.prepare(&query).map_err(sql)?;
     stmt.query_map(params![thread, limit], summary)
@@ -304,7 +317,7 @@ pub(crate) fn list(
             "artifact_thread_page",
             "a.thread_id=?1",
             Some(thread),
-            "updated_at",
+            THREAD_LIST_ORDER,
             false,
         ),
         (None, Some(scheme)) => (
@@ -367,7 +380,7 @@ pub(crate) fn list(
             } else {
                 &a.updated_at
             };
-            serde_json::json!([timestamp, a.artifact_id]).to_string()
+            artifact_sort_key(timestamp, &a.artifact_id)
         },
     )
 }

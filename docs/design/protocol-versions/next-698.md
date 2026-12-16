@@ -12,3 +12,7 @@
 The shared request envelope caps `operation_id` at 1,024 UTF-8 bytes. A
 pre-dispatch rejection of a longer ID omits the reply ID; the one-request IPC
 connection correlates the typed error.
+
+- A truncated nonempty `outputs.window` section supplies its list verb's next
+  cursor so an explicit More read starts after the shown prefix. No list cursor
+  is emitted in change events.

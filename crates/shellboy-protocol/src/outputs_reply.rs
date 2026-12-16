@@ -72,5 +72,7 @@ record!(OutputsWindow {
     attachments: Vec<SavedOutputAttachment>,
     attachment_window: OutputsPrefix,
     artifacts_truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")] artifact_next_cursor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] attachment_next_cursor: Option<String>,
     change_cursor: String
 });
