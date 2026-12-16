@@ -161,11 +161,12 @@ impl Signals {
                 true
             }
         };
-        self.mark(if overflow {
-            Work::EventBacklog
+        if overflow {
+            self.remember_ended_runs_overflow();
+            self.mark(Work::EventBacklog);
         } else {
-            Work::EndedRuns
-        });
+            self.mark(Work::EndedRuns);
+        }
     }
     /// Ended Runs to process now; the caller re-queues the unfinished ones.
     pub fn take_ended_runs(&self) -> Vec<String> {
@@ -294,10 +295,28 @@ mod tests {
             set
         });
         signals.run_ended("overflow");
-        assert!(signals.take().contains(Work::EventBacklog));
+        let work = signals.take();
+        assert!(work.contains(Work::EventBacklog));
+        // An aborted sweep returns the fact without restoring the wake.
+        assert!(
+            signals
+                .claim_ended_runs_overflow(work.contains(Work::EventBacklog))
+                .pending
+        );
+        assert!(signals.take().is_empty());
         let runs = signals.take_ended_runs();
         assert_eq!(runs.len(), ENDED_RUNS_CAPACITY);
         assert!(signals.take_ended_runs().is_empty());
+        signals.run_ended("later");
+        let work = signals.take();
+        assert!(work.contains(Work::EndedRuns));
+        assert!(!work.contains(Work::EventBacklog));
+        {
+            let mut sweep = signals.claim_ended_runs_overflow(work.contains(Work::EndedRuns));
+            assert!(sweep.pending);
+            sweep.pending = false;
+        }
+        assert!(!signals.claim_ended_runs_overflow(true).pending);
     }
 
     #[tokio::test]
