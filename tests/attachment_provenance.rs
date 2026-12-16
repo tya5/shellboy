@@ -440,6 +440,7 @@ async fn saved_file_and_tool_history_survives_switching_between_responses_and_me
 
     let select = |connection: &str, model: &str| {
         Command::ThreadSet(Box::new(ThreadSetArgs {
+            agent_session_reset: false,
             thread_id: Some(thread.clone()),
             connection: Some(connection.into()),
             model: Some(model.into()),
@@ -907,6 +908,7 @@ async fn separate_sources_same_path_model_switch_fork_and_owner_restart_preserve
     request(
         &control,
         Command::ThreadSet(Box::new(ThreadSetArgs {
+            agent_session_reset: false,
             auto_compact_target_percent: None,
             summary_max_chars: None,
             max_tokens: None,
@@ -2547,6 +2549,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, month_of_failures: bool) 
         request(
             &control,
             Command::ThreadSet(Box::new(ThreadSetArgs {
+                agent_session_reset: false,
                 thread_id: Some(thread.into()),
                 model: Some("other-model".into()),
                 connection: None,

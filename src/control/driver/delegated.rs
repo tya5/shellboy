@@ -2,7 +2,8 @@
 use super::*;
 use crate::model::http::AgentGeneration;
 use shellboy_protocol::agent::{
-    AgentFailureReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection, Update,
+    AgentFailureReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection, SessionUpdate,
+    Update,
 };
 use std::{collections::BTreeMap, sync::OnceLock};
 use tokio::sync::oneshot;
@@ -34,11 +35,9 @@ pub(in crate::control) enum TurnCall {
     Finish(
         String,
         Outcome,
-        Option<String>,
         Option<AttemptUsage>,
         Option<AgentFailureReason>,
         Option<ReportedSelection>,
-        bool,
     ),
 }
 
@@ -62,11 +61,8 @@ pub(in crate::control) struct Terminal {
 impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
-            TurnCall::Finish(operation, outcome, session, usage, reason, selection, fresh)
-                if self.finish
-                    == finish_digest(
-                        &operation, outcome, &session, usage, reason, &selection, fresh,
-                    ) =>
+            TurnCall::Finish(operation, outcome, usage, reason, selection)
+                if self.finish == finish_digest(&operation, outcome, usage, reason, &selection) =>
             {
                 Ok(self.result.clone())
             }
@@ -97,24 +93,11 @@ fn conflict(message: &str) -> ApiError {
 fn finish_digest(
     operation: &str,
     outcome: Outcome,
-    session: &Option<String>,
     usage: Option<AttemptUsage>,
     reason: Option<AgentFailureReason>,
     selection: &Option<ReportedSelection>,
-    fresh: bool,
 ) -> String {
-    let bytes = match (reason, selection, fresh) {
-        (_, _, true) => {
-            serde_json::to_vec(&(operation, outcome, session, usage, reason, selection, fresh))
-        }
-        (_, Some(selection), false) => {
-            serde_json::to_vec(&(operation, outcome, session, usage, reason, selection))
-        }
-        (Some(reason), None, false) => {
-            serde_json::to_vec(&(operation, outcome, session, usage, reason))
-        }
-        (None, None, false) => serde_json::to_vec(&(operation, outcome, session, usage)),
-    };
+    let bytes = serde_json::to_vec(&(operation, outcome, usage, reason, selection));
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
 
@@ -124,7 +107,7 @@ fn reported_failure(reason: Option<AgentFailureReason>) -> ApiError {
         Some(AgentFailureReason::SelectionRefused) => {
             "The agent did not accept the selected model or effort."
         }
-        Some(AgentFailureReason::SavedSessionLoadFailed) => {
+        Some(AgentFailureReason::SessionResumeFailed) => {
             "The agent could not load the saved session. No new session was started."
         }
         Some(AgentFailureReason::AgentExited) => "The agent exited before finishing the Turn.",
@@ -232,6 +215,7 @@ impl Output {
                 .any(|result| result.call_id == call_id)
         };
         let valid = match &update {
+            Update::Session { .. } => unreachable!("session observations bypass output"),
             Update::Text { .. } => true,
             Update::ToolCall {
                 call_id,
@@ -283,6 +267,7 @@ impl Output {
         live: Option<&change_clock::LiveTextGuard<'_>>,
     ) {
         match update {
+            Update::Session { .. } => unreachable!("session observations bypass output"),
             Update::Text { delta } => {
                 if self.kind == StepKind::Empty {
                     self.kind = StepKind::Text;
@@ -440,6 +425,89 @@ async fn reserve_next_text(
         .map_err(storage_error)
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+enum SessionMode {
+    Continue { id: String },
+    Fresh,
+    Handoff,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SessionCause {
+    IdentityChanged,
+    NoSaved,
+    NotFound,
+}
+
+struct SessionGrant {
+    saved: Option<String>,
+    mode: SessionMode,
+    handoff_line: Option<String>,
+}
+
+impl SessionGrant {
+    fn new(
+        saved: Option<String>,
+        history: bool,
+        thread: &str,
+        connection: &str,
+        generation: &AgentGeneration,
+    ) -> Self {
+        let mode = match saved.as_deref() {
+            Some(raw) => {
+                match crate::config::AgentSession::recover(raw, connection, &generation.definition)
+                {
+                    Some(id) => SessionMode::Continue { id },
+                    None => SessionMode::Handoff,
+                }
+            }
+            None if history => SessionMode::Handoff,
+            None => SessionMode::Fresh,
+        };
+        let handoff_line = (history || matches!(mode, SessionMode::Handoff)).then(|| {
+            format!("Read earlier History with `shellboy history window --thread {thread}`, including any compaction summary there. Page History as needed.")
+        });
+        Self {
+            saved,
+            mode,
+            handoff_line,
+        }
+    }
+
+    fn notice(&self, update: &SessionUpdate) -> Result<Option<Value>, ApiError> {
+        use shellboy_protocol::agent::ResumeUnavailable;
+        let (start, cause) = match (&self.mode, update) {
+            (SessionMode::Continue { id }, SessionUpdate::Loaded { id: loaded })
+                if id == loaded =>
+            {
+                return Ok(None);
+            }
+            (SessionMode::Fresh, SessionUpdate::Fresh { .. }) => ("fresh", SessionCause::NoSaved),
+            (SessionMode::Handoff, SessionUpdate::Handoff { cause: None, .. }) => (
+                "handoff",
+                if self.saved.is_some() {
+                    SessionCause::IdentityChanged
+                } else {
+                    SessionCause::NoSaved
+                },
+            ),
+            (
+                SessionMode::Continue { id },
+                SessionUpdate::Handoff {
+                    id: new,
+                    cause: Some(ResumeUnavailable::NotFound),
+                },
+            ) if id != new => ("handoff", SessionCause::NotFound),
+            _ => return Err(conflict("Agent session update does not match the grant")),
+        };
+        Ok(Some(
+            json!({"kind":"agent_session_started_fresh","start":start,"cause":cause}),
+        ))
+    }
+}
+
 pub(super) async fn drive(
     control: &Arc<Control>,
     snapshot: &Snapshot,
@@ -483,9 +551,9 @@ pub(super) async fn drive(
         crate::control::db::read_only(&control.store.database, "AgentTurnGrant", move |db| {
             let session = db.query_row("SELECT backend_session FROM thread WHERE id=?1", [&thread], |r| r.get::<_, Option<String>>(0))?;
             // The delegated adoption receipt also predates persisted session bindings.
-            let had_continuity = session.is_some() || db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM model_attempt WHERE thread_id=?1 AND kind='conversation' AND state='completed' AND json_type(input_manifest_json,'$.agent_finish')='object')",
-                [&thread], |r| r.get::<_, bool>(0),
+            let history: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND (n.turn_id<>?2 OR n.kind='summary'))",
+                params![thread, turn], |row| row.get(0),
             )?;
             let mut query = db.prepare("SELECT n.payload_json FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND n.kind IN ('user','event','attachment') ORDER BY p.ordinal")?;
             let mut rows = query.query(params![thread, turn])?;
@@ -511,19 +579,14 @@ pub(super) async fn drive(
                 }
                 settled.push(id);
             }
-            // A prior attempt in this Turn could have opened a replacement backend
-            // session that had not yet been bound. Never hand out the older Thread reference.
-            let retried: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE turn_id=?1 AND kind='conversation')", [&turn], |row| row.get(0))?;
-            Ok((if retried { None } else { session }, had_continuity, input, settled))
+            Ok((session, history, input, settled))
         }).await
     };
-    let (session, had_continuity, mut input, settled) = match loaded {
+    let (session, history, mut input, settled) = match loaded {
         Ok(input) => input,
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
-    let session = session.and_then(|raw| {
-        crate::config::AgentSession::recover(&raw, connection, &generation.definition)
-    });
+    let session = SessionGrant::new(session, history, &snapshot.thread, connection, &generation);
     if !status_parts.is_empty() {
         input.push(json!({"role":"developer","content":status_parts}));
     }
@@ -533,7 +596,7 @@ pub(super) async fn drive(
         json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})
     }).collect::<Vec<_>>();
     let prepared = Arc::new(prepared);
-    let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"backend_session":session,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
+    let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":{"head":instructions,"handoff_line":session.handoff_line},"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
     let admitted_grant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lane = TurnLane {
         attempt: attempt.clone(),
@@ -559,6 +622,7 @@ pub(super) async fn drive(
         let cancellation = || json!({"kind":"cancelled","attempt_id":attempt});
         let mut steps = None;
         let mut interrupted = false;
+        let mut session_reported = false;
         loop {
             let (request, reply) = tokio::select! { biased;
                 _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
@@ -635,6 +699,37 @@ pub(super) async fn drive(
                         Ok(grant.clone())
                     }
                 }
+                TurnCall::Append(Update::Session { session: update }) => {
+                    if cancel.is_cancelled() {
+                        Ok(cancellation())
+                    } else if steps.is_none() || session_reported {
+                        Err(conflict("Agent Turn is not accepting a session update"))
+                    } else {
+                        match session.notice(&update) {
+                            Err(error) => Err(error),
+                            Ok(notice) => {
+                                let _config = control.config_write.lock().await;
+                                match control.require_agent_generation(connection, &generation) {
+                                    Err(error) => Err(error),
+                                    Ok(()) => {
+                                        let write = notice.map(|notice| {
+                                            let binding = crate::config::AgentSession::bind(connection, &generation.definition, update.id().to_owned());
+                                            (binding, notice)
+                                        });
+                                        match adoption::append_agent_session(control, snapshot, &attempt, session.saved.clone(), write).await {
+                                            Ok(true) => {
+                                                session_reported = true;
+                                                Ok(json!({"kind":"accepted"}))
+                                            }
+                                            Ok(false) => Ok(cancellation()),
+                                            Err(error) => { let _ = reply.send(Err(error.clone())); return Err(error); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 TurnCall::Append(update) => {
                     if cancel.is_cancelled() {
                         Ok(cancellation())
@@ -653,7 +748,7 @@ pub(super) async fn drive(
                         Err(conflict("Agent Turn is not admitted"))
                     }
                 }
-                TurnCall::Finish(operation, outcome, session, usage, reason, selection, fresh) => {
+                TurnCall::Finish(operation, outcome, usage, reason, selection) => {
                     let Some(steps) = &mut steps else {
                         let _ = reply.send(Err(conflict("Agent Turn is not admitted")));
                         continue;
@@ -676,7 +771,7 @@ pub(super) async fn drive(
                                 }
                             }
                             let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
+                                finish: finish_digest(&operation, outcome, usage, reason, &selection),
                                 result: cancellation(),
                             }));
                             let _ = reply.send(Ok(cancellation()));
@@ -687,7 +782,7 @@ pub(super) async fn drive(
                         recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason, reported_selection: selection.clone() })).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
-                            finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
+                            finish: finish_digest(&operation, outcome, usage, reason, &selection),
                             result: result.clone(),
                         }));
                         let _ = reply.send(Ok(result));
@@ -712,16 +807,13 @@ pub(super) async fn drive(
                         let finish = adoption::DelegatedFinish {
                             operation: operation.clone(),
                             reported_selection: selection.clone(),
-                            session_started_fresh: fresh,
-                            had_continuity,
-                            backend_session: session.clone().map(|reference| crate::config::AgentSession::bind(connection, &generation.definition, reference)),
                         };
                         match adoption::finish_delegated_steps(control, snapshot, &attempt, finish, raw, steps.attachments.clone()).await
                         {
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
                                 let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, &session, usage, reason, &selection, fresh),
+                                    finish: finish_digest(&operation, outcome, usage, reason, &selection),
                                         result: result.clone(),
                                 }));
                                 let _ = reply.send(Ok(result));

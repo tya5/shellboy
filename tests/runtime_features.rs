@@ -1503,6 +1503,7 @@ async fn context_observations_wait_for_a_request_boundary_and_survive_failed_htt
     request(
         &control,
         Command::ThreadSet(Box::new(ThreadSetArgs {
+            agent_session_reset: false,
             auto_compact_target_percent: None,
             summary_max_chars: None,
             max_tokens: None,
@@ -1578,6 +1579,7 @@ async fn model_a_b_a_never_revives_prior_reasoning_but_preserves_canonical_dag()
             request(
                 &control,
                 Command::ThreadSet(Box::new(ThreadSetArgs {
+                    agent_session_reset: false,
                     auto_compact_target_percent: None,
                     summary_max_chars: None,
                     max_tokens: None,

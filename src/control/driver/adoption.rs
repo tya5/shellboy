@@ -3,9 +3,6 @@ use super::*;
 pub(super) struct DelegatedFinish {
     pub(super) operation: String,
     pub(super) reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
-    pub(super) session_started_fresh: bool,
-    pub(super) had_continuity: bool,
-    pub(super) backend_session: Option<crate::config::AgentSession>,
 }
 
 /// An external tool observation has no native shell execution identity.
@@ -310,6 +307,45 @@ pub(super) async fn settle_delegated_step(
     Ok(saved)
 }
 
+pub(super) async fn append_agent_session(
+    control: &Control,
+    current: &Snapshot,
+    attempt: &str,
+    previous: Option<String>,
+    write: Option<(crate::config::AgentSession, Value)>,
+) -> Result<bool, ApiError> {
+    let current = current.clone();
+    let thread = current.thread.clone();
+    let attempt = attempt.to_owned();
+    let clock = control.change_clock.clone();
+    let changed = write.is_some();
+    let saved = control.store.database.call(move |db| {
+        let tx = db.transaction()?;
+        if !live_outcome_generation(&tx, &current)? || !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM thread t JOIN model_attempt a ON a.thread_id=t.id
+             WHERE t.id=?1 AND t.profile_id=?2 AND t.reasoning_epoch=?3 AND t.deleted_at IS NULL
+             AND t.backend_session IS ?4 AND a.id=?5 AND a.turn_id=?6 AND a.generation=?7 AND a.state='inflight')",
+            params![current.thread,current.profile,current.epoch,previous,attempt,current.turn,current.generation],
+            |row| row.get::<_, bool>(0),
+        )? { return Ok(false); }
+        if let Some((binding, notice)) = write {
+            tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1", params![current.thread,binding.encode()])?;
+            let node = id();
+            let append = history::append_node_with_cut(&tx, &current.thread, &node, Some(&current.turn), "event", &notice, &now())?;
+            let mutation = clock.prepare_selected_path(&tx, &current.thread)?;
+            tx.commit()?;
+            clock.record_with_history([current.thread.as_str()], |id| super::super::db::committed_summary(db,id), None,
+                Some(mutation), None, |display| append.image(db, &current.thread, &node, display), None);
+        }
+        Ok(true)
+    }).await.map_err(storage_error)?;
+    if changed && saved {
+        control.index.wake();
+        control.notify_thread_changed(&thread, false);
+    }
+    Ok(saved)
+}
+
 pub(super) async fn finish_delegated_steps(
     control: &Control,
     current: &Snapshot,
@@ -326,7 +362,7 @@ pub(super) async fn finish_delegated_steps(
     let saved = control.store.database.call(move |db| {
         let tx = db.transaction()?;
         if !live_outcome_generation(&tx, &current)? { return Ok(false); }
-        let digest = crate::digest::sha256_hex(json!({"response":raw,"backend_session":finish.backend_session,"selection":finish.reported_selection,"fresh":finish.session_started_fresh}).to_string());
+        let digest = crate::digest::sha256_hex(json!({"response":raw,"selection":finish.reported_selection}).to_string());
         if tx.execute("UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.agent_finish',json_object('operation',?5,'digest',?6)) WHERE id=?1 AND thread_id=?2 AND turn_id=?3 AND generation=?4 AND state='inflight'", params![attempt,current.thread,current.turn,current.generation,finish.operation,digest])? != 1 { return Ok(false); }
         model::request_path::complete_delegated_attempt(&tx, &attempt, &raw, &now())?;
         model::request_path::save_reported_selection(&tx, &attempt, finish.reported_selection.as_ref())?;
@@ -334,14 +370,8 @@ pub(super) async fn finish_delegated_steps(
         if current.human_retry {
             crate::control::usage_limit_retry::end_human_retry(&tx, &current.turn, current.generation)?;
         }
-        if let Some(session) = &finish.backend_session {
-            tx.execute("UPDATE thread SET backend_session=?2 WHERE id=?1 AND profile_id=?3 AND reasoning_epoch=?4 AND deleted_at IS NULL",params![current.thread,session.encode(),current.profile,current.epoch])?;
-        }
         let answer: Option<String> = tx.query_row("SELECT p.node_id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal DESC LIMIT 1", params![current.thread,current.turn], |r|r.get(0)).optional()?;
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
-        if finish.session_started_fresh && finish.had_continuity {
-            appends.append(&id(), "event", &json!({"kind":"agent_session_started_fresh"}))?;
-        }
         for receipt in &current.receipts { tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?; }
         for event in &current.events { crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt))?; }
         let completed = if let Some(answer) = &answer {

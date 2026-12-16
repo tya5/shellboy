@@ -2836,6 +2836,7 @@ async fn assert_background_notice(has_remaining_call: bool) {
     command(
         &control,
         Command::ThreadSet(Box::new(ThreadSetArgs {
+            agent_session_reset: false,
             auto_compact_target_percent: None,
             summary_max_chars: None,
             max_tokens: None,

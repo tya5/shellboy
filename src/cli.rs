@@ -1727,6 +1727,9 @@ pub struct ThreadRewindOptions {
 }
 #[derive(Debug, Clone, Args)]
 pub struct ThreadSetOptions {
+    /// Discard the saved agent session reference without deleting Thread History.
+    #[arg(long)]
+    pub agent_session_reset: bool,
     /// Instruction file; relative to the target effective cwd.
     #[arg(long)]
     pub agents: Option<PathBuf>,
@@ -2900,6 +2903,7 @@ impl Cli {
                     recovery_run_id: a.run_id,
                 }),
                 ThreadCommand::Set(a) => C::ThreadSet(Box::new(wire::ThreadSetArgs {
+                    agent_session_reset: a.agent_session_reset,
                     agents: path_option(a.agents)?,
                     title: a.title,
                     connection: a.connection,
