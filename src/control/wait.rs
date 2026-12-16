@@ -1076,63 +1076,108 @@ mod tests {
             let incoming = std::mem::replace(&mut ipc.incoming, receive);
             let dispatch = tokio::spawn(control.clone().serve(incoming));
             let mut clients = Vec::new();
-            let mut collectors = Vec::new();
-            // Keep native collectors out of the unrelated-change phase: their
-            // initial output or terminal work can race independently on Windows.
             for (n, id) in ["sa", "sb"].into_iter().enumerate() {
-                let [committed] = control.observe_wait_registrations([format!("{}.0:{n}", owner.instance_id)]);
-                clients.push(ipc.connect_command(n, Command::Wait(args(WaitCondition::ShellEnded { execution_id: id.into() }, 30_000))).await);
+                let [committed] =
+                    control.observe_wait_registrations([format!("{}.0:{n}", owner.instance_id)]);
+                clients.push(
+                    ipc.connect_command(
+                        n,
+                        Command::Wait(args(
+                            WaitCondition::ShellEnded {
+                                execution_id: id.into(),
+                            },
+                            30_000,
+                        )),
+                    )
+                    .await,
+                );
                 acknowledged(committed).await;
             }
-            let subscriptions = ["sa", "sb"].map(|id| {
-                control.waits.keyed.track_delivery_to(&wakes::Key::ShellTerminal(id.into()))
-            });
-            let deliveries = || subscriptions.each_ref().map(|count| count());
+            let keyed = &control.waits.keyed;
+            let [a, b] =
+                ["sa", "sb"].map(|id| keyed.subscriber_for(&Key::ShellTerminal(id.into())));
+            let unrelated_publication =
+                keyed.observe_publication(Key::Changed(Some("parent".into())));
             let unrelated = Command::ThreadSet(Box::new(ThreadSetArgs {
-                thread_id: Some("parent".into()), title: Some("unrelated change".into()),
+                thread_id: Some("parent".into()),
+                title: Some("unrelated change".into()),
                 ..Default::default()
             }));
-            assert!(ipc.connect_command(3, unrelated).await.await.unwrap().unwrap().ok);
-            assert_eq!(deliveries(), [0, 0], "the wake owner must not target either Wait for an unrelated Thread change");
-            for (id, thread, run, turn) in [("sa", "a", "ra", "ta"), ("sb", "b", "rb", "tb")] {
-                let shell = crate::shell::ShellSupervisor::new(&crate::config::Config::default())
-                    .spawn(id.into(), directory.path().into(), serde_json::from_value(json!({
-                        "command": if cfg!(windows) { "set /p hold= & exit /b 7" } else { "read hold; exit 7" },
-                        "stdin_open": true
-                    })).unwrap(), Default::default()).await.unwrap();
-                let handle = shell.handle.clone();
-                let collector = control.clone();
-                let task = tokio::spawn(async move {
-                    super::super::driver::shell_output::collect_shell(&collector,
-                        &mut super::super::driver::shell_output::ShellOwner::Run {
-                            thread: thread.into(), run: run.into(), turn: turn.into(),
-                        }, id, shell).await.unwrap()
-                });
-                collectors.push((handle, task));
-            }
-            let read = |id: &str| Command::ShellGet(ExecutionTarget { execution_id: id.into() });
-            let (a, done_a) = collectors.remove(0);
-            a.write("go\n", "utf-8").await.unwrap();
-            done_a.await.unwrap();
+            assert!(
+                ipc.connect_command(3, unrelated)
+                    .await
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .ok
+            );
+            let targets = unrelated_publication.await.unwrap();
+            assert!(
+                !targets.contains(&a) && !targets.contains(&b),
+                "unrelated Thread publication must target neither Wait"
+            );
+
+            // B has a saved running row and a real IPC Wait, but no native writer.
+            // A can exit immediately: its exact terminal publication is already armed.
+            let completion = keyed.observe_publication(Key::ShellTerminal("sa".into()));
+            let shell = crate::shell::ShellSupervisor::new(&crate::config::Config::default())
+                .spawn(
+                    "sa".into(),
+                    directory.path().into(),
+                    serde_json::from_value(json!({
+                        "command": "exit 7"
+                    }))
+                    .unwrap(),
+                    Default::default(),
+                )
+                .await
+                .unwrap();
+            let native = super::super::driver::shell_output::collect_shell(
+                &control,
+                &mut super::super::driver::shell_output::ShellOwner::Run {
+                    thread: "a".into(),
+                    run: "ra".into(),
+                    turn: "ta".into(),
+                },
+                "sa",
+                shell,
+            )
+            .await
+            .unwrap();
+            assert_eq!(native.exit_code, Some(7));
+            let targets = completion.await.unwrap();
+            assert!(
+                targets.contains(&a),
+                "A must be targeted for its saved completion"
+            );
+            assert!(!targets.contains(&b), "A's settlement must not wake B");
+            let read = |id: &str| {
+                Command::ShellGet(ExecutionTarget {
+                    execution_id: id.into(),
+                })
+            };
             let saved = clients.remove(0).await.unwrap().unwrap().result.unwrap();
             assert_eq!(saved["status"], "satisfied");
-            let shell = ipc.connect_command(4, read("sa")).await.await.unwrap().unwrap().result.unwrap();
+            let shell = ipc
+                .connect_command(4, read("sa"))
+                .await
+                .await
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap();
             for key in ["state", "exit_code", "output_complete"] {
                 assert_eq!(saved["snapshot"]["conditions"][0][key], shell[key]);
             }
-            let [a_deliveries, b_deliveries] = deliveries();
-            assert!(a_deliveries > 0, "A must be targeted for its saved completion");
-            assert_eq!(b_deliveries, 0, "A's settlement must not wake B");
             clients.remove(0).abort();
-            let (b, done_b) = collectors.remove(0);
-            b.stop();
-            done_b.await.unwrap();
             control.shutdown().await.unwrap();
             ipc.server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             assert!(control.waits.keyed.is_empty());
             owner.shutdown().await.unwrap();
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 
     async fn acknowledged(observed: tokio::sync::oneshot::Receiver<()>) {
@@ -2170,14 +2215,20 @@ mod tests {
         };
         let first = control.request(poll(None)).await.result.unwrap();
         let at = first["change_cursor"].as_str().unwrap().to_owned();
-        let deliveries = control
-            .waits
-            .keyed
-            .track_delivery_to(&Key::Turn("ta".into()));
+        let keyed = &control.waits.keyed;
+        let lifecycle = keyed.subscriber_for(&Key::Turn("ta".into()));
+        let text = keyed.observe_publication(Key::Live(Some("streaming".into())));
         control.stream_delta("streaming", "attempt", "x", false, 0);
         let value = control.request(poll(Some(at))).await.result.unwrap();
         assert_eq!(value["status"], "text");
-        assert_eq!(deliveries(), 0, "text must not target the lifecycle Wait");
+        let targets = crate::test_watchdog::watchdog("stream text fan-out", text)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !targets.contains(&lifecycle),
+            "text must not target the lifecycle Wait"
+        );
         // A saved change still reaches it.
         owner
             .db
@@ -2231,9 +2282,19 @@ mod tests {
                 2 => Key::Run("ra".into()),
                 _ => Key::Turn("ta".into()),
             };
-            let deliveries = control.waits.keyed.track_delivery_to(&terminal);
-            control.waits.keyed.publish([Key::ShellOutput("sa".into())]);
-            assert_eq!(deliveries(), 0, "output must not target the lifecycle Wait");
+            let keyed = &control.waits.keyed;
+            let lifecycle = keyed.subscriber_for(&terminal);
+            let output = Key::ShellOutput("sa".into());
+            let published = keyed.observe_publication(output.clone());
+            keyed.publish([output]);
+            let targets = crate::test_watchdog::watchdog("shell output fan-out", published)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                !targets.contains(&lifecycle),
+                "output must not target the lifecycle Wait"
+            );
             owner.db.call(move |db| {
                 db.execute_batch(match case {
                     0 => "UPDATE shell_execution SET state='exited',output_complete=1,exit_code=0 WHERE id='sa'",
