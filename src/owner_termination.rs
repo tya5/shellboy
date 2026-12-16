@@ -69,7 +69,7 @@ impl Source {
 #[cfg(all(test, unix))]
 struct ServeFixture {
     grace: CancellationToken,
-    accepted: tokio::sync::mpsc::UnboundedSender<Source>,
+    accepted: AtomicBool,
 }
 
 struct Shared {
@@ -130,8 +130,10 @@ impl Shared {
                 Some(next)
             });
         #[cfg(all(test, unix))]
-        if let Some(fixture) = self.fixture.get() {
-            let _ = fixture.accepted.send(source);
+        if let Some(fixture) = self.fixture.get()
+            && !fixture.accepted.swap(true, Ordering::Relaxed)
+        {
+            eprintln!("serve-stop-accepted");
         }
         #[cfg(unix)]
         self.stop_requested.cancel();
@@ -325,20 +327,15 @@ impl Termination {
     #[cfg(all(test, unix))]
     pub(crate) fn serve_fixture_frames(&self) -> CancellationToken {
         let grace = CancellationToken::new();
-        let (accepted, mut receive) = tokio::sync::mpsc::unbounded_channel();
         assert!(
             self.shared
                 .fixture
                 .set(ServeFixture {
                     grace: grace.clone(),
-                    accepted
+                    accepted: AtomicBool::new(false),
                 })
                 .is_ok()
         );
-        tokio::spawn(async move {
-            assert!(receive.recv().await.is_some());
-            eprintln!("serve-stop-accepted");
-        });
         grace
     }
     #[cfg(all(test, unix))]
