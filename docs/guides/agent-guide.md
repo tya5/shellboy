@@ -416,6 +416,49 @@ instead.
 External `https://` images are shown only if the person's external-images
 setting allows them.
 
+### Review a document as images
+
+When the person reviews a deck, workbook or page, show it in the reply instead of only linking the file. Render the slides, sheets or pages yourself with the shell, then reply with Markdown images that use relative paths. Consecutive image lines render as a thumbnail grid in Studio, and a click opens the image.
+
+```markdown
+![Slide 3](review/deck-v2/slide-03.png)
+![Slide 4](review/deck-v2/slide-04.png)
+```
+
+Windows, PowerPoint through PowerShell COM. Use absolute paths. `Presentation.Export` writes one PNG per slide into a folder (named `Slide1.PNG`, `Slide2.PNG`, ...); `Slide.Export` writes one file.
+
+```powershell
+$app = New-Object -ComObject PowerPoint.Application
+$pres = $app.Presentations.Open("C:\work\deck-v2.pptx", -1, 0, 0)  # ReadOnly, Untitled, WithWindow = false
+$pres.Export("C:\work\review\deck-v2", "PNG", 1280, 720)
+$pres.Slides.Item(3).Export("C:\work\review\deck-v2\slide-03.png", "PNG", 1280, 720)
+$pres.Close(); $app.Quit()
+```
+
+Windows, Excel through COM. `ExportAsFixedFormat` with `Type` 0 (`xlTypePDF`) writes a PDF of the sheet; convert it to PNG as below.
+
+```powershell
+$xl = New-Object -ComObject Excel.Application
+$wb = $xl.Workbooks.Open("C:\work\book-v2.xlsx", 0, $true)  # UpdateLinks, ReadOnly
+$wb.Worksheets.Item(1).ExportAsFixedFormat(0, "C:\work\review\book-v2.pdf")
+$wb.Close($false); $xl.Quit()
+```
+
+Elsewhere, LibreOffice and Poppler:
+
+```bash
+soffice --headless --convert-to pdf --outdir review deck-v2.pptx
+mkdir -p review/deck-v2 && pdftoppm -png -r 80 review/deck-v2.pdf review/deck-v2/slide
+```
+
+`pdftoppm` pads the page number to the width of the page count (`slide-03.png` for a 12-page file), so list the folder before you write the image paths. These commands follow the vendors' documentation and are untested here: the PowerPoint and Excel COM examples on Windows, and the LibreOffice and Poppler pair against a real deck. Check that the output files exist before you link them. On Windows without Office, `soffice` may be an option.
+
+- **First draft, or when asked:** show every slide.
+- **Revision:** show only the changed slides, labelled with their slide numbers, plus a link to the full deck. A deck can have 20 or more slides; do not repeat the unchanged ones.
+- **Link every file you produce or update** in the reply. Keep versions in place as `name-v2.pptx`, `name-v3.pptx`, so the latest is obvious.
+
+The person usually points at what to fix instead of editing. A note can arrive as text such as `slide-03.png, area 10%-60% / 20%-40%: <note>`, with the cropped image attached. Read the file name as the slide, and the two ranges as the horizontal and vertical extent of the area in the full image. Map that region back to the shape, cell range or paragraph in the source document, edit it, then render and show the changed slide again. If the area is ambiguous, ask with `message ask` instead of guessing.
+
 ## Thread artifacts
 
 Register every output meant for the person as a Thread artifact rather than only pasting its path in a reply. Clients show registered artifacts to the person. Register each result once and update that artifact when you revise it, rather than creating duplicates. Mention the artifact in your final reply.
