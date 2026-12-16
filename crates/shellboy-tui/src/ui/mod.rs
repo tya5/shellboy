@@ -53,17 +53,11 @@ mod help;
 mod history_interaction;
 use crate::history_items;
 use crate::history_items::ItemKey;
-pub(crate) mod i18n {
-    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-    #[cfg(test)]
-    pub(super) use crate::i18n::assert_invariant_ui_symbols;
-    pub(crate) use crate::i18n::{Message, local};
-    #[cfg(test)]
-    include!("i18n_mount.rs");
-}
 mod awaiting_human;
 mod branches;
 mod held_input;
+#[path = "i18n_mount.rs"]
+pub(crate) mod i18n;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod input;

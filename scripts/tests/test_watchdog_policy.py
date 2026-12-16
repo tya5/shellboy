@@ -131,17 +131,45 @@ async fn witness() {{
                 self.assertEqual([(v['function'], v['rule']) for v in findings(inventory)],
                                  [('witness', 'wall-deadline')])
 
+    def test_nested_external_module_inherits_test_scope(self):
+        root = self.fixture({
+            'src/lib.rs': f'{DENY}\n#[cfg(test)] mod tests {{ mod cases; }}',
+            'src/cases.rs': 'fn production() { let _ = Instant::now() + hold; }',
+            'src/tests/cases.rs': """mod nested {
+    #[path = "../fixtures/sample.rs"] mod sample;
+}
+fn helper() { let _ = crate::test_clock::std_now() + hold; }
+""",
+            'src/tests/cases/nested/.keep': '',
+            'src/tests/cases/fixtures/sample.rs': 'use crate::test_clock::tokio_now;',
+        })
+        inventory = TestInventory(root)
+        self.assertEqual([(v['file'], v['function']) for v in findings(inventory)],
+                         [('src/tests/cases.rs', 'helper')])
+        self.assertEqual(inventory.check_lint_scopes(), [
+            'src/tests/cases/fixtures/sample.rs:1: call crate::test_clock::std_now() '
+            'or crate::test_clock::tokio_now() directly',
+        ])
+
+    def test_unresolved_test_module_reports_its_path(self):
+        root = self.fixture({
+            'src/lib.rs': f'{DENY}\n#[cfg(test)] mod tests {{ #[path = "lost.rs"] mod cases; }}',
+        })
+        self.assertEqual(TestInventory(root).check_lint_scopes(),
+                         ['src/tests/lost.rs: unresolved test module'])
+
     def test_fixture_clock_scope_accepts_declaration_and_direct_calls(self):
         root = self.fixture({
             'Cargo.toml': '[[test]]\npath = "tests/native.rs"',
             'tests/native.rs': DENY.replace('#[', '#![') + """
-mod test_clock;
+#[path = "support/clock.rs"] mod test_clock;
 fn witness() {
     let _ = crate::test_clock::std_now();
     let _ = crate::test_clock::tokio_now();
     // use crate::test_clock::*;
 }
 """,
+            'tests/support/clock.rs': '',
         })
         self.assertEqual(TestInventory(root).check_lint_scopes(), [])
 
