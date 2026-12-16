@@ -302,7 +302,7 @@ mod tests {
 
     #[tokio::test]
     async fn restoring_failed_ended_runs_retains_overflow_without_a_mark_or_wake() {
-        use futures::FutureExt;
+        use futures_util::FutureExt;
 
         let signals = Signals::default();
         for n in 0..ENDED_RUNS_CAPACITY {
