@@ -1,6 +1,5 @@
 use super::*;
 use crate::protocol::ApiError;
-use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
 
