@@ -657,7 +657,7 @@ mod tests {
 }
 
 #[cfg(all(test, unix))]
-#[path = "tui_native_force_tests.rs"]
+#[path = "owner_native_force_tests.rs"]
 mod native_force;
 
 #[cfg(all(test, unix))]

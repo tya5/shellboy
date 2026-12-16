@@ -81,7 +81,7 @@ async fn second_signal_forces_without_waiting_for_blocked_database_cleanup() {
     let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "tui_termination::native_force::resident_owner_child",
+            "owner_termination::native_force::resident_owner_child",
             "--ignored",
             "--nocapture",
         ])
