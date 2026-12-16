@@ -694,9 +694,9 @@ fn shutdown_owner_crash_child() {
             })).await;
             let port: u16 = std::env::var("SHELLBOY_SERVICE_READY_PORT").unwrap().parse().unwrap();
             let command = if cfg!(windows) {
-                format!(r#"$socket = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $writer = [IO.StreamWriter]::new($socket.GetStream()); $writer.WriteLine($PID); $writer.Dispose(); $socket.Dispose(); Start-Sleep -Seconds 600"#)
+                format!(r#"$socket = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $writer = [IO.StreamWriter]::new($socket.GetStream()); $writer.WriteLine($PID); $writer.Flush(); [void]$socket.GetStream().ReadByte(); $writer.Dispose(); $socket.Dispose()"#)
             } else {
-                format!(r#"exec /bin/bash -c 'printf "%s\n" "$$" > /dev/tcp/127.0.0.1/{port} && exec sleep 600'"#)
+                format!(r#"exec /bin/bash -c 'exec 9<>/dev/tcp/127.0.0.1/{port} && printf "%s\n" "$$" >&9 && IFS= read -r fixture_input <&9'"#)
             };
             rpc(&control, Command::ServiceAdd(ServiceAddArgs {
                 name: None,
@@ -879,24 +879,26 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
         .stdout(std::process::Stdio::null());
     let mut victim = spawn_shutdown_victim(&mut command);
     release_contained(&mut victim);
-    async fn pid(readiness: &TcpListener) -> u32 {
+    async fn pid(readiness: &TcpListener) -> (u32, tokio::net::TcpStream) {
         use tokio::io::AsyncBufReadExt;
         test_watchdog::watchdog("service publishes native PID", async {
             let (stream, _) = readiness.accept().await.unwrap();
-            let line = tokio::io::BufReader::new(stream)
-                .lines()
-                .next_line()
-                .await
-                .unwrap()
+            let mut reader = tokio::io::BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            let pid = line
+                .strip_suffix('\n')
+                .expect("complete PID frame")
+                .trim()
+                .parse()
                 .unwrap();
-            let pid = line.parse().unwrap();
             assert!(pid > 1);
-            pid
+            (pid, reader.into_inner())
         })
         .await
         .unwrap()
     }
-    let first = pid(&readiness).await;
+    let (first, _first_hold) = pid(&readiness).await;
     #[cfg(windows)]
     let process = {
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE};
@@ -928,7 +930,8 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
         .unwrap();
     let dispatcher = tokio::spawn(control.clone().serve(receive));
     control.start().await.unwrap();
-    assert_ne!(pid(&readiness).await, first);
+    let (second, _second_hold) = pid(&readiness).await;
+    assert_ne!(second, first);
     owner
         .db
         .call(|db| {

@@ -187,7 +187,7 @@
     "reason": "Kernel notifications do not prove process or process-group absence on all supported kernels. This exception is for absence after stop only, never readiness. https://github.com/tya5/shellboy/issues/701"
   },
   {
-    "file": "tests/termination_signals.rs",
+    "file": "src/tui_native_force_tests.rs",
     "rule": "native-absence",
     "fingerprint": "termination_signals::second_signal_forces_without_waiting_for_blocked_database_cleanup",
     "count": 1,

@@ -9,6 +9,7 @@ async fn resident_owner_child() {
     let root = PathBuf::from(std::env::var_os("SHELLBOY_NATIVE_FORCE_FIXTURE").unwrap());
     let termination = Termination::install(&tokio::runtime::Handle::current()).unwrap();
     assert!(termination.shared.force_decision.set(force_frame).is_ok());
+    let _grace = install_driven_grace(&termination);
     let (accepted, mut signals) = tokio::sync::mpsc::unbounded_channel();
     assert!(termination.shared.accepted.set(accepted).is_ok());
     let prepared = crate::owner_session::initialize_reporting(
@@ -27,7 +28,8 @@ async fn resident_owner_child() {
             "native-force-shell".into(),
             root,
             serde_json::from_value(serde_json::json!({
-                "command": "trap '' TERM; printf '%s\\n' \"$$\"; exec sleep 60"
+                "command": "trap '' TERM; printf '%s\\n' \"$$\"; IFS= read -r fixture_input",
+                "stdin_open": true
             }))
             .unwrap(),
             Default::default(),
@@ -122,16 +124,9 @@ async fn second_signal_forces_without_waiting_for_blocked_database_cleanup() {
     .await
     .unwrap();
     hold.execute_batch("ROLLBACK").unwrap();
-    crate::test_watchdog::wait_for_condition(
-        "forced exit retires its native process group",
-        async || {
-            if unsafe { libc::kill(-group, 0) } == 0 {
-                None
-            } else {
-                Some(())
-            }
-        },
-    )
+    crate::test_watchdog::observe_process_disappearance([
+        crate::test_watchdog::NativeAbsence::Group(native.0),
+    ])
     .await
     .expect("forced exit left its known native process group alive");
     native.0 = 0;

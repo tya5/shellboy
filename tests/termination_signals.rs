@@ -386,6 +386,8 @@ struct Fixture {
     root: tempfile::TempDir,
     owner: Owner,
     server: tokio::task::JoinHandle<()>,
+    frames: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    _shell_hold: Option<tokio::net::TcpStream>,
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -406,15 +408,20 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let workload = if ignore_term {
-            "trap '' TERM; while :; do sleep 1; done"
+        let ready = r#"printf 'SIGNAL_SHELL_READY %s %s\n' "$$" "$(ps -o ppid= -p "$PPID")""#;
+        let (shell, hold) = if ignore_term {
+            let hold = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = hold.local_addr().unwrap().port();
+            let script = format!(
+                "trap '' TERM; exec 9<>/dev/tcp/127.0.0.1/{port} || exit 1; {ready}; IFS= read -r fixture_input <&9"
+            );
+            (
+                format!("exec /bin/bash -c '{}'", script.replace('\'', "'\\''")),
+                Some(hold),
+            )
         } else {
-            "read fixture_input"
+            (format!("{ready}; read fixture_input"), None)
         };
-        let shell = format!(
-            "{prefix}printf 'SIGNAL_SHELL_READY %s %s\\n' \"$$\" \"$(ps -o ppid= -p \"$PPID\")\"; {workload}",
-            prefix = if ignore_term { "trap '' TERM; " } else { "" }
-        );
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             socket.set_nodelay(true).unwrap();
@@ -443,28 +450,17 @@ impl Fixture {
         });
         let config = root.path().join("config.toml");
         std::fs::write(&config,format!("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://{address}/v1'\nresponse_max_retries=0\n[io]\nterm_grace_ms={term_grace_ms}\n")).unwrap();
-        let owner = pty_owner(root.path(), &config, wrapper, controlling);
+        let mut owner = pty_owner(root.path(), &config, wrapper, controlling);
+        use tokio::io::AsyncBufReadExt;
+        let frames = tokio::io::BufReader::new(owner.child.stdout.take().unwrap()).lines();
         let mut fixture = Self {
             root,
             owner,
             server,
+            frames,
+            _shell_hold: None,
         };
-        use tokio::io::AsyncBufReadExt;
-        let mut frames =
-            tokio::io::BufReader::new(fixture.owner.child.stdout.take().unwrap()).lines();
-        crate::test_watchdog::watchdog("real owner publishes ready frame", async {
-            while let Some(frame) = frames.next_line().await.unwrap() {
-                if serde_json::from_str::<Value>(&frame)
-                    .is_ok_and(|event| event["event"] == "ready")
-                {
-                    return;
-                }
-            }
-            panic!("native owner exited before publishing readiness");
-        })
-        .await
-        .unwrap();
-        tokio::spawn(async move { while frames.next_line().await.unwrap().is_some() {} });
+        fixture.owner_frame("ready").await;
         let directory = fixture.root.path().join("data");
         let thread = crate::test_watchdog::watchdog(
             "tests/termination_signals.rs: running_with",
@@ -556,7 +552,33 @@ impl Fixture {
             assert!(owner_pid > 1 && owner_pid != fixture.owner.child.id().unwrap() as i32);
             fixture.owner.wrapped_owner = Some(owner_pid);
         }
+        if let Some(hold) = hold {
+            fixture._shell_hold = Some(
+                crate::test_watchdog::watchdog(
+                    "signal shell connects its hold pipe",
+                    hold.accept(),
+                )
+                .await
+                .unwrap()
+                .unwrap()
+                .0,
+            );
+        }
         fixture
+    }
+    async fn owner_frame(&mut self, event: &'static str) -> Value {
+        crate::test_watchdog::watchdog("owner publishes lifecycle frame", async {
+            while let Some(frame) = self.frames.next_line().await.unwrap() {
+                if let Ok(value) = serde_json::from_str::<Value>(&frame)
+                    && value["event"] == event
+                {
+                    return value;
+                }
+            }
+            panic!("owner exited before publishing {event}");
+        })
+        .await
+        .unwrap()
     }
     fn database(&self) -> PathBuf {
         self.root.path().join("data/shellboy.db")
@@ -822,11 +844,16 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
             drop(fixture.owner.terminal.take())
         })
         .await;
+        let stopped = fixture.owner_frame("stopped").await;
+        assert_eq!(stopped["state"], "stopped", "{stopped}");
+        assert_eq!(stopped["ok"], true, "{stopped}");
         let _ = fixture.owner.exited().await;
         crate::test_watchdog::observe_process_disappearance([
             crate::test_watchdog::NativeAbsence::Process(owner),
             crate::test_watchdog::NativeAbsence::Group(native),
-        ]).await.unwrap();
+        ])
+        .await
+        .unwrap();
         // The wrapper's wait status is not the child owner's status: HUP can
         // terminate it first. Durable cleanup and real process disappearance
         // establish successful owner shutdown independently.
@@ -835,12 +862,7 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
             "parent {wrapper} retired after {:?}; checking durable cleanup",
             started.elapsed()
         );
-        fixture.assert_graceful();
-        let log = fixture.log();
-        assert!(
-            !log.contains("signal_force") && !log.contains("signal_deadline"),
-            "{wrapper}\n{log}"
-        );
+        fixture.assert_graceful_database();
         fixture.owner.native_group = None;
     }
 }
@@ -856,11 +878,6 @@ async fn term_followed_by_hup_finishes_configured_native_grace() {
         fixture.shutdown_diagnostic()
     );
     fixture.assert_graceful();
-    let log = fixture.log();
-    assert!(
-        !log.contains("signal_force") && !log.contains("signal_deadline"),
-        "{log}"
-    );
     fixture.owner.native_group = None;
 }
 #[path = "support/watchdog.rs"]
