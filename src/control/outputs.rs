@@ -176,3 +176,75 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
         attachment_window,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::model_fixture::{fixture, rpc};
+    use crate::protocol::Command;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn retention_charges_only_matching_keys_in_the_armed_thread() {
+        let (root, owner, control, _, model) = fixture().await;
+        let make = || Command::ThreadCreate(serde_json::from_value(json!({})).unwrap());
+        let armed = rpc(&control, make()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let other = rpc(&control, make()).await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let paths: Vec<_> = (0..=MAX_EVENT_CHANGES)
+            .map(|i| root.path().join(format!("attachment-{i}")))
+            .collect();
+        let add = |thread: &str, paths: &[std::path::PathBuf]| {
+            Command::AttachmentAdd(
+                serde_json::from_value(
+                    json!({"thread_id": thread, "paths": paths, "kind": "file"}),
+                )
+                .unwrap(),
+            )
+        };
+        let mut last = None;
+        for path in &paths {
+            last = Some(rpc(&control, add(&armed, std::slice::from_ref(path))).await);
+        }
+        let last = last.unwrap()[0]["attachment_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let unrelated = root.path().join("other-only");
+        rpc(&control, add(&other, std::slice::from_ref(&unrelated))).await;
+        control
+            .store
+            .database
+            .call(move |db| {
+                let audience = HashSet::from([armed.clone()]);
+                let scope = |paths| Batch::for_retention(db, audience.clone(), &paths);
+                let unrelated = scope(HashSet::from([unrelated.to_string_lossy().into_owned()]))?;
+                assert!(unrelated.0.is_empty());
+                let matched = scope(HashSet::from([paths
+                    .last()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()]))?;
+                assert_eq!(matched.0[&armed].attachments, BTreeSet::from([last]));
+                assert!(!matched.0[&armed].lost);
+                let overflow = scope(
+                    paths
+                        .into_iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect(),
+                )?;
+                assert!(overflow.0[&armed].lost);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        model.abort();
+    }
+}
