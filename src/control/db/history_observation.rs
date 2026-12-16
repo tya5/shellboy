@@ -298,10 +298,13 @@ impl Store {
     pub(super) async fn observe_outputs_window(
         &self,
         thread: String,
+        operation_id: String,
         shell: bool,
         cancel: tokio_util::sync::CancellationToken,
     ) -> Result<MutationResult> {
-        use shellboy_protocol::outputs_reply::{OUTPUTS_WINDOW_LIMIT, OutputsWindow};
+        use shellboy_protocol::outputs_reply::{
+            OUTPUTS_WINDOW_LIMIT, OutputsPrefix, OutputsWindow,
+        };
 
         let observer = self.database.clone();
         let inspection = self.open_ordered_inspection(&cancel).await?;
@@ -342,28 +345,58 @@ impl Store {
                         if !available {
                             return Err(error(ErrorCode::ThreadNotFound, "Thread is unavailable"));
                         }
-                        let mut artifacts = crate::artifacts::outputs_window(
-                            db,
-                            &thread,
-                            OUTPUTS_WINDOW_LIMIT + 1,
-                        )?;
-                        let artifacts_truncated = artifacts.len() > OUTPUTS_WINDOW_LIMIT as usize;
-                        artifacts.truncate(OUTPUTS_WINDOW_LIMIT as usize);
-                        let (attachments, attachment_window) = crate::attachments::outputs_window(
-                            db,
-                            &thread,
-                            OUTPUTS_WINDOW_LIMIT,
-                            crate::control::outputs::BASELINE_ATTACHMENT_BYTES,
-                        )?;
-                        db.execute_batch("COMMIT").map_err(sql_error)?;
-                        Ok(OutputsWindow {
+                        let mut window = OutputsWindow {
                             thread_id: thread,
-                            artifacts,
-                            artifacts_truncated,
-                            attachments,
-                            attachment_window,
+                            artifacts: Vec::new(),
+                            artifacts_truncated: false,
+                            attachments: Vec::new(),
+                            attachment_window: OutputsPrefix::FirstRowTooLarge,
                             change_cursor: cursor,
-                        })
+                        };
+                        // Reserve the longest marker up front; refund its unused bytes
+                        // before admitting the last attachment (see outputs_window).
+                        let envelope = crate::model::wire_bytes::json_len(
+                            &crate::protocol::Response::success(&operation_id, &window),
+                        )
+                        .map_err(|e| crate::storage::save_error(e.to_string()))?
+                            as usize;
+                        let mut remaining = crate::protocol::MAX_FRAME_BYTES
+                            .checked_sub(envelope)
+                            .ok_or_else(|| {
+                                error(
+                                    ErrorCode::InputLimit,
+                                    "Outputs response envelope exceeds the frame limit",
+                                )
+                            })?;
+                        for (index, item) in crate::artifacts::outputs_window(
+                            db,
+                            &window.thread_id,
+                            OUTPUTS_WINDOW_LIMIT + 1,
+                        )?
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let bytes = crate::model::wire_bytes::json_len(&item)
+                                .map_err(|e| crate::storage::save_error(e.to_string()))?
+                                as usize
+                                + usize::from(index != 0);
+                            if index == OUTPUTS_WINDOW_LIMIT as usize || bytes > remaining {
+                                window.artifacts_truncated = true;
+                                remaining += 1; // JSON `true` is one byte shorter than `false`.
+                                break;
+                            }
+                            remaining -= bytes;
+                            window.artifacts.push(item);
+                        }
+                        (window.attachments, window.attachment_window) =
+                            crate::attachments::outputs_window(
+                                db,
+                                &window.thread_id,
+                                OUTPUTS_WINDOW_LIMIT,
+                                remaining,
+                            )?;
+                        db.execute_batch("COMMIT").map_err(sql_error)?;
+                        Ok(window)
                     },
                 )
                 .map_err(StorageError::into_api_error)?;
