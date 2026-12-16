@@ -373,6 +373,18 @@ impl Request {
     }
 }
 
+pub(crate) fn validate_operation_id_length(id: &str) -> Result<(), ApiError> {
+    if id.len() > MAX_OPAQUE_TOKEN_BYTES {
+        return Err(invalid(format!(
+            "operation_id exceeds {MAX_OPAQUE_TOKEN_BYTES} bytes"
+        ))
+        .details(
+            serde_json::json!({"field":"operation_id","limit_bytes":MAX_OPAQUE_TOKEN_BYTES}),
+        ));
+    }
+    Ok(())
+}
+
 impl Request {
     pub(crate) fn validate_envelope(&self) -> Result<(), ApiError> {
         if self.protocol_version != PROTOCOL_VERSION {
@@ -383,14 +395,7 @@ impl Request {
             ));
         }
         nonempty(&self.operation_id, "operation_id")?;
-        if self.operation_id.len() > MAX_OPAQUE_TOKEN_BYTES {
-            return Err(invalid(format!(
-                "operation_id exceeds {MAX_OPAQUE_TOKEN_BYTES} bytes"
-            ))
-            .details(
-                serde_json::json!({"field":"operation_id","limit_bytes":MAX_OPAQUE_TOKEN_BYTES}),
-            ));
-        }
+        validate_operation_id_length(&self.operation_id)?;
         if let Some(origin) = &self.origin {
             for (name, value) in [
                 ("instance_id", &origin.instance_id),
@@ -417,6 +422,7 @@ impl Validate for Request {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Response<T> {
     pub protocol_version: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub operation_id: String,
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -451,7 +457,18 @@ impl<T> Response<T> {
                 true,
             ));
         }
-        nonempty(&self.operation_id, "operation_id")?;
+        let over_limit = !self.ok
+            && self.operation_id.is_empty()
+            && self.error.as_ref().is_some_and(|error| {
+                error.code == ErrorCode::InvalidArgument
+                    && error.details.as_ref().is_some_and(|details| {
+                        details["field"] == "operation_id"
+                            && details["limit_bytes"] == MAX_OPAQUE_TOKEN_BYTES
+                    })
+            });
+        if !over_limit {
+            nonempty(&self.operation_id, "operation_id")?;
+        }
         if (self.ok && self.result.is_some() && self.error.is_none())
             || (!self.ok && self.error.is_some() && self.result.is_none())
         {

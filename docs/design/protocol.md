@@ -20,6 +20,12 @@ wait条件は `type` tagの `turn_completed` / `run_ended` / `shell_ended` / `sh
 
 通信frameは4 byte unsigned big-endian長＋UTF-8 JSON、版はenvelopeに置く。1 frameの上限は8MiB。最大1MiBのdraft/stdinがJSONで制御文字ごと6 byteへ展開されてもmetadataと共に収まるための境界であり、入力本文上限を引き上げるものではない。prefix前EOFは正常切断、途中prefix/payload EOFはio_failed、0/超過長はinput_limit、JSON不正はinvalid_argument。長さ検査を割当より先に行う。
 
+IPC serves one request per connection. A request whose `operation_id` exceeds
+1,024 UTF-8 bytes is rejected before dispatch with `invalid_argument` and
+`details: {field: "operation_id", limit_bytes: 1024, ...}`. This is the only
+reply that omits `operation_id`; the connection correlates the rejection. A
+valid-length ID is echoed exactly, never truncated or hashed.
+
 一覧は `Page<T>`。既定50/最大200、検索既定10/最大50、本文既定/最大65,536 bytes。抜粋512 Unicode文字、多バイト境界、raw stream独立decoderは各取得実装の責務。`PageCursor` はbase64url(JSON)のopaque version1 token。scope/filter/selection又はbody revision/encoding/watermark/last sort keyを保持する。query/revision変更はcursor_expired、encoding変更はcursor_encoding_mismatch。ページsizeをtokenへ含めず変更可能とする。これは改ざん防止署名ではなく個人ローカル操作の整合境界。shell raw cursorはsequence/stream/offset/retention/decode持越しを必要とするため、PageCursorへ無理に流用せずshell実装の専用型とする。
 
 ## External client stability and versioning (Issue #244 A2)

@@ -8,3 +8,7 @@
   report loss when its bounded lookup cannot prove every key.
 - On loss or resync, keep the last view while fetching one bounded Outputs
   window. No list or detail request is needed to apply a covered unit.
+
+The shared request envelope caps `operation_id` at 1,024 UTF-8 bytes. A
+pre-dispatch rejection of a longer ID omits the reply ID; the one-request IPC
+connection correlates the typed error.
