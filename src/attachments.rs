@@ -1324,28 +1324,46 @@ fn saved_selection(
     })
 }
 
-pub(crate) fn outputs_window(
+pub(crate) fn output_items(
+    db: &Connection,
+    thread: &str,
+    ids: &std::collections::BTreeSet<String>,
+    mut visit: impl FnMut(shellboy_protocol::outputs_reply::SavedOutputAttachment) -> bool,
+) -> Result<bool, ApiError> {
+    if ids.is_empty() {
+        return Ok(true);
+    }
+    let mut stmt = db.prepare(ATTACHMENT_EXACT_SQL).map_err(sql_error)?;
+    let keys = serde_json::to_string(ids).expect("attachment keys serialize");
+    let mut rows = stmt.query(params![thread, keys]).map_err(sql_error)?;
+    while let Some(row) = rows.next().map_err(sql_error)? {
+        if !visit(shellboy_protocol::outputs_reply::SavedOutputAttachment {
+            row: saved_selection(db, thread, row)?,
+            selected_order: row.get(9).map_err(sql_error)?,
+        }) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn visit_outputs_prefix(
     db: &Connection,
     thread: &str,
     limit: u32,
     byte_limit: usize,
-) -> Result<
-    (
-        Vec<shellboy_protocol::outputs_reply::SavedOutputAttachment>,
-        shellboy_protocol::outputs_reply::OutputsPrefix,
-    ),
-    ApiError,
-> {
+    mut visit: impl FnMut(shellboy_protocol::outputs_reply::SavedOutputAttachment) -> bool,
+) -> Result<Option<shellboy_protocol::outputs_reply::OutputsPrefix>, ApiError> {
     use shellboy_protocol::outputs_reply::{OutputsPrefix, SavedOutputAttachment};
     let mut stmt = db.prepare(ATTACHMENT_LIST_SQL).map_err(sql_error)?;
     let mut rows = stmt
         .query(params![thread, i64::MAX, 0, "", limit + 1])
         .map_err(sql_error)?;
-    let mut items = Vec::new();
     let mut remaining = byte_limit;
+    let mut count = 0;
     while let Some(row) = rows.next().map_err(sql_error)? {
-        if items.len() == limit as usize {
-            return Ok((items, OutputsPrefix::RowLimit));
+        if count == limit as usize {
+            return Ok(Some(OutputsPrefix::RowLimit));
         }
         let item = SavedOutputAttachment {
             row: saved_selection(db, thread, row)?,
@@ -1353,31 +1371,21 @@ pub(crate) fn outputs_window(
         };
         let bytes = crate::model::wire_bytes::json_len(&item)
             .map_err(|e| crate::storage::save_error(e.to_string()))? as usize
-            + 1;
+            + usize::from(count != 0);
         let Some(left) = remaining.checked_sub(bytes) else {
-            let state = if items.is_empty() {
+            return Ok(Some(if count == 0 {
                 OutputsPrefix::FirstRowTooLarge
             } else {
                 OutputsPrefix::ByteLimit
-            };
-            return Ok((items, state));
+            }));
         };
         remaining = left;
-        items.push(item);
+        count += 1;
+        if !visit(item) {
+            return Ok(None);
+        }
     }
-    Ok((items, OutputsPrefix::Complete))
-}
-
-pub(crate) fn output_selection_exists(
-    db: &Connection,
-    thread: &str,
-    id: &str,
-) -> rusqlite::Result<bool> {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attachment_selection WHERE thread_id=?1 AND attachment_id=?2)",
-        params![thread, id],
-        |row| row.get(0),
-    )
+    Ok(Some(OutputsPrefix::Complete))
 }
 
 pub fn list_tx(

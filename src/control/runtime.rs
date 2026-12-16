@@ -2079,12 +2079,7 @@ mod cancel_tests {
             }),
             "{page}"
         );
-        assert_eq!(outputs["attachments"].as_array().unwrap().len(), 2);
-        assert_eq!(
-            outputs["attachments"][1]["item"]["attachment_id"],
-            attachment
-        );
-        assert_eq!(outputs["attachments"][1]["item"]["selected"], false);
+        assert_eq!(outputs["attachments"].as_array().unwrap().len(), 1);
         cursor = page["change_cursor"].clone();
         let (ready, pending) = subscribe(&cursor);
         watchdog("Outputs removal Wait armed", ready)
@@ -2150,9 +2145,9 @@ mod cancel_tests {
         let dispatcher = tokio::spawn(control.clone().serve(receive));
         let client = crate::ipc::Client::published(owner.loaded.data_dir.clone());
         for (size, count, expected, visible) in [
-            (crate::protocol::MAX_FRAME_BYTES / 8, 4, "byte_limit", 3),
+            (crate::protocol::MAX_FRAME_BYTES / 8, 8, "byte_limit", 7),
             (
-                crate::protocol::MAX_FRAME_BYTES / 2,
+                crate::protocol::MAX_FRAME_BYTES - 8192,
                 1,
                 "first_row_too_large",
                 0,

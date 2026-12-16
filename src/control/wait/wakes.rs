@@ -425,9 +425,7 @@ impl Wakes {
                 if let Some((_, old_bytes, _)) = cursor.outputs.remove(thread) {
                     cursor.outputs_bytes -= old_bytes;
                 }
-                if bytes
-                    <= crate::control::change_clock::MAX_EVENT_HISTORY_BYTES - cursor.outputs_bytes
-                {
+                if bytes <= crate::control::outputs::content_budget() - cursor.outputs_bytes {
                     cursor
                         .outputs
                         .insert(thread.into(), (seq, bytes, image.clone()));

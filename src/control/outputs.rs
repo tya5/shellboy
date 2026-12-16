@@ -3,18 +3,92 @@ use crate::protocol::MAX_EVENT_CHANGES;
 use rusqlite::Connection;
 use shellboy_protocol::outputs_reply::{
     ArtifactOutputChange, AttachmentOutputChange, OUTPUTS_WINDOW_LIMIT, OutputsChange,
-    OutputsPrefix,
+    OutputsPrefix, OutputsWindow,
 };
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-// The other half covers the bounded artifact rows and response envelope.
-pub(super) const BASELINE_ATTACHMENT_BYTES: usize = crate::protocol::MAX_FRAME_BYTES / 2;
+// Operation and Thread IDs may escape sixfold. A cursor is URL-safe base64.
+// Size the fixed envelope once, including the longest truncation marker.
+pub(super) fn content_budget() -> usize {
+    static BUDGET: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        let token = crate::protocol::MAX_OPAQUE_TOKEN_BYTES;
+        let escaped = "\0".repeat(token);
+        let empty = OutputsWindow {
+            thread_id: escaped.clone(),
+            artifacts: vec![],
+            attachments: vec![],
+            attachment_window: OutputsPrefix::FirstRowTooLarge,
+            artifacts_truncated: false,
+            change_cursor: "A".repeat(token),
+        };
+        crate::protocol::MAX_FRAME_BYTES
+            - encoded(&crate::protocol::Response::success(escaped, empty))
+                .expect("empty Outputs envelope serializes")
+    })
+}
+
+fn encoded(value: &impl serde::Serialize) -> Option<usize> {
+    crate::model::wire_bytes::json_len(value)
+        .ok()
+        .map(|n| n as usize)
+}
+
+fn artifact_prefix(
+    db: &Connection,
+    thread: &str,
+) -> Result<
+    (
+        Vec<shellboy_protocol::outputs_reply::ArtifactSummary>,
+        bool,
+        usize,
+    ),
+    crate::protocol::ApiError,
+> {
+    let mut rows = crate::artifacts::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT + 1)?;
+    let truncated = rows.len() > OUTPUTS_WINDOW_LIMIT as usize;
+    rows.truncate(OUTPUTS_WINDOW_LIMIT as usize);
+    let bytes = encoded(&rows).expect("saved artifacts serialize") - 2;
+    let remaining = content_budget().checked_sub(bytes).ok_or_else(|| {
+        crate::storage::save_error("Saved artifact prefix exceeds the Outputs frame")
+    })?;
+    Ok((rows, truncated, remaining))
+}
+
+pub(super) fn window(
+    db: &Connection,
+    thread: &str,
+    change_cursor: String,
+) -> Result<OutputsWindow, crate::protocol::ApiError> {
+    let (artifacts, artifacts_truncated, remaining) = artifact_prefix(db, thread)?;
+    let mut attachments = Vec::new();
+    let attachment_window = crate::attachments::visit_outputs_prefix(
+        db,
+        thread,
+        OUTPUTS_WINDOW_LIMIT,
+        remaining,
+        |item| {
+            attachments.push(item);
+            true
+        },
+    )?
+    .expect("baseline visitor never stops");
+    Ok(OutputsWindow {
+        thread_id: thread.into(),
+        artifacts,
+        artifacts_truncated,
+        attachments,
+        attachment_window,
+        change_cursor,
+    })
+}
 
 #[derive(Clone, Debug, Default)]
 struct Keys {
     artifacts: BTreeSet<String>,
     attachments: BTreeSet<String>,
     lost: bool,
+    prior_prefix: Option<BTreeSet<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -73,6 +147,31 @@ impl Batch {
         Ok(())
     }
 
+    pub(crate) fn capture_prefix(&mut self, db: &Connection, thread: &str) {
+        let keys = self.0.entry(thread.into()).or_default();
+        if keys.prior_prefix.is_some() || keys.lost {
+            return;
+        }
+        let Ok((_, _, remaining)) = artifact_prefix(db, thread) else {
+            return;
+        };
+        let mut ids = BTreeSet::new();
+        if crate::attachments::visit_outputs_prefix(
+            db,
+            thread,
+            OUTPUTS_WINDOW_LIMIT,
+            remaining,
+            |item| {
+                ids.insert(item.row.attachment_id);
+                true
+            },
+        )
+        .is_ok()
+        {
+            keys.prior_prefix = Some(ids);
+        }
+    }
+
     pub(super) fn artifact(&mut self, thread: &str, id: String) {
         self.record(thread, id, true);
     }
@@ -100,7 +199,10 @@ impl Batch {
     }
 
     pub(super) fn threads(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
+        self.0
+            .iter()
+            .filter(|(_, k)| k.lost || !k.artifacts.is_empty() || !k.attachments.is_empty())
+            .map(|(id, _)| id.as_str())
     }
 
     pub(super) fn offer(
@@ -130,13 +232,10 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
     // With k possibly displaced rows, unchanged entrants can only be among the
     // final k rows of the committed first window. Re-sending an unchanged row is
     // harmless; do not guess a tombstone for a row displaced by sort order.
+    let (rows, truncated, prefix_bytes) = artifact_prefix(db, thread).ok()?;
     let artifacts_truncated = if keys.artifacts.is_empty() {
         None
     } else {
-        let mut rows =
-            crate::artifacts::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT + 1).ok()?;
-        let truncated = rows.len() > OUTPUTS_WINDOW_LIMIT as usize;
-        rows.truncate(OUTPUTS_WINDOW_LIMIT as usize);
         let start = rows.len().saturating_sub(keys.artifacts.len());
         artifacts.extend(rows.into_iter().skip(start).filter_map(|item| {
             (!keys.artifacts.contains(&item.artifact_id))
@@ -144,42 +243,58 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
         }));
         Some(truncated)
     };
+    let mut left = remaining.checked_sub(encoded(&artifacts)?)?;
     let mut attachments = Vec::new();
-    let attachment_window = if keys.attachments.is_empty() {
-        None
-    } else {
-        // Changes to availability or selection can change the encoded cut,
-        // even with stable sort keys. Carry the same ordered prefix as the
-        // baseline rather than infer its old byte boundary.
-        let payload_budget = remaining.min(BASELINE_ATTACHMENT_BYTES);
-        let (rows, state) =
-            crate::attachments::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT, payload_budget)
-                .ok()?;
-        if payload_budget < BASELINE_ATTACHMENT_BYTES
-            && matches!(
-                state,
-                OutputsPrefix::ByteLimit | OutputsPrefix::FirstRowTooLarge
-            )
-        {
+    let mut unobserved = keys.attachments.clone();
+    let mut push = |change| {
+        let Some(bytes) = encoded(&change) else {
+            return false;
+        };
+        let Some(rest) = left.checked_sub(bytes + 1) else {
+            return false;
+        };
+        left = rest;
+        attachments.push(change);
+        true
+    };
+    if !crate::attachments::output_items(db, thread, &keys.attachments, |item| {
+        unobserved.remove(&item.row.attachment_id);
+        push(AttachmentOutputChange::Upsert { item })
+    })
+    .ok()?
+    {
+        return None;
+    }
+    for id in &unobserved {
+        if !push(AttachmentOutputChange::Remove {
+            attachment_id: id.clone(),
+        }) {
             return None;
         }
-        for id in &keys.attachments {
-            if !crate::attachments::output_selection_exists(db, thread, id).ok()? {
-                attachments.push(AttachmentOutputChange::Remove {
-                    attachment_id: id.clone(),
-                });
+    }
+    let attachment_window = crate::attachments::visit_outputs_prefix(
+        db,
+        thread,
+        OUTPUTS_WINDOW_LIMIT,
+        prefix_bytes,
+        |item| {
+            let id = &item.row.attachment_id;
+            if keys.attachments.contains(id)
+                || keys
+                    .prior_prefix
+                    .as_ref()
+                    .is_some_and(|before| before.contains(id))
+            {
+                return true;
             }
-        }
-        attachments.extend(
-            rows.into_iter()
-                .map(|item| AttachmentOutputChange::Upsert { item }),
-        );
-        Some(state)
-    };
+            push(AttachmentOutputChange::Upsert { item })
+        },
+    )
+    .ok()??;
     Some(OutputsChange::Complete {
         artifacts,
         attachments,
-        attachment_window,
+        attachment_window: Some(attachment_window),
         artifacts_truncated,
     })
 }
@@ -190,6 +305,35 @@ mod tests {
     use crate::control::model_fixture::{fixture, rpc};
     use crate::protocol::Command;
     use serde_json::json;
+
+    #[test]
+    fn outputs_content_budget_reserves_the_worst_encoded_envelope() {
+        use crate::protocol::{MAX_FRAME_BYTES, MAX_OPAQUE_TOKEN_BYTES, Response};
+        let id = "\u{1f}".repeat(MAX_OPAQUE_TOKEN_BYTES);
+        for marker in [
+            OutputsPrefix::Complete,
+            OutputsPrefix::RowLimit,
+            OutputsPrefix::ByteLimit,
+            OutputsPrefix::FirstRowTooLarge,
+        ] {
+            let used = encoded(&Response::success(
+                &id,
+                OutputsWindow {
+                    thread_id: id.clone(),
+                    artifacts: vec![],
+                    attachments: vec![],
+                    attachment_window: marker,
+                    artifacts_truncated: false,
+                    change_cursor: "_".repeat(MAX_OPAQUE_TOKEN_BYTES),
+                },
+            ))
+            .unwrap();
+            assert!(used + content_budget() <= MAX_FRAME_BYTES);
+            if marker == OutputsPrefix::FirstRowTooLarge {
+                assert_eq!(used + content_budget(), MAX_FRAME_BYTES);
+            }
+        }
+    }
 
     #[tokio::test]
     async fn retention_charges_only_matching_keys_in_the_armed_thread() {

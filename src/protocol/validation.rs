@@ -1645,7 +1645,13 @@ impl Validate for Command {
             Self::HistoryList(a) => a.validate(),
             Self::HistoryWindow(a) => a.validate(),
             Self::HistoryPendingCohort(a) => optional_nonempty(Some(&a.thread_id), "thread_id"),
-            Self::OutputsWindow(a) => nonempty(&a.thread_id, "thread_id"),
+            Self::OutputsWindow(a) => {
+                nonempty(&a.thread_id, "thread_id")?;
+                if a.thread_id.len() > super::MAX_OPAQUE_TOKEN_BYTES {
+                    return Err(invalid("Outputs thread_id exceeds the opaque token limit"));
+                }
+                Ok(())
+            }
             Self::ConversationObserve(a) => a.validate(),
             Self::HistoryReceived(a) => {
                 optional_nonempty(Some(&a.thread_id), "thread_id")?;
