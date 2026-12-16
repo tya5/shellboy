@@ -103,6 +103,9 @@ pub struct ApiError {
     #[serde(skip)]
     #[schemars(skip)]
     pub(crate) storage_operation_scoped: bool,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) storage_cleanup_failed: bool,
     // In-memory capability only: provider JSON and persisted errors cannot mint it.
     #[serde(skip)]
     #[schemars(skip)]
@@ -113,9 +116,13 @@ impl ApiError {
         self.sqlite_primary_code.map(|code| i32::from(code.get()))
     }
 
+    pub(crate) fn is_scopable_sqlite(&self) -> bool {
+        !self.storage_cleanup_failed
+            && crate::storage::is_operation_scoped_sqlite(self.sqlite_primary_code())
+    }
+
     pub(crate) fn scope_storage_operation(mut self) -> Self {
-        self.storage_operation_scoped |=
-            crate::storage::is_operation_scoped_sqlite(self.sqlite_primary_code());
+        self.storage_operation_scoped |= self.is_scopable_sqlite();
         self
     }
 
@@ -143,6 +150,7 @@ impl ApiError {
             compaction_cause: None,
             sqlite_primary_code: None,
             storage_operation_scoped: false,
+            storage_cleanup_failed: false,
         }
     }
     pub(crate) fn protocol_mismatch(client: u32, owner: u32, may_have_applied: bool) -> Self {

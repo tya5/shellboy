@@ -1222,7 +1222,8 @@ impl Store {
         self.database
             .call(move |db| Ok(saved_operation(db, &operation, &fingerprint)))
             .await
-            .map_err(StorageError::into_api_error)?
+            .map_err(|error| error.into_api_error().scope_storage_operation())?
+            .map_err(ApiError::scope_storage_operation)
     }
 
     /// Commit intent before an OS-side operation. A pending record is never

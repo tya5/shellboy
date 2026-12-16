@@ -398,10 +398,7 @@ impl Control {
                             }
                             if let Err(error) = &result
                                 && error.requires_storage_stop()
-                                && !(observes
-                                    && crate::storage::is_operation_scoped_sqlite(
-                                        error.sqlite_primary_code(),
-                                    ))
+                                && !(observes && error.is_scopable_sqlite())
                             {
                                 control.fail_storage(error.sqlite_primary_code()).await;
                             }
@@ -541,9 +538,7 @@ impl Control {
         match thread {
             Ok(thread) => Settlement(thread.into_iter().collect()),
             Err(error) => {
-                if error.requires_storage_stop()
-                    && !crate::storage::is_operation_scoped_sqlite(error.sqlite_primary_code())
-                {
+                if error.requires_storage_stop() && !error.is_scopable_sqlite() {
                     self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 Settlement(Vec::new())
