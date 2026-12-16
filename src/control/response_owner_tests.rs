@@ -163,7 +163,10 @@ fn summary_edit(fixture: &Fixture) -> ContextEditArgs {
 async fn submit_summary(
     fixture: &Fixture,
     edit: ContextEditArgs,
-) -> (String, tokio::sync::oneshot::Receiver<()>) {
+) -> (
+    String,
+    tokio::sync::oneshot::Receiver<Option<crate::compaction::discard::Outcome>>,
+) {
     let operation = fixture.control.store.operation_epoch.mint();
     let observed = fixture
         .control
@@ -229,10 +232,25 @@ async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() 
     .await
     .expect("Thread boundary remains available during admission wait");
     fixture.shutdown_control().await;
-    crate::test_watchdog::watchdog("manual Summary commits its shutdown outcome", settled)
-        .await
-        .unwrap()
-        .unwrap();
+    use crate::compaction::discard::{FailureOrigin, FailureReason, Outcome, RejectionReason};
+    let committed =
+        crate::test_watchdog::watchdog("manual Summary commits its shutdown outcome", settled)
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(
+        matches!(
+            committed,
+            Some(Outcome::Rejected {
+                reason: RejectionReason::Cancelled
+            }) | Some(Outcome::Failed {
+                reason: FailureReason::Cancelled,
+                origin: FailureOrigin::Cancellation,
+                ..
+            })
+        ),
+        "expected the Summary owner's cancellation classification, got {committed:?}"
+    );
     let thread = fixture.accepted.thread_id.clone();
     let key = crate::compaction::CompactionKeys::result(&operation);
     let (outcome, attempts) = fixture
@@ -256,10 +274,6 @@ async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() 
         .unwrap();
     let outcome: serde_json::Value = serde_json::from_str(&outcome).unwrap();
     assert_eq!(outcome["state"], "failed");
-    assert_eq!(
-        outcome["outcome"]["error"]["message"],
-        "Compaction cancelled; original path retained"
-    );
     assert_eq!(attempts, 0, "shutdown must not dispatch the Summary");
     fixture.close_owner().await;
     release.send(()).unwrap();

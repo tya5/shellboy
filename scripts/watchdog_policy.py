@@ -158,13 +158,70 @@ def inline_modules(masked, position):
                  m.start() < position < call(None, masked, m.end() - 1)[0])
 
 
-# These modules export free raw-wait functions; methods are recognized at
-# their receiver/associated path, not as unqualified local values.
-RAW_GLOBS = {'tokio::time': {'timeout', 'timeout_at'}, 'std::thread': {'park_timeout'}}
+# Canonical item paths for lexical function-value resolution. Method calls
+# have no type information here; match the known blocking method names.
+WAIT_METHODS = {
+    ('std', 'sync', 'mpsc', 'Receiver'): ('recv_timeout', 'recv_deadline'),
+    ('std', 'sync', 'Condvar'): ('wait_timeout', 'wait_timeout_while'),
+    **{('std', 'net', ty): ('set_read_timeout', 'set_write_timeout')
+       for ty in ('TcpStream', 'UdpSocket')},
+    ('std', 'os', 'unix', 'net', 'UnixStream'): ('set_read_timeout', 'set_write_timeout'),
+}
+WAIT_METHOD_NAMES = {name for names in WAIT_METHODS.values() for name in names}
+WAIT_ITEMS = {
+    ('tokio', 'time', 'timeout'), ('tokio', 'time', 'timeout_at'),
+    ('std', 'thread', 'park_timeout'),
+    *(path + (name,) for path, names in WAIT_METHODS.items() for name in names),
+}
+CLOCK_ITEMS = {('std', 'time', 'Instant'), ('tokio', 'time', 'Instant')}
+KNOWN_ITEMS = WAIT_ITEMS | CLOCK_ITEMS
 
 
-def raw_bindings(masked, names):
-    scopes = [(0, len(masked))]
+def use_paths(clause):
+    """Flatten nested use groups into (path, local name); None denotes a glob."""
+    tokens = iter(re.findall(r'::|[\w]+|[{},*]', clause))
+    token = next(tokens, None)
+
+    def take():
+        nonlocal token
+        previous, token = token, next(tokens, None)
+        return previous
+
+    def tree(prefix):
+        if token == '::':
+            take()
+        while token not in (None, '{', '*', '}', ','):
+            part = take()
+            if token == '::':
+                take()
+                prefix += (part,)
+                continue
+            path = prefix if part == 'self' and prefix else prefix + (part,)
+            name = path[-1]
+            if token == 'as':
+                take()
+                name = take()
+            if name not in (None, '_'):
+                yield path, name
+            return
+        if token == '*':
+            take()
+            yield prefix, None
+        elif token == '{':
+            take()
+            while token not in (None, '}'):
+                yield from tree(prefix)
+                if token != ',':
+                    break
+                take()
+            if token == '}':
+                take()
+
+    yield from tree(())
+
+
+def use_bindings(masked):
+    uses = []
     ends = {}
     stack = []
     for token in re.finditer(r'[{}]|\buse\b', masked):
@@ -174,21 +231,32 @@ def raw_bindings(masked, names):
             if stack:
                 ends[stack.pop()] = token.end()
         else:
-            scopes.append((token.start(), stack[-1] if stack else -1))
-    bindings = []
-    for start, opening in scopes[1:]:
+            uses.append((token.start(), stack[-1] if stack else -1))
+    bindings = {}
+    declarations = []
+    for start, opening in uses:
         end = masked.find(';', start)
         if end < 0:
             continue
-        clause = masked[start + 3:end]
-        visible = (opening + 1, ends.get(opening, len(masked)))
-        for name in re.finditer(r'\b(\w+)(?:\s+as\s+(\w+))?', clause):
-            if name[1] in names:
-                bindings.append((name[2] or name[1], visible))
-        for glob in re.finditer(r'((?:\w+\s*::\s*)+)\*', clause):
-            path = re.sub(r'\s+', '', glob[1]).removesuffix('::')
-            bindings.extend((name, visible) for name in RAW_GLOBS.get(path, ()))
-    return bindings
+        declarations.append((start, end))
+        scope = (opening + 1, ends.get(opening, len(masked)))
+        for path, name in use_paths(masked[start + 3:end]):
+            if name is not None:
+                bindings.setdefault(name, []).append((scope, path))
+                continue
+            for item in KNOWN_ITEMS:
+                if item[:-1] == path:
+                    bindings.setdefault(item[-1], []).append((scope, item))
+    return bindings, declarations
+
+
+def item_path(path, bindings, position):
+    visible = [(scope, target) for scope, target in bindings.get(path[0], ())
+               if scope[0] <= position < scope[1]]
+    if visible:
+        _, target = max(visible, key=lambda binding: binding[0][0])
+        return target + path[1:]
+    return path
 
 
 def findings(root):
@@ -197,15 +265,14 @@ def findings(root):
     scopes, module_names, sources = inventory(root)
     for path, spans in sorted(scopes.items()):
         text, masked = sources[path]
-        raw_waits = ('timeout', 'timeout_at', 'recv_timeout', 'recv_deadline',
-                     'wait_timeout', 'wait_timeout_while', 'park_timeout',
-                     'set_read_timeout', 'set_write_timeout')
-        bindings = raw_bindings(masked, raw_waits)
-        aliases = sorted({name for name, _ in bindings} - set(raw_waits))
-        clocks = re.findall(r'\bInstant\s+as\s+(\w+)', masked)
+        bindings, imports = use_bindings(masked)
+        names = sorted(WAIT_METHOD_NAMES | {path[-1] for path in WAIT_ITEMS} | {name for name, entries in bindings.items()
+                        if any(target in WAIT_ITEMS for _, target in entries)})
+        clocks = sorted(name for name, entries in bindings.items()
+                        if any(path in CLOCK_ITEMS for _, path in entries))
         patterns = {
             'native-absence': r'\bobserve_process_disappearance\b',
-            'raw-timeout': r'\b(?:' + '|'.join((*raw_waits, *aliases)) + r')\b',
+            'raw-timeout': r'\b(?:' + '|'.join(names) + r')\b',
             'wall-deadline': r'\bInstant::now\s*\(\s*\)\s*(?:[+<>]|[!=]=)',
             'elapsed-comparison': r'\.elapsed\s*\(\s*\)\s*(?:[<>!=]=?|\.as_(?:millis|secs|micros)\(\)\s*[<>!=])',
         }
@@ -220,17 +287,22 @@ def findings(root):
                     if path.relative_to(root).as_posix() == 'tests/support/watchdog.rs' and re.search(r'\bfn\s*$', masked[:m.start()]):
                         continue
                 elif rule == 'raw-timeout':
+                    if any(a <= m.start() < b for a, b in imports):
+                        continue
                     after = masked[m.end():]
+                    if re.match(r'\s*:(?!:)', after):
+                        continue  # Field or parameter label, not a reference.
                     before = masked[:m.start()].rstrip()
-                    reference = m[0] in raw_waits and before.endswith('::')
-                    reference |= any(name == m[0] and a <= m.start() < b for name, (a, b) in bindings)
+                    prefix = re.search(r'(?:\b\w+\s*::\s*)+$', before)
+                    reference = (*re.findall(r'\w+', prefix[0] if prefix else ''), m[0])
+                    method = before.endswith('.') and m[0] in WAIT_METHOD_NAMES
+                    if not method and item_path(reference, bindings, m.start()) not in WAIT_ITEMS:
+                        continue
                     if opening := re.match(r'\s*\(', after):
-                        if not reference and m[0] not in raw_waits:
-                            continue
                         end, _ = call(text, masked, m.end() + opening.end() - 1)
+                    elif method:
+                        continue  # An ordinary field, not a method invocation.
                     else:
-                        if not reference or re.match(r'\s*:(?!:)', after) or before.endswith('.'):
-                            continue
                         end = m.end() - 1
                 else:
                     end = masked.find(';', m.end())

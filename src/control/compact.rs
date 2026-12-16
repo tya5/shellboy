@@ -7,11 +7,11 @@ use rusqlite::{OptionalExtension, Transaction, params};
 #[derive(Default)]
 pub(super) struct SummaryObservers {
     rate_wait: SummaryBoundary,
-    settled: SummaryBoundary,
+    settled: SummaryBoundary<Option<crate::compaction::discard::Outcome>>,
 }
 
 #[cfg(test)]
-type SummaryBoundary = std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>;
+type SummaryBoundary<T = ()> = std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<T>>>;
 
 #[cfg(test)]
 impl SummaryObservers {
@@ -25,24 +25,24 @@ impl SummaryObservers {
     pub(super) fn settlement_committed(
         &self,
         operation: String,
-    ) -> tokio::sync::oneshot::Receiver<()> {
+    ) -> tokio::sync::oneshot::Receiver<Option<crate::compaction::discard::Outcome>> {
         Self::observe(&self.settled, operation)
     }
 
-    fn observe(
-        boundary: &SummaryBoundary,
+    fn observe<T>(
+        boundary: &SummaryBoundary<T>,
         operation: String,
-    ) -> tokio::sync::oneshot::Receiver<()> {
+    ) -> tokio::sync::oneshot::Receiver<T> {
         let (send, receive) = tokio::sync::oneshot::channel();
         assert!(boundary.lock().unwrap().insert(operation, send).is_none());
         receive
     }
 
-    fn publish(boundary: &SummaryBoundary, operations: &[String]) {
+    fn publish<T: Copy>(boundary: &SummaryBoundary<T>, operations: &[String], outcome: T) {
         let mut boundary = boundary.lock().unwrap();
         for operation in operations {
             if let Some(observer) = boundary.remove(operation) {
-                let _ = observer.send(());
+                let _ = observer.send(outcome);
             }
         }
     }
@@ -251,7 +251,10 @@ impl Control {
                 Err(error) => json!({"error":error}),
             };
             #[cfg(test)]
-            let observed_operations = operations.clone();
+            let observed = (
+                operations.clone(),
+                result.as_ref().err().map(crate::compaction::discard::cause),
+            );
             let saved_thread = thread.to_owned();
             let saved = self.store.database.call(move |db| {
                 let tx = db.transaction()?;
@@ -272,7 +275,7 @@ impl Control {
                 break;
             }
             #[cfg(test)]
-            SummaryObservers::publish(&self.summary_observers.settled, &observed_operations);
+            SummaryObservers::publish(&self.summary_observers.settled, &observed.0, observed.1);
             drop(guard);
             self.changed(thread);
             // A cancelled queue still consumes all pending intents as failed.
