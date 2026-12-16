@@ -4182,7 +4182,10 @@ mod tests {
         // This is the same post-commit hook used by response adoption: it records
         // before notify, so an events.wait waiter can read the new sequence.
         control.changed("thread");
-        let response = waiting.await.unwrap();
+        let response = crate::test_watchdog::watchdog("saved response EventsWait reply", waiting)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(response.ok, "{:?}", response.error);
         let result = response.result.unwrap();
         assert_eq!(result["status"], "changed");

@@ -55,7 +55,7 @@ struct Index {
     by_key: HashMap<Key, HashMap<u64, Arc<Notify>>>,
     cursors: HashMap<u64, Cursor>,
     #[cfg(test)]
-    publications: HashMap<Key, usize>,
+    tracked_deliveries: HashMap<u64, usize>,
 }
 struct Cursor {
     execution: Option<(
@@ -138,17 +138,21 @@ impl Wakes {
     }
 
     #[cfg(test)]
-    pub(super) fn track_publications(&self, keys: impl IntoIterator<Item = Key>) {
-        self.0
-            .lock()
-            .unwrap()
-            .publications
-            .extend(keys.into_iter().map(|key| (key, 0)));
+    pub(super) fn track_delivery_to(&self, key: &Key) -> u64 {
+        let mut index = self.0.lock().unwrap();
+        let mut ids = index.by_key[key].keys();
+        let id = *ids.next().expect("expected a subscriber for the test key");
+        assert!(
+            ids.next().is_none(),
+            "test key must identify one subscriber"
+        );
+        assert!(index.tracked_deliveries.insert(id, 0).is_none());
+        id
     }
 
     #[cfg(test)]
-    pub(super) fn publications(&self, key: &Key) -> usize {
-        self.0.lock().unwrap().publications[key]
+    pub(super) fn deliveries_to(&self, id: u64) -> usize {
+        self.0.lock().unwrap().tracked_deliveries[&id]
     }
 
     pub(in crate::control) fn subscribe(
@@ -475,10 +479,6 @@ impl Wakes {
             let mut index = index;
             let mut listeners = HashMap::new();
             for key in keys {
-                #[cfg(test)]
-                if let Some(count) = index.publications.get_mut(&key) {
-                    *count += 1;
-                }
                 if let Some(bucket) = index.by_key.get(&key) {
                     listeners.extend(bucket.iter().map(|(&id, notify)| (id, notify.clone())));
                 }
@@ -493,6 +493,12 @@ impl Wakes {
                         })
                         .map(|(&id, cursor)| (id, cursor.notify.clone())),
                 );
+            }
+            #[cfg(test)]
+            for id in listeners.keys() {
+                if let Some(count) = index.tracked_deliveries.get_mut(id) {
+                    *count += 1;
+                }
             }
             listeners
         };
