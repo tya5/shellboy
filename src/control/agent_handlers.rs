@@ -2495,8 +2495,20 @@ mod tests {
                 thread_id: Some(thread.clone()), agent_session_reset: true, ..Default::default()
             }))).await;
             assert_eq!(saved_session(&owner, thread, "fixture").await.0, None);
+            // The reset advances the settings fence, so the next Turn retires the old handler as a connection change does.
+            let later = send("finish C", "finish C later").await;
+            let (socket, _) = rendezvous.accept().await.unwrap();
+            let mut later_child = BufReader::new(socket);
+            read_grant(&mut later_child, "finish C later").await;
+            match fresh_child.read(&mut [0]).await {
+                Ok(0) => {},
+                #[cfg(windows)]
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {},
+                result => panic!("handler before the reset did not close its socket: {result:?}"),
+            }
+            later_child.get_mut().write_all(b"x").await.unwrap();
+            assert_eq!(wait_run(later["run_id"].as_str().unwrap()).await, "satisfied");
             for (parent, text, child) in [
-                ("finish C", "finish C later", &mut fresh_child),
                 ("finish B", "finish B later", held.get_mut("finish B").unwrap()),
             ] {
                 let later = send(parent, text).await;
