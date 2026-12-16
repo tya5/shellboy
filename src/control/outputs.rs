@@ -130,14 +130,20 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
     // With k possibly displaced rows, unchanged entrants can only be among the
     // final k rows of the committed first window. Re-sending an unchanged row is
     // harmless; do not guess a tombstone for a row displaced by sort order.
-    if !keys.artifacts.is_empty() {
-        let rows = crate::artifacts::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT).ok()?;
+    let artifacts_truncated = if keys.artifacts.is_empty() {
+        None
+    } else {
+        let mut rows =
+            crate::artifacts::outputs_window(db, thread, OUTPUTS_WINDOW_LIMIT + 1).ok()?;
+        let truncated = rows.len() > OUTPUTS_WINDOW_LIMIT as usize;
+        rows.truncate(OUTPUTS_WINDOW_LIMIT as usize);
         let start = rows.len().saturating_sub(keys.artifacts.len());
         artifacts.extend(rows.into_iter().skip(start).filter_map(|item| {
             (!keys.artifacts.contains(&item.artifact_id))
                 .then_some(ArtifactOutputChange::Upsert { item })
         }));
-    }
+        Some(truncated)
+    };
     let mut attachments = Vec::new();
     let attachment_window = if keys.attachments.is_empty() {
         None
@@ -174,6 +180,7 @@ fn project(db: &Connection, thread: &str, keys: &Keys, remaining: usize) -> Opti
         artifacts,
         attachments,
         attachment_window,
+        artifacts_truncated,
     })
 }
 
