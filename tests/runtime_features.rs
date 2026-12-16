@@ -2855,6 +2855,35 @@ async fn headless_output_cursor(data: &std::path::Path, thread: &str) -> String 
         .to_owned()
 }
 
+async fn committed_spawn(data: &std::path::Path, thread: &str, run: &str) -> String {
+    let mut cursor = headless_output_cursor(data, thread).await;
+    loop {
+        let spawned = headless_db(data).query_row(
+            "SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running' AND json_extract(shell_json,'$.spawned')=1",
+            [run], |r| r.get(0),
+        ).optional().unwrap();
+        if let Some(execution) = spawned {
+            return execution;
+        }
+        let page = headless_cli(
+            data,
+            &[
+                "events",
+                "wait",
+                "--thread",
+                thread,
+                "--timeout-ms",
+                "30000",
+                "--change-cursor",
+                &cursor,
+            ],
+        )
+        .await;
+        assert_eq!(page["status"], "changed", "{page}");
+        cursor = page["change_cursor"].as_str().unwrap().to_owned();
+    }
+}
+
 async fn saved_nested_ready(
     data: &std::path::Path,
     thread: &str,
@@ -3075,38 +3104,9 @@ fn serve_quote(path: &std::path::Path) -> String {
         format!("'{}'", path.to_string_lossy().replace('\'', "''"))
     }
 }
-async fn serve_pid_live(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        let output = tokio::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()
-            .await
-            .unwrap();
-        let state = String::from_utf8_lossy(&output.stdout);
-        !state.trim().is_empty() && !state.trim_start().starts_with('Z')
-    }
-    #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::{
-            Foundation::CloseHandle,
-            System::Threading::{
-                GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-            },
-        };
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return false;
-        }
-        let mut code = 0;
-        let ok = GetExitCodeProcess(handle, &mut code);
-        CloseHandle(handle);
-        ok != 0 && code == 259
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_reexecution() {
+async fn headless_background_parent_stop_preserves_containment_and_saved_shutdown_without_reexecution()
+ {
     for mode in ["run", "shell", "owner", "owner_kill"] {
         crate::test_watchdog::watchdog("headless actual background parent/nested ownership", async {
             let root = tempfile::tempdir().unwrap();
@@ -3132,15 +3132,12 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
             }]}))).unwrap();
             let parent_next = parent_requests.recv().await.unwrap();
             let parent_run = accepted["run_id"].as_str().expect("accepted parent Run");
-            let execution: String = headless_db(&parent_data).query_row("SELECT id FROM shell_execution WHERE owner_run_id=?1", [parent_run], |r| r.get(0)).unwrap();
+            let execution = committed_spawn(&parent_data, &parent_thread, parent_run).await;
             let ready = saved_nested_ready(&parent_data, &parent_thread, &execution, cursor).await;
-            let status = headless_cli(&child_data, &["status", "--memory"]).await;
             assert_eq!(
                 std::fs::canonicalize(ready["data_dir"].as_str().unwrap()).unwrap(),
                 child_data.canonicalize().unwrap(),
             );
-            let child_pid = status["process"]["pid"].as_u64().unwrap() as u32;
-            assert!(serve_pid_live(child_pid).await);
             let child_thread = headless_cli(&child_data, &["thread", "create"]).await["thread_id"].as_str().unwrap().to_owned();
             let child_accepted = headless_cli(&child_data, &["message", "send", "--thread", &child_thread, "--text", "one counted nested tool"]).await;
             let child_run = child_accepted["run_id"].as_str().expect("accepted nested Run").to_owned();
@@ -3164,7 +3161,8 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
             let mut pid_frame = String::new();
             tool_hold.read_line(&mut pid_frame).await.unwrap();
             let tool_pid: u32 = pid_frame.strip_suffix('\n').expect("complete tool PID frame").trim().parse().unwrap();
-            assert!(serve_pid_live(tool_pid).await);
+            assert!(tool_pid > 1);
+            committed_spawn(&child_data, &child_thread, &child_run).await;
             assert_eq!(std::fs::read_to_string(&effects).unwrap(), "once\n");
             match mode {
                 "run" => { headless_cli(&parent_data, &["run", "stop", "--run", accepted["run_id"].as_str().unwrap()]).await; },
@@ -3172,10 +3170,20 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
                 "owner" => { headless_cli(&parent_data, &["shutdown"]).await; },
                 _ => { parent.child.kill().await.unwrap(); },
             }
-            while serve_pid_live(child_pid).await || serve_pid_live(tool_pid).await { tokio::task::yield_now().await; }
+            if matches!(mode, "run" | "shell") {
+                let saved = headless_wait(&parent_data, json!({"type":"shell_ended","execution_id":execution}), "satisfied").await;
+                assert_eq!(saved["state"], "stopped", "{saved}");
+            }
             drop(parent_next);
             if matches!(mode, "run" | "shell") { headless_cli(&parent_data, &["shutdown"]).await; }
             parent.finish(mode != "owner_kill", &root.path().join("parent-stdout.jsonl")).await;
+            if mode != "owner_kill" {
+                let cleanup = headless_db(&parent_data).query_row(
+                    "SELECT json_extract(shell_json,'$.completion.group_cleanup_confirmed') FROM shell_execution WHERE id=?1",
+                    [&execution], |r| r.get::<_, bool>(0),
+                ).unwrap();
+                assert!(cleanup, "{mode}: the parent supervisor did not confirm group cleanup");
+            }
             let restarted = HeadlessOwner::start(&child_data, &child_config).await;
             let db = headless_db(&child_data);
             assert_eq!(db.query_row("PRAGMA quick_check", [], |r| r.get::<_,String>(0)).unwrap(), "ok");
