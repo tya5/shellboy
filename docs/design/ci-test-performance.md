@@ -195,9 +195,9 @@ Files currently changed by issue-41/shared-read are deferred, with exact existin
 occurrences recorded as temporary allowances, not blanket file exemptions. #41
 integration must migrate those tests to this helper and remove their allowances.
 Minimal cfg(test) module wiring is shared infrastructure, not a rewrite of #41.
-A source scanner in the standard checks rejects new raw test timeouts and
-real-time deadline assertions, including newly added occurrences in deferred
-files. Its allowlist gives a reason for each intentionally retained occurrence.
+Clippy rejects raw timing calls and types in test scopes on each native OS.
+The layout checker verifies that test scopes carry the lint and retains exact
+exceptions for real-time deadline and elapsed assertions.
 
 
 ## Exact-SHA reuse and integration batches (#92)

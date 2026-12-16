@@ -179,7 +179,7 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
   check:
     needs: quality
     strategy:
@@ -200,6 +200,9 @@ jobs:
       - name: Install pinned Rust toolchain
         shell: bash
         run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Install native Clippy
+        if: runner.os != 'Linux' && matrix.shard == '1'
+        run: rustup component add clippy --toolchain 1.99.1
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: native-v1
@@ -249,6 +252,9 @@ jobs:
         env:
           SELECTED_TEST_THREADS: ${{ inputs.windows_test_threads == '2' && '2' || '4' }}
         run: '"RUST_TEST_THREADS=$env:SELECTED_TEST_THREADS" >> $env:GITHUB_ENV'
+      - name: Clippy (native test targets)
+        if: runner.os != 'Linux' && matrix.shard == '1'
+        run: cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
       - name: Build native test shard
         shell: bash
         env:
