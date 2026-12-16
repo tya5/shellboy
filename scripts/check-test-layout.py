@@ -24,9 +24,10 @@ print(f'Integration layout: {len(registered)} suites, each registered once')
 
 # This entry point is shared by the shell/PowerShell check and all native CI jobs.
 import json
-from watchdog_policy import check as check_watchdogs
+from watchdog_policy import check as check_watchdogs, check_lint_scopes
 from test_timing_policy import findings as check_timing
 errors = check_watchdogs(root, json.loads((root / 'scripts/test-watchdog-allowances.json').read_text(encoding='utf-8')))
+errors.extend(check_lint_scopes(root))
 errors.extend(check_timing(root))
 if errors:
     raise SystemExit('\n'.join(errors))
