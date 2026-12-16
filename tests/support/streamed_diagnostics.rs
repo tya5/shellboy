@@ -121,9 +121,9 @@ pub(super) async fn streamed_fixture<T>(
         "streamed Turn settles",
         control.request(Request::new(
             control.store.operation_epoch.mint(),
-            Command::Wait(shellboy::protocol::WaitArgs {
+            Command::Wait(WaitArgs {
                 settlement_cursor: None,
-                conditions: vec![shellboy::protocol::WaitCondition::TurnCompleted {
+                conditions: vec![WaitCondition::TurnCompleted {
                     turn_id: turn.clone(),
                 }],
                 timeout_ms: 60_000,
