@@ -125,7 +125,7 @@ P3照合修正: ShellReadArgs.encodingをOptionへ変更し、省略時にexecut
 `model.list` の追加契約・接続解決・receipt規則は [models.md](models.md#cliと共有control操作2026-10-25採用) を参照。原文32操作に対する採用済み追加である。
 
 
-2026-10-25の添付契約是正により、AttachmentDetailsへ必須 `source_node_id` と `delivery_status` を追加した。`attachment.add`はAttachmentDetails、`attachment.list`は`Page<AttachmentDetails>`を返す。添付listは既定50・最大200で、Thread selection revisionに束縛したopaque cursorで`selected_order,id`順に進む。filesystem path observationは返却ページのみで行う。受付済みと反映済みを混同せず、CLI添付追加の出典IDを人間のmessage_idとして表現しない。所属と状態の扱いは [添付の所属](attachment-provenance.md)。
+2026-10-25の添付契約是正により、AttachmentDetailsへ必須 `source_node_id` と `delivery_status` を追加した。`attachment.add`はAttachmentDetails、`attachment.list`は`Page<AttachmentDetails>`を返す。添付listは既定50・最大200で、Threadと発行時の添付順序の上限に束縛したopaque cursorで`selected_order,id`順に進む。履歴の追記・圧縮・巻き戻しではcursorを失効させない。filesystem path observationは返却ページのみで行う。受付済みと反映済みを混同せず、CLI添付追加の出典IDを人間のmessage_idとして表現しない。所属と状態の扱いは [添付の所属](attachment-provenance.md)。
 
 ## 検索filter・出典・直接関係の追加契約
 
@@ -1166,8 +1166,8 @@ A truncated nonempty section returns `artifact_next_cursor` or
 would continue after that row. With `first_row_too_large`, omit
 `attachment_next_cursor`: a person can request `attachment.list` from the start
 because there are no shown attachment rows to reread. `attachment_next_cursor`
-uses the selection revision and watermark from the same saved cut as its rows;
-like `attachment.list`, it can expire on a history append (#704). Complete sections omit
+uses the attachment order watermark from the same saved cut as its rows.
+Like `attachment.list`, history changes do not expire it. Complete sections omit
 their token. These are explicit list continuations, not event cursors, and
 change events do not update them.
 

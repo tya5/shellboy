@@ -777,7 +777,7 @@ pub struct PageCursor {
     pub encoding: Option<String>,
 }
 impl PageCursor {
-    fn decode_version(
+    pub(crate) fn decode_version(
         token: &str,
         scope: &str,
         filter: &str,

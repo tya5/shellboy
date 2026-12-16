@@ -161,7 +161,7 @@ file.
 
 ## Bounded list pages (#327)
 
-`attachment.list` returns `Page<AttachmentDetails>` in stable `(selected_order,id)` order. `limit` defaults to 50 and is capped at 200; its opaque version-1 cursor binds Thread scope, selection revision, watermark, and last sort key. The query fetches at most `limit + 1` rows to decide whether a next cursor exists. Filesystem metadata/open observations run only for the returned `items`, on the bounded file worker; later pages are observed only when requested. There is no bare-array response path.
+`attachment.list` returns `Page<AttachmentDetails>` in stable `(selected_order,id)` order. `limit` defaults to 50 and is capped at 200; its opaque cursor binds Thread scope, issue-time attachment order watermark, and last sort key, not the History revision. Registration advances a stored per-Thread high-water mark, so newly registered attachments stay beyond the original watermark even after rewind removes the highest rows. Continuation skips removed rows and reads current details for surviving rows. The query fetches at most `limit + 1` rows to decide whether a next cursor exists. Filesystem metadata/open observations run only for the returned `items`, on the bounded file worker; later pages are observed only when requested. There is no bare-array response path.
 
 ## Immutable attachment source hash (#667)
 

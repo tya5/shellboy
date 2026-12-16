@@ -1402,32 +1402,29 @@ pub(crate) fn visit_outputs_prefix(
     Ok(Some(OutputsPrefix::Complete))
 }
 
-fn list_position(db: &Connection, thread_id: &str) -> Result<(u64, u64), ApiError> {
+// Version 1 used a History revision and reusable attachment orders.
+const ATTACHMENT_CURSOR_VERSION: u32 = 2;
+
+fn list_watermark(db: &Connection, thread_id: &str) -> Result<u64, ApiError> {
     db
         .query_row(
-            "SELECT t.selection_revision,COALESCE((SELECT selected_order FROM attachment_selection INDEXED BY attachment_page_order WHERE thread_id=t.id ORDER BY selected_order DESC,attachment_id DESC LIMIT 1),0) FROM thread t WHERE t.id=?1",
+            "SELECT COALESCE((SELECT selected_order FROM attachment_selection INDEXED BY attachment_page_order WHERE thread_id=t.id ORDER BY selected_order DESC,attachment_id DESC LIMIT 1),0) FROM thread t WHERE t.id=?1",
             [thread_id],
-            |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+            |row| Ok(row.get::<_, i64>(0)? as u64),
         )
         .optional()
         .map_err(sql_error)?
         .ok_or_else(|| ApiError::new(ErrorCode::ThreadNotFound, "Thread not found"))
 }
 
-fn list_cursor(
-    thread_id: &str,
-    revision: u64,
-    watermark: u64,
-    order: i64,
-    id: &str,
-) -> Result<String, ApiError> {
+fn list_cursor(thread_id: &str, watermark: u64, order: i64, id: &str) -> Result<String, ApiError> {
     crate::protocol::PageCursor {
-        version: 1,
+        version: ATTACHMENT_CURSOR_VERSION,
         scope: "attachment.list".into(),
         filter: thread_id.into(),
         last_sort_key: format!("{order}:{id}"),
         watermark,
-        revision,
+        revision: 0,
         encoding: None,
     }
     .encode()
@@ -1438,10 +1435,9 @@ pub(crate) fn outputs_list_cursor(
     thread: &str,
     last: &shellboy_protocol::outputs_reply::SavedOutputAttachment,
 ) -> Result<String, ApiError> {
-    let (revision, watermark) = list_position(db, thread)?;
+    let watermark = list_watermark(db, thread)?;
     list_cursor(
         thread,
-        revision,
         watermark,
         last.selected_order,
         &last.row.attachment_id,
@@ -1487,16 +1483,23 @@ pub fn list_tx(
             None,
         ));
     }
-    let (revision, max_order) = list_position(db, thread_id)?;
+    let max_order = list_watermark(db, thread_id)?;
     let (watermark, after_order, after_id) = if let Some(token) = &args.cursor {
-        let cursor = PageCursor::decode(token, "attachment.list", thread_id, revision, None)?;
+        let cursor = PageCursor::decode_version(
+            token,
+            "attachment.list",
+            thread_id,
+            0,
+            None,
+            ATTACHMENT_CURSOR_VERSION,
+        )?;
         let (order, id) = cursor.last_sort_key.split_once(':').ok_or_else(|| {
             ApiError::new(ErrorCode::CursorExpired, "invalid attachment position")
         })?;
         let order = order
             .parse::<u64>()
             .map_err(|_| ApiError::new(ErrorCode::CursorExpired, "invalid attachment position"))?;
-        if cursor.watermark > max_order || order > cursor.watermark {
+        if cursor.watermark > i64::MAX as u64 || order > cursor.watermark {
             return Err(ApiError::new(
                 ErrorCode::CursorExpired,
                 "invalid attachment watermark",
@@ -1531,7 +1534,7 @@ pub fn list_tx(
     }
     let next_cursor = if more {
         let (order, id) = last.expect("a nonempty page has a last key");
-        Some(list_cursor(thread_id, revision, watermark, order, &id)?)
+        Some(list_cursor(thread_id, watermark, order, &id)?)
     } else {
         None
     };

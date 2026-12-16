@@ -88,6 +88,8 @@ shellboy attachment remove --thread THREAD_ID --attachment ATTACHMENT_ID
 shellboy attachment list --thread THREAD_ID
 ```
 
+To continue a page for the same Thread, pass its `next_cursor` as `--cursor`. History changes do not expire it. Removed entries are skipped, and attachments registered after the first page appear only when you start a new listing.
+
 Use IDs to distinguish removal from a draft from exclusion from a saved Thread's send selection. Neither deletes the external file. Original conversation nodes and references remain. Inspect `selected`, `managed`, and `unavailable_reason` for actual send selection and unavailability reasons.
 
 Excluded attachments do not automatically return when capacity becomes available. Reattach by path if needed. A fork inherits send selection at that time; it does not unconditionally share later changes in the original Thread. Attachments in a compacted/replaced interval are also excluded from sending and must be reattached if needed.
