@@ -570,7 +570,12 @@ impl Store {
         request.validate()?;
         if let Command::OutputsWindow(args) = &request.command {
             return self
-                .observe_outputs_window(args.thread_id.clone(), caller.is_some(), cancel)
+                .observe_outputs_window(
+                    args.thread_id.clone(),
+                    request.operation_id.clone(),
+                    caller.is_some(),
+                    cancel,
+                )
                 .await;
         }
         if let Command::HistoryPendingCohort(args) = &request.command {
