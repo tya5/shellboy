@@ -137,10 +137,12 @@ async fn reply_waiters_share_one_terminal_fact_and_leave_no_pending_records() {
             timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
             settlement_cursor: None,
         };
+        let registrations = control.observe_wait_registrations(["reply-wait-one".into(), "reply-wait-two".into()]);
         let first = tokio::spawn(observe(control.clone(), "reply-wait-one".into(), query.clone(), None, CancellationToken::new()));
-        control.waits.parked.notified().await;
         let second = tokio::spawn(observe(control.clone(), "reply-wait-two".into(), query, None, CancellationToken::new()));
-        control.waits.parked.notified().await;
+        for registered in registrations {
+            registered.await.unwrap();
+        }
         owner.db.call(|db| {
             db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json('{\"state\":\"cancelled\",\"at\":\"1\"}')) WHERE message_node_id='reply-request'", [])?;
             Ok(())
