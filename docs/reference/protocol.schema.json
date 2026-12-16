@@ -288,7 +288,7 @@
       "enum": [
         "not_signed_in",
         "selection_refused",
-        "saved_session_load_failed",
+        "session_resume_failed",
         "agent_exited",
         "refused"
       ],
@@ -6066,12 +6066,6 @@
         "attempt_id": {
           "type": "string"
         },
-        "backend_session": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "failure_reason": {
           "anyOf": [
             {
@@ -6097,9 +6091,6 @@
               "type": "null"
             }
           ]
-        },
-        "session_started_fresh": {
-          "type": "boolean"
         },
         "usage": {
           "anyOf": [
@@ -16967,6 +16958,12 @@
       "title": "ResponseNodeRef",
       "type": "object"
     },
+    "ResumeUnavailable": {
+      "enum": [
+        "not_found"
+      ],
+      "type": "string"
+    },
     "RevisitSummary": {
       "properties": {
         "consumed_count": {
@@ -17683,6 +17680,72 @@
         "service_id"
       ],
       "type": "object"
+    },
+    "SessionUpdate": {
+      "description": "The handler's observation of how it opened the granted session.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "start": {
+              "const": "loaded",
+              "type": "string"
+            }
+          },
+          "required": [
+            "start",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "start": {
+              "const": "fresh",
+              "type": "string"
+            }
+          },
+          "required": [
+            "start",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cause": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ResumeUnavailable"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "start": {
+              "const": "handoff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "start",
+            "id"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ShellDetails": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -20529,6 +20592,9 @@
     "ThreadSetArgs": {
       "additionalProperties": false,
       "properties": {
+        "agent_session_reset": {
+          "type": "boolean"
+        },
         "agents": {
           "type": [
             "string",
@@ -21223,6 +21289,23 @@
     },
     "Update": {
       "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "session",
+              "type": "string"
+            },
+            "session": {
+              "$ref": "#/definitions/SessionUpdate"
+            }
+          },
+          "required": [
+            "kind",
+            "session"
+          ],
+          "type": "object"
+        },
         {
           "additionalProperties": false,
           "properties": {
