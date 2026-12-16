@@ -47,6 +47,7 @@ async fn owner_child() {
 
 async fn ready_child(
     drive_expiry: bool,
+    pipe_hold: bool,
 ) -> (
     tempfile::TempDir,
     tokio::process::Child,
