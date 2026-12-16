@@ -58,7 +58,9 @@ detached execution of a spent one-shot, are not deleted.
 
 ## 空き容量の下限（#261）
 
-SSDが満杯になるのは致命的なので、論理量とは別に、データ保存先のボリュームの空きを同じ関門 `require_capacity_tx` で見る。論理データ量の既定は警告40 GiB・上限50 GiB。`limits.disk_free_min_bytes`（既定5 GiB、正の整数）を切ると、論理上限と同じ範囲（model・shell・child・summary・indexの新規作業と下書き受付）を `storage_limit` で保留する。停止・終端記録・観測・GC・`storage collect` は止めない。論理上限と空き不足は `details.reason`（`logical_limit` / `disk_free_low`）で区別し、両方なら論理上限を返す。
+論理量とは別に、データ保存先のボリュームの空きを同じ関門 `require_capacity_tx` で見る。論理データ量の既定は警告40 GiB・上限50 GiB。`limits.disk_free_min_bytes`（既定5 GiB、正の整数）を切ると、論理上限と同じ範囲（model・shell・child・summary・indexの新規作業と下書き受付）を `storage_limit` で保留する。停止・終端記録・観測・GC・`storage collect` は止めない。論理上限と空き不足は `details.reason`（`logical_limit` / `disk_free_low`）で区別し、両方なら論理上限を返す。
+
+この空き容量の関門と実際の `SQLITE_FULL` は別である。後者の扱いは[書込みの確定境界](storage.md#sqlite-failure-scope)で決まる。
 
 空きは `Connection::path()` の親（DBファイルのあるdirectory）に対する `fs2::available_space` を呼び出しごとに読む。cacheを持たないので、古い値で満杯を許すことも、空きが戻った後に保留し続けることもない。symlinkのdata directoryはOSが解決した先のボリュームを見る。1回はstatvfs相当の1 syscallで、同じ関門が読む論理量counter（O(1)）と同程度の小さな費用である（実測は[検証状況](../validation/acceptance.md)）。新しいworker・queue・threadは追加しない。UIのmain OS threadは呼ばない。取得できないとき（in-memory接続・FS非対応）は保留せず、`storage status` の `disk_free_state` を `unknown` にして事実を示す。下限の2倍を切ると `warning`、下限を切ると `held`。TUIのstorage表示は物理sampleの `disk_guard` に同じ状態を載せ、新しい記号は足さない。
 
