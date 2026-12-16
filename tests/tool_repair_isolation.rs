@@ -6,6 +6,29 @@ use tokio::{
     net::TcpListener,
 };
 
+async fn saved_end(
+    control: &std::sync::Arc<Control>,
+    condition: shellboy::protocol::WaitCondition,
+) -> Value {
+    use shellboy::protocol::{Command, Request, WaitArgs};
+    let response = control
+        .request(Request::new(
+            format!(
+                "{}:{}",
+                control.store.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            ),
+            Command::Wait(WaitArgs {
+                conditions: vec![condition],
+                settlement_cursor: None,
+                timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+            }),
+        ))
+        .await;
+    assert!(response.ok, "{:?}", response.error);
+    response.result.unwrap()
+}
+
 async fn cli(directory: &std::path::Path, args: &[&str]) -> Value {
     let output = crate::test_watchdog::watchdog(
         "tests/tool_repair_isolation.rs: cli",
@@ -109,15 +132,25 @@ async fn bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion() {
     )
     .await;
     let broken_turn = broken["turn_id"].as_str().unwrap().to_owned();
-    let reason = crate::test_watchdog::wait_for_condition("tests/tool_repair_isolation.rs: bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion", async || {
-            let turn = broken_turn.clone();
-            let reason = owner.db.call(move|db| {
-                use rusqlite::OptionalExtension;
-                Ok(db.query_row("SELECT recovery_reason_json FROM turn WHERE id=?1 AND state='recovery_wait'",[turn],|r|r.get::<_,String>(0)).optional()?)
-            }).await.unwrap();
-            if let Some(reason)=reason {return Some(reason);}
-            None
-    }).await.unwrap();
+    let saved = saved_end(
+        &control,
+        shellboy::protocol::WaitCondition::TurnCompleted {
+            turn_id: broken_turn.clone(),
+        },
+    )
+    .await;
+    assert_eq!(saved["status"], "recovery_wait", "{saved}");
+    let reason = owner
+        .db
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT recovery_reason_json FROM turn WHERE id=?1 AND state='recovery_wait'",
+                [broken_turn],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
     assert!(
         reason.contains("fork at a complete node before the incomplete tool group"),
         "{reason}"
@@ -195,27 +228,16 @@ async fn bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion() {
         "call-600d0000-0000-4000-8000-000000000002"
     );
     let run = accepted["run_id"].as_str().unwrap().to_owned();
-    crate::test_watchdog::wait_for_condition("tests/tool_repair_isolation.rs: bad_cursor_does_not_block_owner_good_conversation_or_cli_deletion", async || {
-            let target = run.clone();
-            if control
-                .store
-                .database
-                .call(move |db| {
-                    Ok(db.query_row(
-                        "SELECT state='completed' FROM run WHERE id=?1",
-                        [target],
-                        |r| r.get::<_, bool>(0),
-                    )?)
-                })
-                .await
-                .unwrap()
-            {
-                return Some(());
-            }
-            None
-    })
-    .await
-    .unwrap();
+    let saved = saved_end(
+        &control,
+        shellboy::protocol::WaitCondition::RunEnded { run_id: run },
+    )
+    .await;
+    assert_eq!(saved["status"], "satisfied", "{saved}");
+    assert_eq!(
+        saved["snapshot"]["conditions"][0]["state"], "completed",
+        "{saved}"
+    );
     cli(
         &directory,
         &[
