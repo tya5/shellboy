@@ -1771,7 +1771,7 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
                 commits.notify.notified().await;
                 let running = control.store.database.call(|db| {
                     use rusqlite::OptionalExtension;
-                    Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id WHERE s.state='running' AND c.call_id='publication-call'", [], |row| row.get::<_, String>(0)).optional()?)
+                    Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id JOIN turn_foreground_hold h ON h.turn_id=s.turn_id AND h.execution_id=s.id WHERE s.state='running' AND c.group_id='publication-group' AND c.call_id='publication-call'", [], |row| row.get::<_, String>(0)).optional()?)
                 }).await.unwrap();
                 if let Some(id) = running { break id; }
             }

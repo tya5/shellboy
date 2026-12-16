@@ -769,20 +769,37 @@ async fn largest_configured_reply_grace_preserves_library_bounds_and_remains_can
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn initial_stdin_fact_is_committed_before_terminal_and_survives_readback() {
     let (_root, owner, control, mut requests, server) = fixture().await;
-    start(&control).await;
+    let origin_gate = control.origins.lock().await;
+    let thread = start(&control).await;
+    let reserved = control.observe_shell_reservation_committed(thread);
     let (_, reply) = incoming(&mut requests).await;
     reply.send(json!({"id":"stdin-fact","status":"completed","output":[{"type":"function_call","call_id":"stdin-fact-call","name":"shell","arguments":json!({"command":"cat >/dev/null","initial_stdin":"initial saved bytes"}).to_string()}]})).unwrap();
-    let (_, reply) = incoming(&mut requests).await;
-    // A next model turn is evidence the collector published terminal completion.
+    let execution =
+        crate::test_watchdog::watchdog("initial stdin shell reservation committed", reserved)
+            .await
+            .unwrap()
+            .unwrap();
+    let terminal = control
+        .waits
+        .keyed
+        .subscribe([super::wait::wakes::Key::ShellTerminal(execution.clone())]);
+    drop(origin_gate);
+    crate::test_watchdog::watchdog(
+        "initial stdin shell terminal commit",
+        terminal.notify.notified(),
+    )
+    .await
+    .unwrap();
     let fact = control
         .store
         .database
-        .call(|db| {
-            let (id, state): (String, String) =
-                db.query_row("SELECT id,state FROM shell_execution LIMIT 1", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?;
-            let fact = crate::stdin_facts::read(db, &id)?;
+        .call(move |db| {
+            let state: String = db.query_row(
+                "SELECT state FROM shell_execution WHERE id=?1",
+                [&execution],
+                |r| r.get(0),
+            )?;
+            let fact = crate::stdin_facts::read(db, &execution)?;
             Ok((state, fact))
         })
         .await
@@ -793,6 +810,7 @@ async fn initial_stdin_fact_is_committed_before_terminal_and_survives_readback()
         fact.1.1.is_some(),
         "initial successful write must not disappear at completion"
     );
+    let (_, reply) = incoming(&mut requests).await;
     reply.send(answer()).unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
