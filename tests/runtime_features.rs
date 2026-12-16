@@ -2836,6 +2836,76 @@ async fn headless_cli(data: &std::path::Path, args: &[&str]) -> Value {
     assert_eq!(value["ok"], true);
     value["result"].clone()
 }
+async fn headless_output_cursor(data: &std::path::Path, thread: &str) -> String {
+    headless_cli(
+        data,
+        &[
+            "events",
+            "wait",
+            "--thread",
+            thread,
+            "--output",
+            "--timeout-ms",
+            "0",
+        ],
+    )
+    .await["change_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn saved_nested_ready(
+    data: &std::path::Path,
+    thread: &str,
+    execution: &str,
+    mut cursor: String,
+) -> Value {
+    loop {
+        let page = headless_cli(
+            data,
+            &[
+                "events",
+                "wait",
+                "--thread",
+                thread,
+                "--output",
+                "--timeout-ms",
+                "30000",
+                "--change-cursor",
+                &cursor,
+            ],
+        )
+        .await;
+        assert_eq!(page["status"], "changed", "{page}");
+        cursor = page["change_cursor"].as_str().unwrap().to_owned();
+        if !page["output"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["execution_id"] == execution)
+        {
+            continue;
+        }
+        let db = headless_db(data);
+        let mut chunks = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence").unwrap();
+        let bytes = chunks
+            .query_map([execution], |row| row.get::<_, Vec<u8>>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+            .concat();
+        if let Some(ready) = bytes
+            .split_inclusive(|byte| *byte == b'\n')
+            .filter(|line| line.ends_with(b"\n"))
+            .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+            .find(|frame| frame["event"] == "ready" && frame["state"] == "ready")
+        {
+            return ready;
+        }
+    }
+}
+
 async fn headless_wait(data: &std::path::Path, condition: Value, status: &str) -> Value {
     let conditions = json!([condition]).to_string();
     let value = headless_cli(
@@ -3052,6 +3122,7 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
             let mut parent = HeadlessOwner::start(&parent_data, &parent_config).await;
             let parent_thread = headless_cli(&parent_data, &["thread", "create"]).await["thread_id"].as_str().unwrap().to_owned();
             let accepted = headless_cli(&parent_data, &["message", "send", "--thread", &parent_thread, "--text", "start owned background child"]).await;
+            let cursor = headless_output_cursor(&parent_data, &parent_thread).await;
             let first = parent_requests.recv().await.unwrap();
             let command = format!("{}{} serve --data-dir {} --config {}",
                 if cfg!(windows) { "& " } else { "" }, serve_quote(std::path::Path::new(env!("CARGO_BIN_EXE_shellboy"))), serve_quote(&child_data), serve_quote(&child_config));
@@ -3060,34 +3131,41 @@ async fn headless_background_parent_stop_reaps_nested_owner_and_tool_without_ree
                 "arguments":json!({"command":command,"background":true}).to_string()
             }]}))).unwrap();
             let parent_next = parent_requests.recv().await.unwrap();
-            loop {
-                if child_data.join("endpoint.json").exists() { break; }
-                tokio::task::yield_now().await;
-            }
-            let child_pid = headless_cli(&child_data, &["status", "--memory"]).await["process"]["pid"].as_u64().unwrap() as u32;
+            let parent_run = accepted["run_id"].as_str().expect("accepted parent Run");
+            let execution: String = headless_db(&parent_data).query_row("SELECT id FROM shell_execution WHERE owner_run_id=?1", [parent_run], |r| r.get(0)).unwrap();
+            let ready = saved_nested_ready(&parent_data, &parent_thread, &execution, cursor).await;
+            let status = headless_cli(&child_data, &["status", "--memory"]).await;
+            assert_eq!(
+                std::fs::canonicalize(ready["data_dir"].as_str().unwrap()).unwrap(),
+                child_data.canonicalize().unwrap(),
+            );
+            let child_pid = status["process"]["pid"].as_u64().unwrap() as u32;
             assert!(serve_pid_live(child_pid).await);
             let child_thread = headless_cli(&child_data, &["thread", "create"]).await["thread_id"].as_str().unwrap().to_owned();
             let child_accepted = headless_cli(&child_data, &["message", "send", "--thread", &child_thread, "--text", "one counted nested tool"]).await;
             let child_run = child_accepted["run_id"].as_str().expect("accepted nested Run").to_owned();
             let child_first = child_requests.recv().await.unwrap();
             let effects = root.path().join("effects.txt");
-            let tool_pid_file = root.path().join("tool.pid");
+            let hold = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = hold.local_addr().unwrap().port();
             #[cfg(unix)]
-            let tool = format!("printf 'once\\n' >> {}; printf '%s' $$ > {}; exec sleep 3600", serve_quote(&effects), serve_quote(&tool_pid_file));
+            let tool = {
+                let script = format!(r#"printf 'once\n' >> {}; exec 9<>/dev/tcp/127.0.0.1/{port} || exit 1; printf '%s\n' "$$" >&9; IFS= read -r fixture_input <&9"#, serve_quote(&effects));
+                format!("exec /bin/bash -c '{}'", script.replace('\'', "'\\''"))
+            };
             #[cfg(windows)]
-            let tool = format!("[IO.File]::AppendAllText({}, \"once`n\"); [IO.File]::WriteAllText({}, [string]$PID); Start-Sleep -Seconds 3600", serve_quote(&effects), serve_quote(&tool_pid_file));
+            let tool = format!(r#"[IO.File]::AppendAllText({}, "once`n"); $socket = [Net.Sockets.TcpClient]::new('127.0.0.1', {port}); $writer = [IO.StreamWriter]::new($socket.GetStream()); $writer.WriteLine($PID); $writer.Flush(); [void]$socket.GetStream().ReadByte()"#, serve_quote(&effects));
             child_first.reply.send((200, json!({"id":"nested-tool","status":"completed","output":[{
                 "type":"function_call","call_id":"nested-once","name":"shell","arguments":json!({"command":tool}).to_string()
             }]}))).unwrap();
-            let tool_pid: u32 = loop {
-                if let Ok(text) = std::fs::read_to_string(&tool_pid_file)
-                    && let Ok(pid) = text.parse() { break pid; }
-                tokio::task::yield_now().await;
-            };
+            use tokio::io::AsyncBufReadExt;
+            let (hold, _) = hold.accept().await.unwrap();
+            let mut tool_hold = tokio::io::BufReader::new(hold);
+            let mut pid_frame = String::new();
+            tool_hold.read_line(&mut pid_frame).await.unwrap();
+            let tool_pid: u32 = pid_frame.strip_suffix('\n').expect("complete tool PID frame").trim().parse().unwrap();
             assert!(serve_pid_live(tool_pid).await);
             assert_eq!(std::fs::read_to_string(&effects).unwrap(), "once\n");
-            let parent_run = accepted["run_id"].as_str().expect("accepted parent Run");
-            let execution: String = headless_db(&parent_data).query_row("SELECT id FROM shell_execution WHERE owner_run_id=?1", [parent_run], |r| r.get(0)).unwrap();
             match mode {
                 "run" => { headless_cli(&parent_data, &["run", "stop", "--run", accepted["run_id"].as_str().unwrap()]).await; },
                 "shell" => { headless_cli(&parent_data, &["shell", "stop", "--execution", &execution]).await; },
