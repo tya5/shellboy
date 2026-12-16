@@ -1958,6 +1958,19 @@ where
     make_job_with_progress(operation, || false)
 }
 
+fn execute_job_operation<T>(
+    connection: &mut Connection,
+    _fault: Option<i32>,
+    operation: impl FnOnce(&mut Connection) -> Result<T, StorageError>,
+) -> Result<T, StorageError> {
+    #[cfg(test)]
+    if let Some(code) = _fault {
+        return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None).into());
+    }
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(connection)))
+        .unwrap_or(Err(StorageError::JobPanicked))
+}
+
 fn make_job_with_progress<T, F>(
     operation: F,
     mut progress: impl FnMut() -> bool + Send + 'static,
@@ -1968,7 +1981,7 @@ where
 {
     let (sender, receiver) = oneshot::channel();
     let job: Job = Box::new(
-        move |connection: &mut Connection, _, slow_backtrace, _, cleanup, _fault| {
+        move |connection: &mut Connection, _, slow_backtrace, _, cleanup, fault| {
             let installed = connection
                 .progress_handler(
                     PROGRESS_GRANULARITY as std::ffi::c_int,
@@ -1978,20 +1991,7 @@ where
                     }),
                 )
                 .is_ok();
-            let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                #[cfg(test)]
-                if let Some(code) = _fault {
-                    return Err(rusqlite::Error::SqliteFailure(
-                        rusqlite::ffi::Error::new(code),
-                        None,
-                    )
-                    .into());
-                }
-                operation(connection)
-            })) {
-                Ok(result) => result,
-                Err(_) => Err(StorageError::JobPanicked),
-            };
+            let mut result = execute_job_operation(connection, fault, operation);
             if installed {
                 let _ = connection.progress_handler(0, None::<fn() -> bool>);
             }
@@ -2073,7 +2073,7 @@ where
               slow_backtrace,
               _,
               cleanup,
-              _| {
+              fault| {
             let budget = Arc::new(StepBudget::default());
             let (handler_budget, hook_budget) = (budget.clone(), budget.clone());
             let waiting = waiting.clone();
@@ -2102,12 +2102,7 @@ where
                 });
             let mut result = match installed {
                 Err(error) => Err(StorageError::from(error)),
-                Ok(()) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    operation(connection)
-                })) {
-                    Ok(result) => result,
-                    Err(_) => Err(StorageError::JobPanicked),
-                },
+                Ok(()) => execute_job_operation(connection, fault, operation),
             };
             // Remove both hooks before the cleanup ROLLBACK so it cannot be interrupted.
             let _ = connection.progress_handler(0, None::<fn() -> bool>);
