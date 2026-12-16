@@ -1,5 +1,14 @@
-use shellboy_protocol::startup::UiLanguage;
+pub(crate) use crate::i18n::{Message, local};
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+pub(super) use crate::i18n::assert_invariant_ui_symbols;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
 use crate::ui::test_host::{Facts, TestHost};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+use shellboy_protocol::startup::UiLanguage;
 
 /// Register a synthetic UI-only screen and its essential translated phrases.
 /// Stage B screens reuse the same sizes, terminal policies and border checks.
@@ -15,7 +24,10 @@ pub(super) fn verify_screen<H: crate::host::Host<Config = Facts>>(
         crate::ui::text_width::set_terminal_width(observed);
         for width in [80, 120] {
             for language in [UiLanguage::En, UiLanguage::Ja] {
-                let config = Facts { language, ..Default::default() };
+                let config = Facts {
+                    language,
+                    ..Default::default()
+                };
                 let mut ui = super::UiState::new(&config, std::path::PathBuf::new());
                 configure(&mut ui);
                 let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
@@ -83,7 +95,10 @@ mod rendering_tests {
     fn representative_help_and_operations_screens_share_the_width_checks() {
         fn show_help(ui: &mut UiState<TestHost>) {
             let config = ui.config.clone();
-            ui.show_help(super::super::help::guide::<TestHost>(&config, &config.newline_keys));
+            ui.show_help(super::super::help::guide::<TestHost>(
+                &config,
+                &config.newline_keys,
+            ));
         }
         fn show_operations(ui: &mut UiState<TestHost>) {
             ui.open_operations(None);
@@ -103,5 +118,4 @@ mod rendering_tests {
         super::verify_screen(show_help, help_expected);
         super::verify_screen(show_operations, operations_expected);
     }
-
 }

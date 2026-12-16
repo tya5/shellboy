@@ -69,13 +69,6 @@ def call(s, m, start):
             comma = i
     raise ValueError('unterminated')
 
-def module_file(path, name):
-    parent = path.parent if path.name in ('mod.rs', 'lib.rs', 'main.rs') else path.with_suffix('')
-    for candidate in [parent / (name + '.rs'), parent / name / 'mod.rs']:
-        if candidate.exists():
-            return candidate
-    return None
-
 ITEM = re.compile(
     r'(?<!\w)(?P<attrs>(?:#\[[^\]]*\]\s*)*)'
     r'(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const)\s+)*'
@@ -111,14 +104,23 @@ class TestInventory:
         self.scopes = {}
         self.lint_errors = []
         root = self.root
-        manifest = root / 'Cargo.toml'
-        cargo_tests = {
-            (root / target['path']).resolve()
-            for target in tomllib.loads(manifest.read_text(encoding='utf-8')).get('test', [])
-        }
-        full = set((root / 'tests').rglob('*.rs')) | cargo_tests
-        source_roots = [root / 'src', *(root / 'crates').glob('*/src')]
-        initial = full | {p for source in source_roots for p in source.rglob('*.rs')}
+        cargo_tests = set()
+        crate_roots = set()
+        for manifest_path in (root / 'Cargo.toml', *(root / 'crates').glob('*/Cargo.toml')):
+            if not manifest_path.is_file():
+                continue
+            manifest = tomllib.loads(manifest_path.read_text(encoding='utf-8'))
+            package = manifest_path.parent
+            crate_roots.add(package / manifest.get('lib', {}).get('path', 'src/lib.rs'))
+            crate_roots.update(package / target['path'] for target in manifest.get('bin', []))
+            if manifest.get('package', {}).get('autobins', True):
+                crate_roots.add(package / 'src/main.rs')
+                crate_roots.update((package / 'src/bin').glob('*.rs'))
+                crate_roots.update((package / 'src/bin').glob('*/main.rs'))
+            cargo_tests.update(package / target['path'] for target in manifest.get('test', []))
+            if manifest.get('package', {}).get('autotests', True):
+                cargo_tests.update((package / 'tests').glob('*.rs'))
+                cargo_tests.update((package / 'tests').glob('*/main.rs'))
         boundaries = {}
         modules = {}
 
@@ -129,16 +131,22 @@ class TestInventory:
             boundaries[path] = []
             modules[path] = []
             enclosing_end = -1
+            inline = []
             for item in ITEM.finditer(code):
+                while inline and inline[-1][1] < item.start():
+                    inline.pop()
                 attrs = item['attrs']
                 inherited = item.start() < enclosing_end
                 test = bool(test_attribute(attrs))
                 if item['mod_end'] == ';':
-                    # Path literals are masked for discovery but retained in the source.
                     override = re.search(r'#\[path\s*=\s*"([^"]+)"\]', source[item.start():item.end('attrs')])
-                    target = (path.parent / override[1]).resolve() if override else module_file(path, item['module'])
-                    if target and target.is_file():
-                        modules[path].append((target, inherited or test))
+                    modules[path].append((
+                        item['module'], tuple(name for name, _ in inline),
+                        override[1] if override else None, inherited or test,
+                    ))
+                elif item['mod_end'] == '{':
+                    end, _ = call(source, code, item.end() - 1)
+                    inline.append((item['module'], end))
                 if not test or inherited:
                     continue
                 start = item.start()
@@ -155,22 +163,44 @@ class TestInventory:
                 boundaries[path].append((start, end + 1, denies(attrs)))
                 enclosing_end = end + 1
 
-        for path in sorted(initial):
-            scan(path)
-        # Propagate whole-file scope through test-only module declarations.
-        pending = {target for edges in modules.values() for target, test in edges if test} | full
-        visited = set()
-        while pending:
-            path = pending.pop()
-            if path in visited:
-                continue
-            visited.add(path)
+        # Carry Rust's declaring directory along each module edge, as in #700.
+        seen = set()
+        full = set()
+        unresolved = set()
+
+        def visit(path, module_dir, test_only):
+            path = path.resolve()
+            entry = (path, module_dir.resolve(), test_only)
+            if entry in seen:
+                return
+            seen.add(entry)
+            if not path.is_file():
+                if test_only:
+                    unresolved.add(path)
+                return
             if path not in self.sources:
                 scan(path)
-            pending.update(target for target, _ in modules[path])
+            if test_only:
+                full.add(path)
+            for name, inline, override, local_test in modules[path]:
+                directory = module_dir.joinpath(*inline)
+                if override is not None:
+                    child = (directory if inline else path.parent) / override
+                    child_dir = child.parent
+                else:
+                    child = directory / (name + '.rs')
+                    if not child.is_file():
+                        child = directory / name / 'mod.rs'
+                    child_dir = directory / name
+                visit(child, child_dir, test_only or local_test)
+
+        for path in sorted(crate_roots | cargo_tests):
+            visit(path, path.parent, path in cargo_tests)
+        for path in sorted(unresolved):
+            self.lint_errors.append(f'{path.relative_to(root) if path.is_relative_to(root) else path}: unresolved test module')
 
         for path, (source, code) in sorted(self.sources.items()):
-            if path in visited:
+            if path in full:
                 self.scopes[path] = [(0, len(source))]
                 if path in cargo_tests:
                     attrs = re.match(r'\s*(?:#!\[[^\]]*\]\s*)*', code)[0]
