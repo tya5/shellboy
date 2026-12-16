@@ -49,6 +49,8 @@ pub(super) struct WaitRegistry {
     pub(super) output_save_micros: StdMutex<Vec<u128>>,
     #[cfg(test)]
     pub(in crate::control) parked: tokio::sync::Notify,
+    #[cfg(test)]
+    committed_registrations: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     entries: Arc<StdMutex<HashMap<String, Registration>>>,
 }
 impl WaitRegistry {
@@ -59,6 +61,21 @@ impl WaitRegistry {
         }
     }
 }
+#[cfg(test)]
+impl Control {
+    pub(crate) fn observe_wait_registrations<const N: usize>(
+        &self,
+        operations: [String; N],
+    ) -> [tokio::sync::oneshot::Receiver<()>; N] {
+        let mut observers = self.waits.committed_registrations.lock().unwrap();
+        operations.map(|operation| {
+            let (committed, observed) = tokio::sync::oneshot::channel();
+            assert!(observers.insert(operation, committed).is_none());
+            observed
+        })
+    }
+}
+
 #[derive(Clone)]
 struct Registration {
     source: String,
@@ -441,6 +458,8 @@ async fn observe_inner(
             }
         }
         let first = initial;
+        #[cfg(test)]
+        let registration_observers = control.clone();
         let observation = lifetime.storage(&control.store.database, move |db| {
                 if first {
                     // Install the parent dependency before taking the predicate snapshot.
@@ -479,6 +498,10 @@ async fn observe_inner(
                     tx.execute("INSERT INTO app_meta(key,value)VALUES(?1,?2)",rusqlite::params![WaitKeys::new(&durable_id).pending(),body])?;
                 }
                 tx.commit()?;
+                #[cfg(test)]
+                if persist && let Some(observer) = registration_observers.waits.committed_registrations.lock().unwrap().remove(&durable_id) {
+                    let _ = observer.send(());
+                }
                 observation.map_err(crate::storage::StorageError::from)
             })
         .await;
