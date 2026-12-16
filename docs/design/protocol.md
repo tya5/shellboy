@@ -1165,7 +1165,9 @@ A truncated nonempty section returns `artifact_next_cursor` or
 `attachment_next_cursor`, exactly as the corresponding unfiltered Thread list
 would continue after that row. With `first_row_too_large`, omit
 `attachment_next_cursor`: a person can request `attachment.list` from the start
-because there are no shown attachment rows to reread. Complete sections omit
+because there are no shown attachment rows to reread. `attachment_next_cursor`
+uses the selection revision and watermark from the same saved cut as its rows;
+like `attachment.list`, it can expire on a history append (#704). Complete sections omit
 their token. These are explicit list continuations, not event cursors, and
 change events do not update them.
 
