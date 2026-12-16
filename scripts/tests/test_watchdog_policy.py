@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from watchdog_policy import check, findings
+from watchdog_policy import check, check_disappearance, findings
 
 
 class WatchdogPolicyTests(unittest.TestCase):
@@ -73,6 +73,20 @@ fn data() { let raw = r###"timeout(x,f()) { }"###; let c = '}'; let text = "time
         allowance['reason'] = ''
         with self.assertRaises(ValueError):
             check(root, [allowance])
+
+    def test_native_disappearance_exception_is_exact_single_use_and_disallows_aliases(self):
+        root = self.fixture({'tests/shell.rs': """
+async fn reap_one() { test_watchdog::observe_process_disappearance(label, absent).await; }
+async fn reap_other() { test_watchdog::observe_process_disappearance(label, absent).await; }
+async fn unrelated_readiness() { use test_watchdog::observe_process_disappearance as ready; }
+"""})
+        policy = {'issue': 'https://github.com/tya5/shellboy/issues/701',
+                  'reason': 'Kernel notification cannot prove absence',
+                  'tests': ['integration::shell::reap_one']}
+        self.assertEqual(len(list(check_disappearance(root, policy))), 2)
+        policy['tests'] = ['integration::shell::*']
+        with self.assertRaisesRegex(ValueError, 'exact test name'):
+            list(check_disappearance(root, policy))
 
     def test_blocking_deadline_variants_and_aliases_are_guarded(self):
         root = self.fixture({'tests/native.rs': """

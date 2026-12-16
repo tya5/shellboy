@@ -179,3 +179,40 @@ def check(root, allowances):
         if counts[key] < count:
             errors.append(f'stale allowance {key[0]} {key[1]} {key[2]}; remove/update it')
     return errors
+
+
+def check_disappearance(root, policy):
+    """Only the explicit #701 native-absence helper is eligible."""
+    root = root.resolve()
+    if not policy['issue'].endswith('/issues/701') or not policy['reason'].strip():
+        raise ValueError('native disappearance policy must cite #701 and explain the exception')
+    allowed = set()
+    for entry in policy['tests']:
+        names = entry.split('::')
+        if len(names) == 3 and names[0] == 'integration':
+            names = names[1:]
+        if len(names) != 2 or any(not re.fullmatch(r'[a-z][a-z0-9_]*', part) for part in names):
+            raise ValueError(f'expected exact test name, got {entry!r}')
+        key = (f'tests/{names[0]}.rs', names[1])
+        if key in allowed:
+            raise ValueError(f'duplicate native disappearance exception: {entry}')
+        allowed.add(key)
+    used = set()
+    for path, spans in test_scopes(root).items():
+        text = path.read_text(encoding='utf-8')
+        masked = mask(text)
+        file = path.relative_to(root).as_posix()
+        name = 'observe_process_disappearance'
+        for token in re.finditer(r'\b' + name + r'\b', masked):
+            if not any(a <= token.start() < b for a, b in spans):
+                continue
+            before = masked[:token.start()]
+            if file == 'tests/support/watchdog.rs' and re.search(r'\bfn\s*$', before):
+                continue
+            functions = list(re.finditer(r'\bfn\s+(\w+)', before))
+            key = (file, functions[-1][1] if functions else '<module>')
+            direct = re.match(r'\s*\(', masked[token.end():])
+            if not direct or key not in allowed or key in used:
+                line = text.count('\n', 0, token.start()) + 1
+                yield f'{file}:{line}: native disappearance exception is not allowed here; see #701'
+            used.add(key)

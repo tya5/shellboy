@@ -44,6 +44,21 @@ pub fn wait_for_condition<T>(
     })
 }
 
+/// #701: a kernel exit signal does not prove PID/group absence on all hosts.
+/// Callers must use this only to check disappearance of an already-owned process.
+#[allow(dead_code)]
+#[track_caller]
+pub fn observe_process_disappearance(
+    waiting_for: &'static str,
+    mut absent: impl FnMut() -> bool,
+) -> impl Future<Output = Result<(), tokio::time::error::Elapsed>> {
+    watchdog(waiting_for, async move {
+        while !absent() {
+            tokio::task::yield_now().await;
+        }
+    })
+}
+
 #[allow(dead_code)]
 #[track_caller]
 pub fn blocking_recv<T>(
