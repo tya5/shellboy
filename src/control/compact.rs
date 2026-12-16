@@ -15,16 +15,24 @@ type SummaryBoundary = std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Se
 
 #[cfg(test)]
 impl SummaryObservers {
-    pub(super) fn observe(
+    pub(super) fn reservation_pending(
         &self,
         operation: String,
-        settled: bool,
     ) -> tokio::sync::oneshot::Receiver<()> {
-        let boundary = if settled {
-            &self.settled
-        } else {
-            &self.rate_wait
-        };
+        Self::observe(&self.rate_wait, operation)
+    }
+
+    pub(super) fn settlement_committed(
+        &self,
+        operation: String,
+    ) -> tokio::sync::oneshot::Receiver<()> {
+        Self::observe(&self.settled, operation)
+    }
+
+    fn observe(
+        boundary: &SummaryBoundary,
+        operation: String,
+    ) -> tokio::sync::oneshot::Receiver<()> {
         let (send, receive) = tokio::sync::oneshot::channel();
         assert!(boundary.lock().unwrap().insert(operation, send).is_none());
         receive

@@ -11,6 +11,7 @@ from watchdog_policy import check, findings
 class WatchdogPolicyTests(unittest.TestCase):
     def fixture(self, files):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        files = {"Cargo.toml": "[package]\nname=\"fixture\"", **files}
         for name, body in files.items():
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -76,7 +77,7 @@ fn data() { let raw = r###"timeout(x,f()) { }"###; let c = '}'; let text = "time
 
     def test_native_disappearance_exception_is_exact_single_use_and_disallows_aliases(self):
         root = self.fixture({
-            'Cargo.toml': '[[test]]\nname="integration"\npath="tests/harness.rs"',
+            'Cargo.toml': '[package]\nname="fixture"\nautotests=false\n[[test]]\nname="integration"\npath="tests/harness.rs"',
             'tests/harness.rs': '#[path="shell.rs"] mod native;',
             'tests/shell.rs': """
 async fn reap_one() { crate::test_watchdog::observe_process_disappearance(label, absent).await; }
@@ -107,14 +108,18 @@ fn phase() {
     def test_qualified_native_call_in_path_selected_unit_module(self):
         root = self.fixture({
             'Cargo.toml': '[package]\nname="fixture"',
-            'src/lib.rs': '#[path="holder.rs"] mod tui_termination;',
-            'src/holder.rs': '#[cfg(test)] #[path="force.rs"] mod native_force;',
+            'src/lib.rs': '#[path="holder.rs"] mod tui_termination; mod sibling;',
+            'src/holder.rs': '#[cfg(test)] #[path="fixture.rs"] mod fixture;',
+            'src/fixture.rs': '#[path="force.rs"] mod native_force;',
+            'src/sibling.rs': 'fn production() { timeout(budget, work()); }',
             'src/force.rs': ('fn stopped() { crate::test_watchdog::observe_process_disappearance(pid); }'
+                             'fn raw() { timeout(budget, work()); }'
                              'mod other { fn stopped() { crate::test_watchdog::observe_process_disappearance(pid); } }'),
         })
         policy = [{'file': 'src/force.rs', 'rule': 'native-absence', 'count': 1,
-                   'fingerprint': 'tui_termination::native_force::stopped', 'reason': 'see /issues/701'}]
-        self.assertEqual(len(check(root, policy)), 1)
+                   'fingerprint': 'tui_termination::fixture::native_force::stopped', 'reason': 'see /issues/701'}]
+        self.assertEqual(len(check(root, policy)), 2)
+        self.assertEqual([(v['file'], v['function']) for v in findings(root) if v['rule'] == 'raw-timeout'], [('src/force.rs', 'raw')])
         self.assertIn('other::stopped', next(v['fingerprint'] for v in findings(root)
                                               if 'other::' in v['fingerprint']))
 
@@ -126,9 +131,12 @@ fn example() {
     wait(budget, work());
     timeout_at::<Task>(deadline, work());
     let wait_for_exit = Receiver::recv_deadline;
+    apply_deadline(timeout);
+    return timeout_at;
 }
 """})
-        self.assertEqual([v['rule'] for v in findings(root)], ['raw-timeout'] * 3)
+        lines = {v['line'] for v in findings(root) if v['rule'] == 'raw-timeout'}
+        self.assertTrue({4, 6, 7, 8, 9} <= lines)
 
     def test_manual_wall_deadlines_and_latency_assertions_fail(self):
         root = self.fixture({'tests/manual.rs': '''fn waits() {
