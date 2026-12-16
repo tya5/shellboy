@@ -134,6 +134,11 @@ async fn embeddings_deadline_bounds_headers_empty_partial_and_error_bodies() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Uses the paused Tokio clock to check model stream deadline and retained text"
+)]
 async fn stream_timeout_retains_partial_text_and_public_model_events() {
     crate::test_watchdog::watchdog(
         "tests/http_deadlines.rs: stream_timeout_retains_partial_text_and_public_model_events",

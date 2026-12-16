@@ -1,3 +1,4 @@
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 //! Integration suites share a harness; file-local fixtures and cfgs remain isolated.
 #[path = "../anthropic_messages.rs"]
 mod anthropic_messages;
