@@ -3042,6 +3042,7 @@ mod checkpoint_tests {
             db.shutdown().await.unwrap();
         }
     }
+
 }
 
 #[cfg(test)]
@@ -3226,6 +3227,7 @@ mod slow_job_tests {
                 root.path().join("logs"),
                 crate::config::Logging::default(),
             );
+            let emitted = diagnostics.observe_emitted();
             let db = DbWorker::open(root.path().join("db")).await.unwrap();
             db.attach_diagnostics(diagnostics.clone());
             let (started_tx, started_rx) = oneshot::channel();
@@ -3267,17 +3269,18 @@ mod slow_job_tests {
             db.shutdown().await.unwrap();
             diagnostics.shutdown().await;
 
-            let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-            assert!(!log.contains("private conversation test marker"), "{log}");
-            let rows: Vec<serde_json::Value> = log
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            let active_logs: Vec<_> = rows
+            let records: Vec<_> = emitted.try_iter().collect();
+            assert!(
+                !serde_json::to_string(&records)
+                    .unwrap()
+                    .contains("private conversation test marker"),
+                "{records:?}"
+            );
+            let active_logs: Vec<_> = records
                 .iter()
                 .filter(|row| row["event"] == "db_job_active")
                 .collect();
-            assert_eq!(active_logs.len(), 1, "{log}");
+            assert_eq!(active_logs.len(), 1, "{records:?}");
             assert!(
                 active_logs[0]["db_job_active"]["kind"]
                     .as_str()
@@ -3297,7 +3300,7 @@ mod slow_job_tests {
                 active_logs[0]["db_job_active"]["statement_counters"]["vm_steps"]
                     .as_u64()
                     .is_some_and(|steps| steps > 0),
-                "unit-test worker must observe even fast statements: {log}"
+                "unit-test worker must observe even fast statements: {records:?}"
             );
             assert!(
                 active_logs[0]["db_job_active"]["elapsed_ms"]
@@ -3321,6 +3324,7 @@ mod slow_job_tests {
             root.path().join("logs"),
             crate::config::Logging::default(),
         );
+        let emitted = diagnostics.observe_emitted();
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         let clock = db.shared.diagnostic_clock.clone();
@@ -3332,8 +3336,8 @@ mod slow_job_tests {
         .unwrap();
         db.shutdown().await.unwrap();
         diagnostics.shutdown().await;
-        let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-        let event: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        let records: Vec<_> = emitted.try_iter().collect();
+        let event = &records[0];
         assert_eq!(event["db_job_slow"]["requester"], "shell");
         assert_eq!(event["db_job_slow"]["lane"], "foreground");
     }
@@ -3426,6 +3430,7 @@ mod slow_job_tests {
             root.path().join("logs"),
             crate::config::Logging::default(),
         );
+        let emitted = diagnostics.observe_emitted();
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         let mut connection = Connection::open_in_memory().unwrap();
@@ -3448,29 +3453,31 @@ mod slow_job_tests {
         });
         db.shutdown().await.unwrap();
         diagnostics.shutdown().await;
-        let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-        let active: Vec<serde_json::Value> = log
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        let records: Vec<_> = emitted.try_iter().collect();
+        let active: Vec<_> = records
+            .iter()
             .filter(|row| row["event"] == "db_job_active")
             .collect();
-        assert_eq!(active.len(), 1, "{log}");
+        assert_eq!(active.len(), 1, "{records:?}");
         assert_eq!(active[0]["db_job_active"]["kind"], "HistoryList");
         assert_eq!(active[0]["db_job_active"]["lane"], "inspection");
         assert_eq!(active[0]["db_job_active"]["requester"], "shell");
         let observed = &active[0]["db_job_active"]["statement_counters"];
         assert_eq!(observed["sql_scope"], "overrun_statement");
         assert!(observed["sql"].as_str().unwrap().contains("WITH RECURSIVE"));
-        let slow = log
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        let slow = records
+            .iter()
             .find(|row| row["event"] == "db_job_slow")
             .unwrap();
         assert_eq!(
             observed["sql"],
             slow["db_job_slow"]["statement_counters"]["sql"]
         );
-        assert!(!log.contains("test_pause"));
+        assert!(
+            !serde_json::to_string(&records)
+                .unwrap()
+                .contains("test_pause")
+        );
     }
 
     #[tokio::test]
@@ -3480,6 +3487,7 @@ mod slow_job_tests {
             root.path().join("logs"),
             crate::config::Logging::default(),
         );
+        let emitted = diagnostics.observe_emitted();
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         let mut connection = Connection::open_in_memory().unwrap();
@@ -3497,9 +3505,13 @@ mod slow_job_tests {
         assert_eq!(value, "private inspection marker");
         db.shutdown().await.unwrap();
         diagnostics.shutdown().await;
-        let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-        assert!(!log.contains("private inspection marker"));
-        let event: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        let records: Vec<_> = emitted.try_iter().collect();
+        assert!(
+            !serde_json::to_string(&records)
+                .unwrap()
+                .contains("private inspection marker")
+        );
+        let event = &records[0];
         assert_eq!(event["db_job_slow"]["kind"], "HistoryRead");
         assert_eq!(event["db_job_slow"]["lane"], "inspection");
         assert_eq!(event["db_job_slow"]["requester"], "external");
@@ -3517,6 +3529,7 @@ mod slow_job_tests {
             root.path().join("logs"),
             crate::config::Logging::default(),
         );
+        let emitted = diagnostics.observe_emitted();
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         let mut connection = Connection::open_in_memory().unwrap();
@@ -3543,14 +3556,17 @@ mod slow_job_tests {
         assert!(value.contains(message));
         db.shutdown().await.unwrap();
         diagnostics.shutdown().await;
-        let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-        assert!(!log.contains(message), "{log}");
-        let event: serde_json::Value = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        let records: Vec<_> = emitted.try_iter().collect();
+        assert!(
+            !serde_json::to_string(&records).unwrap().contains(message),
+            "{records:?}"
+        );
+        let event = &records[0];
         assert!(
             event["db_job_slow"]["statement_counters"]["sql"]
                 .as_str()
                 .is_some(),
-            "{log}"
+            "{records:?}"
         );
     }
 
@@ -3561,6 +3577,7 @@ mod slow_job_tests {
             root.path().join("logs"),
             crate::config::Logging::default(),
         );
+        let emitted = diagnostics.observe_emitted();
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         db.call(|_| Ok::<_, StorageError>(())).await.unwrap();
@@ -3590,20 +3607,21 @@ mod slow_job_tests {
         }
         db.shutdown().await.unwrap();
         diagnostics.shutdown().await;
-        let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-        let rows: Vec<serde_json::Value> = log
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        assert_eq!(rows.len(), usize::from(SLOW_JOBS_PER_WINDOW), "{log}");
-        assert!(!log.contains("private conversation test marker"));
+        let records: Vec<_> = emitted.try_iter().collect();
+        let rows = &records;
+        assert_eq!(rows.len(), usize::from(SLOW_JOBS_PER_WINDOW), "{records:?}");
+        assert!(
+            !serde_json::to_string(&records)
+                .unwrap()
+                .contains("private conversation test marker")
+        );
         assert_eq!(rows[0]["event"], "db_job_slow");
         assert!(
             rows[0]["db_job_slow"]["kind"]
                 .as_str()
                 .unwrap()
                 .contains("index_next_delay"),
-            "{log}"
+            "{records:?}"
         );
         assert!(rows[0]["db_job_slow"]["run_ms"].as_u64().unwrap() >= 1000);
         assert_eq!(rows[0]["db_job_slow"]["lane"], "foreground");
@@ -3612,7 +3630,7 @@ mod slow_job_tests {
                 .as_str()
                 .unwrap()
                 .contains("gc_collect"),
-            "{log}"
+            "{records:?}"
         );
         assert!(rows[1]["db_job_slow"]["queue_ms"].as_u64().unwrap() >= 1000);
         assert!(
@@ -4221,6 +4239,7 @@ mod lane_budget_tests {
                 root.path().join("logs"),
                 crate::config::Logging::default(),
             );
+            let emitted = diagnostics.observe_emitted();
             let db = open(&root).await;
             db.attach_diagnostics(diagnostics.clone());
             let mut activity_rx = db.subscribe_activity();
@@ -4247,22 +4266,18 @@ mod lane_budget_tests {
             assert!(cleared.no_progress.is_empty());
             db.shutdown().await.unwrap();
             diagnostics.shutdown().await;
-            let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-            let rows: Vec<serde_json::Value> = log
-                .lines()
-                .map(|l| serde_json::from_str(l).unwrap())
-                .collect();
-            let budget: Vec<_> = rows
+            let records: Vec<_> = emitted.try_iter().collect();
+            let budget: Vec<_> = records
                 .iter()
                 .filter(|r| r["event"] == "db_job_budget")
                 .collect();
-            assert_eq!(budget.len(), 2, "{log}");
+            assert_eq!(budget.len(), 2, "{records:?}");
             assert_eq!(budget[0]["db_job_budget"].as_object().unwrap().len(), 4);
-            let no_progress: Vec<_> = rows
+            let no_progress: Vec<_> = records
                 .iter()
                 .filter(|r| r["event"] == "db_job_no_progress")
                 .collect();
-            assert_eq!(no_progress.len(), 1, "{log}");
+            assert_eq!(no_progress.len(), 1, "{records:?}");
             assert_eq!(no_progress[0]["db_job_no_progress"]["deferrals"], 2);
         })
         .await

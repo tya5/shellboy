@@ -488,6 +488,7 @@ impl ModelFailureDetails {
         }
     }
 }
+#[cfg_attr(test, derive(Serialize))]
 struct Record {
     event: DiagnosticEvent,
     ids: DiagnosticIds,
@@ -499,10 +500,12 @@ struct Record {
     usage_slow: Option<UsageSlowTrace>,
     ui_history: Option<UiHistoryTrace>,
     lineage_slow: Option<LineageSlowTrace>,
+    #[cfg_attr(test, serde(flatten))]
     db_job: Option<DbJobTrace>,
     index_discard: Option<IndexDiscardTrace>,
     automatic_compaction_counts: Option<AutomaticCompactionCounts>,
     compaction_outcome: Option<crate::compaction::discard::CompactionOutcomeFact>,
+    #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
     startup_stage: Option<StartupStageTrace>,
     shell_unknown_parameter: Option<String>,
     config_fields: Option<Vec<String>>,
@@ -515,6 +518,8 @@ struct Health {
     dropped: AtomicU64,
 }
 struct Shared {
+    #[cfg(test)]
+    emitted: Mutex<Option<mpsc::Sender<serde_json::Value>>>,
     sender: Mutex<Option<SyncSender<Record>>>,
     join: Mutex<Option<JoinHandle<()>>>,
     health: Arc<Health>,
@@ -529,6 +534,8 @@ impl Diagnostics {
         Self {
             startup_instance: None,
             shared: Arc::new(Shared {
+                #[cfg(test)]
+                emitted: Mutex::new(None),
                 sender: Mutex::new(None),
                 join: Mutex::new(None),
                 health: Arc::new(Health {
@@ -685,6 +692,8 @@ impl Diagnostics {
         Self {
             startup_instance: None,
             shared: Arc::new(Shared {
+                #[cfg(test)]
+                emitted: Mutex::new(None),
                 sender: Mutex::new(Some(sender)),
                 join: Mutex::new(join),
                 health,
@@ -1456,72 +1465,47 @@ impl Diagnostics {
             agent_handler_exit: None,
         });
     }
-    fn enqueue_record(&self, record: Record) {
-        let Record {
-            event,
-            mut ids,
-            failure,
-            stream_difference,
-            send,
-            shutdown,
-            tool_repair,
-            usage_slow,
-            ui_history,
-            lineage_slow,
-            db_job,
-            index_discard,
-            automatic_compaction_counts,
-            compaction_outcome,
-            startup_stage,
-            shell_unknown_parameter,
-            config_fields,
-            rate_limit,
-            sqlite_primary_code,
-            agent_handler_exit,
-        } = record;
+    /// Observe structured emissions before the lossy queue, not file delivery.
+    #[cfg(test)]
+    pub(crate) fn observe_emitted(&self) -> mpsc::Receiver<serde_json::Value> {
+        let (sender, receiver) = mpsc::channel();
+        assert!(
+            self.shared
+                .emitted
+                .lock()
+                .unwrap()
+                .replace(sender)
+                .is_none()
+        );
+        receiver
+    }
+
+    fn enqueue_record(&self, mut record: Record) {
         // IDs come from owned records, but keep even accidental callers bounded.
         for id in [
-            &mut ids.attempt_id,
-            &mut ids.thread_id,
-            &mut ids.run_id,
-            &mut ids.turn_id,
-            &mut ids.execution_id,
+            &mut record.ids.attempt_id,
+            &mut record.ids.thread_id,
+            &mut record.ids.run_id,
+            &mut record.ids.turn_id,
+            &mut record.ids.execution_id,
         ]
         .into_iter()
         .flatten()
         {
             *id = sanitize_id(id);
         }
+        #[cfg(test)]
+        if let Some(observer) = self.shared.emitted.lock().unwrap().as_ref() {
+            let _ = observer.send(serde_json::to_value(&record).unwrap());
+        }
         let Ok(sender) = self.shared.sender.try_lock() else {
             self.shared.health.dropped.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        if sender.as_ref().is_none_or(|sender| {
-            sender
-                .try_send(Record {
-                    event,
-                    ids,
-                    failure,
-                    stream_difference,
-                    send,
-                    shutdown,
-                    tool_repair,
-                    usage_slow,
-                    ui_history,
-                    lineage_slow,
-                    db_job,
-                    index_discard,
-                    automatic_compaction_counts,
-                    compaction_outcome,
-                    startup_stage,
-                    shell_unknown_parameter,
-                    config_fields,
-                    rate_limit,
-                    sqlite_primary_code,
-                    agent_handler_exit,
-                })
-                .is_err()
-        }) {
+        if sender
+            .as_ref()
+            .is_none_or(|sender| sender.try_send(record).is_err())
+        {
             self.shared.health.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }

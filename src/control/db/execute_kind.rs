@@ -455,6 +455,7 @@ mod tests {
             root.path().join("logs"),
             crate::config::Logging::default(),
         );
+        let emitted = diagnostics.observe_emitted();
         let db = DbWorker::open(root.path().join("db")).await.unwrap();
         db.attach_diagnostics(diagnostics.clone());
         let commands: Vec<Command> = vec![
@@ -478,12 +479,11 @@ mod tests {
         }
         db.shutdown().await.unwrap();
         diagnostics.shutdown().await;
-        let log = std::fs::read_to_string(root.path().join("logs/shellboy.log")).unwrap();
-        assert!(!log.contains("PRIVATE"));
-        let kinds: Vec<String> = log
-            .lines()
-            .map(|line| {
-                let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let records: Vec<_> = emitted.try_iter().collect();
+        assert!(!serde_json::to_string(&records).unwrap().contains("PRIVATE"));
+        let kinds: Vec<String> = records
+            .iter()
+            .map(|row| {
                 assert_eq!(row["ids"], serde_json::json!({}));
                 assert!(row["db_job_slow"]["run_ms"].as_u64().unwrap() >= 1000);
                 assert!(row["db_job_slow"]["queue_ms"].is_u64());

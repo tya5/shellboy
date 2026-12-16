@@ -129,11 +129,17 @@ def findings(root):
     for path, spans in sorted(test_scopes(root).items()):
         text = path.read_text(encoding='utf-8')
         masked = mask(text)
-        aliases = re.findall('\\btimeout(?:_at)?\\s+as\\s+(\\w+)', masked)
-        clocks = re.findall('\\bInstant\\s+as\\s+(\\w+)', masked)
-        patterns = {'raw-timeout': '\\b(?:timeout|timeout_at|recv_timeout|wait_timeout|set_read_timeout|set_write_timeout)\\s*\\(', 'wall-deadline': '\\bInstant::now\\s*\\(\\s*\\)\\s*(?:[+<>]|[!=]=)', 'elapsed-comparison': '\\.elapsed\\s*\\(\\s*\\)\\s*(?:[<>!=]=?|\\.as_(?:millis|secs|micros)\\(\\)\\s*[<>!=])'}
-        if aliases:
-            patterns['raw-timeout'] = '\\b(?:timeout|timeout_at|recv_timeout|wait_timeout|set_read_timeout|set_write_timeout|' + '|'.join(aliases) + ')\\s*\\('
+        raw_waits = ('timeout', 'timeout_at', 'recv_timeout', 'recv_deadline',
+                     'wait_timeout', 'wait_timeout_while', 'park_timeout',
+                     'set_read_timeout', 'set_write_timeout')
+        raw_pattern = '|'.join(raw_waits)
+        aliases = re.findall(r'\b(?:' + raw_pattern + r')\s+as\s+(\w+)', masked)
+        clocks = re.findall(r'\bInstant\s+as\s+(\w+)', masked)
+        patterns = {
+            'raw-timeout': r'\b(?:' + '|'.join((*raw_waits, *aliases)) + r')\s*\(',
+            'wall-deadline': r'\bInstant::now\s*\(\s*\)\s*(?:[+<>]|[!=]=)',
+            'elapsed-comparison': r'\.elapsed\s*\(\s*\)\s*(?:[<>!=]=?|\.as_(?:millis|secs|micros)\(\)\s*[<>!=])',
+        }
         if clocks:
             patterns['wall-deadline'] = '\\b(?:Instant|' + '|'.join(clocks) + ')::now\\s*\\(\\s*\\)\\s*(?:[+<>]|[!=]=)'
         for rule, pattern in patterns.items():

@@ -846,7 +846,11 @@ async fn permanent_listener_failure_stops_serve_and_retires_its_database() {
         database.call(|_| Ok(())).await.unwrap_err(),
         crate::storage::StorageError::Closed
     ));
-    let log = std::fs::read_to_string(root.path().join("data/logs/shellboy.log")).unwrap();
+    let log = match std::fs::read_to_string(root.path().join("data/logs/shellboy.log")) {
+        Ok(log) => log,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("cannot read shutdown diagnostics: {error}"),
+    };
     let records = log
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())

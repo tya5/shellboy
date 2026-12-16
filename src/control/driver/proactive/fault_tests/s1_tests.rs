@@ -425,6 +425,7 @@ async fn all_canonical_guard_causes_share_one_public_projection_without_requests
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, _heads, server) = proxy().await;
     let owner = proactive_owner(root.path(), &url, "").await;
+    let emitted = owner.diagnostics.observe_emitted();
     let control = Control::new(&owner, root.path().into());
     let target = thread(&control).await;
     let scope = target.clone();
@@ -546,11 +547,10 @@ async fn all_canonical_guard_causes_share_one_public_projection_without_requests
     drop(control);
     owner.shutdown().await.unwrap();
     server.abort();
-    let log = std::fs::read_to_string(root.path().join("data/logs/shellboy.log")).unwrap();
-    let outcomes: Vec<Value> = log
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|v| v["event"] == "compaction_outcome")
+    let records: Vec<_> = emitted.try_iter().collect();
+    let outcomes: Vec<_> = records
+        .iter()
+        .filter(|record| record["event"] == "compaction_outcome")
         .collect();
     assert_eq!(outcomes.len(), reasons.len());
     for (event, reason) in outcomes.iter().zip(reasons) {
@@ -559,5 +559,9 @@ async fn all_canonical_guard_causes_share_one_public_projection_without_requests
             json!({"kind":"rejected","reason":reason})
         );
     }
-    assert!(!log.contains("compaction_discard"));
+    assert!(
+        records
+            .iter()
+            .all(|record| record["event"] != "compaction_discard")
+    );
 }

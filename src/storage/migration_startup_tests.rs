@@ -161,6 +161,7 @@ async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
     seed_quick_check_work(&db);
     db.close().unwrap();
     let diagnostics = Diagnostics::start(directory.join("logs"), crate::config::Logging::default());
+    let emitted = diagnostics.observe_emitted();
     let lock = OwnerLock::acquire(directory).unwrap();
     let publisher = || {
         startup_stage::Publisher::new(lock.clone(), directory.into(), uuid::Uuid::new_v4(), false)
@@ -176,11 +177,9 @@ async fn dirty_existing_startup_logs_a_check_baseline_for_the_next_start() {
         .unwrap();
     diagnostics.shutdown().await;
 
-    let body = std::fs::read_to_string(directory.join("logs/shellboy.log")).unwrap();
-    let mut checks = body
-        .lines()
-        .filter_map(|line| {
-            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+    let mut checks = emitted
+        .try_iter()
+        .filter_map(|value| {
             let stage = &value["startup_stage"];
             (stage["stage"] == "database_quick_check").then(|| stage.clone())
         })

@@ -420,21 +420,13 @@ async fn next_update<T>(
     receive: &mut std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     mut select: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
-    crate::test_watchdog::wait_for_condition("frontend delivers matching update", async || {
-        loop {
-            match receive.try_recv() {
-                Ok(update) => {
-                    if let Some(value) = select_frontend_update(update, &mut select) {
-                        return Some(value);
-                    }
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-                Err(error) => panic!("{error}"),
-            }
-        }
-    })
+    crate::test_watchdog::receive_until(
+        "frontend delivers matching update",
+        receive,
+        crate::test_watchdog::WATCHDOG,
+        |update| select_frontend_update(update, &mut select),
+    )
     .await
-    .unwrap()
 }
 
 fn select_frontend_update<T>(
@@ -462,38 +454,6 @@ fn select_frontend_update<T>(
         }
         update => select(update),
     }
-}
-
-// Targeted state-driven receiver: the existing shared diagnostic budget is
-// unchanged, but no scheduler polling delay is part of progress.
-async fn next_state_update<T>(
-    receive: &mut std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
-    mut select: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
-) -> T {
-    crate::test_watchdog::receive_until(
-        "frontend state update",
-        receive,
-        crate::test_watchdog::WATCHDOG,
-        |update| match update {
-            UiUpdate::SavedMessage {
-                draft_id,
-                revision,
-                thread_id,
-                status,
-                history,
-                ..
-            } => select(UiUpdate::Receipt {
-                draft_id,
-                revision,
-                thread_id: Some(thread_id),
-                status,
-                message: None,
-            })
-            .or_else(|| select(*history)),
-            update => select(update),
-        },
-    )
-    .await
 }
 
 #[tokio::test]
@@ -547,98 +507,105 @@ async fn terminal_progress_reports_completion_without_inventing_elapsed_time() {
     owner.shutdown().await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn shutdown_grace_offers_wait_then_explicit_force_without_blocking_input() {
     use std::time::Duration;
     let (send, mut receive) = tokio::sync::mpsc::channel(8);
-    let (updates, mut incoming) = std::sync::mpsc::sync_channel(64);
-    let task = tokio::spawn(async move {
-        frontend::wait_for_shutdown(
-            &mut receive,
-            &updates,
-            Duration::from_millis(20),
-            std::future::pending(),
-        )
-        .await
-    });
-    // An early force request does not bypass the grace/explicit choice.
-    send.send(UiAction::ForceQuit).await.unwrap();
-    next_update(&mut incoming, |u| {
-        matches!(
-            u,
-            UiUpdate::ShutdownProgress {
-                force_available: true,
-                ..
-            }
-        )
-        .then_some(())
-    })
-    .await;
-    assert!(!task.is_finished());
-    send.send(UiAction::WaitForShutdown).await.unwrap();
-    next_update(&mut incoming, |u| {
-        matches!(
-            u,
-            UiUpdate::ShutdownProgress {
-                force_available: false,
-                ..
-            }
-        )
-        .then_some(())
-    })
-    .await;
-    assert!(!task.is_finished());
-    next_update(&mut incoming, |u| {
-        matches!(
-            u,
-            UiUpdate::ShutdownProgress {
-                force_available: true,
-                ..
-            }
-        )
-        .then_some(())
-    })
-    .await;
-    send.send(UiAction::ForceQuit).await.unwrap();
-    next_update(&mut incoming, |u| {
-        matches!(u, UiUpdate::ForceShutdown).then_some(())
-    })
-    .await;
-    let error = task.await.unwrap().unwrap_err();
+    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
+    let shutdown = frontend::wait_for_shutdown(
+        &mut receive,
+        &updates,
+        Duration::from_millis(20),
+        std::future::pending(),
+    );
+    tokio::pin!(shutdown);
+    send.try_send(UiAction::ForceQuit).unwrap();
+    assert!(futures_util::poll!(&mut shutdown).is_pending());
+    assert!(matches!(
+        incoming.try_recv().unwrap(),
+        UiUpdate::ShutdownProgress {
+            force_available: false,
+            ..
+        }
+    ));
+    // Grace is observed on the next progress tick.
+    tokio::time::advance(Duration::from_millis(100)).await;
+    assert!(futures_util::poll!(&mut shutdown).is_pending());
+    assert!(matches!(
+        incoming.try_recv().unwrap(),
+        UiUpdate::ShutdownProgress {
+            force_available: true,
+            ..
+        }
+    ));
+    send.try_send(UiAction::WaitForShutdown).unwrap();
+    assert!(futures_util::poll!(&mut shutdown).is_pending());
+    assert!(matches!(
+        incoming.try_recv().unwrap(),
+        UiUpdate::ShutdownProgress {
+            force_available: false,
+            ..
+        }
+    ));
+    tokio::time::advance(Duration::from_millis(100)).await;
+    assert!(futures_util::poll!(&mut shutdown).is_pending());
+    assert!(matches!(
+        incoming.try_recv().unwrap(),
+        UiUpdate::ShutdownProgress {
+            force_available: true,
+            ..
+        }
+    ));
+    send.try_send(UiAction::ForceQuit).unwrap();
+    let error = shutdown.await.unwrap_err();
+    assert!(matches!(
+        incoming.try_recv().unwrap(),
+        UiUpdate::ForceShutdown
+    ));
     assert_eq!(error.details.unwrap()["forced_shutdown"], true);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn completed_shutdown_after_wait_reports_normal_completion() {
     use std::time::Duration;
     let (send, mut receive) = tokio::sync::mpsc::channel(8);
-    let (updates, mut incoming) = std::sync::mpsc::sync_channel(64);
+    let (updates, incoming) = std::sync::mpsc::sync_channel(64);
     let (done, complete) = tokio::sync::oneshot::channel();
-    let task = tokio::spawn(async move {
+    let shutdown =
         frontend::wait_for_shutdown(&mut receive, &updates, Duration::from_millis(10), async {
             complete.await.unwrap();
             Ok(())
-        })
-        .await
-    });
-    next_update(&mut incoming, |u| {
-        matches!(
-            u,
-            UiUpdate::ShutdownProgress {
-                force_available: true,
-                ..
-            }
-        )
-        .then_some(())
-    })
-    .await;
-    send.send(UiAction::WaitForShutdown).await.unwrap();
+        });
+    tokio::pin!(shutdown);
+    assert!(futures_util::poll!(&mut shutdown).is_pending());
+    assert!(matches!(
+        incoming.try_recv().unwrap(),
+        UiUpdate::ShutdownProgress {
+            force_available: false,
+            ..
+        }
+    ));
+    tokio::time::advance(Duration::from_millis(100)).await;
+    assert!(futures_util::poll!(&mut shutdown).is_pending());
+    assert!(matches!(
+        incoming.try_recv().unwrap(),
+        UiUpdate::ShutdownProgress {
+            force_available: true,
+            ..
+        }
+    ));
+    send.try_send(UiAction::WaitForShutdown).unwrap();
+    assert!(futures_util::poll!(&mut shutdown).is_pending());
+    assert!(matches!(
+        incoming.try_recv().unwrap(),
+        UiUpdate::ShutdownProgress {
+            force_available: false,
+            ..
+        }
+    ));
     done.send(()).unwrap();
-    next_update(&mut incoming, |u| {
-        matches!(u, UiUpdate::Shutdown).then_some(())
-    })
-    .await;
-    task.await.unwrap().unwrap();
+    shutdown.await.unwrap();
+    assert!(matches!(incoming.try_recv().unwrap(), UiUpdate::Shutdown));
 }
 
 #[tokio::test]
@@ -1199,7 +1166,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let (nodes, selection_revision) = next_state_update(&mut incoming, |update| match update {
+    let (nodes, selection_revision) = next_update(&mut incoming, |update| match update {
         UiUpdate::History {
             nodes,
             selection_revision,
@@ -1247,7 +1214,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let preview = next_state_update(&mut incoming, |update| match update {
+    let preview = next_update(&mut incoming, |update| match update {
         UiUpdate::ToolPreview {
             thread_id,
             generation,
@@ -1302,7 +1269,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let copied_raw = next_state_update(&mut incoming, |update| match update {
+    let copied_raw = next_update(&mut incoming, |update| match update {
         UiUpdate::TerminalRequest { bytes } => Some(bytes),
         _ => None,
     })
@@ -1416,7 +1383,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let start = next_state_update(&mut incoming, |update| match update {
+    let start = next_update(&mut incoming, |update| match update {
         UiUpdate::NodeWindow { node, .. } => Some(node),
         _ => None,
     })
@@ -1450,7 +1417,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let (window, anchor) = next_state_update(&mut incoming, |update| match update {
+    let (window, anchor) = next_update(&mut incoming, |update| match update {
         UiUpdate::HistoryWindow { nodes, anchor, .. } => Some((nodes, anchor)),
         _ => None,
     })
@@ -1467,7 +1434,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let first = next_state_update(&mut incoming, |update| match update {
+    let first = next_update(&mut incoming, |update| match update {
         UiUpdate::OriginalPage {
             request_id: 40,
             body,
@@ -1486,7 +1453,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let second = next_state_update(&mut incoming, |update| match update {
+    let second = next_update(&mut incoming, |update| match update {
         UiUpdate::OriginalPage {
             request_id: 41,
             body,
@@ -1509,7 +1476,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })))
     .await
     .unwrap();
-    let (report_id, fields, omitted) = next_state_update(&mut incoming, |update| match update {
+    let (report_id, fields, omitted) = next_update(&mut incoming, |update| match update {
         UiUpdate::StructuredManagement {
             request_id,
             fields,
@@ -1540,7 +1507,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let detail = next_state_update(&mut incoming, |update| match update {
+    let detail = next_update(&mut incoming, |update| match update {
         UiUpdate::ManagementDetail {
             request_id,
             text,
@@ -1561,7 +1528,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     )))
     .await
     .unwrap();
-    let empty = next_state_update(&mut incoming, |update| match update {
+    let empty = next_update(&mut incoming, |update| match update {
         UiUpdate::StructuredManagement { title, fields, .. } if title == "履歴 | 検索" => {
             Some(fields)
         }
@@ -1585,7 +1552,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })))
     .await
     .unwrap();
-    let raw = next_state_update(&mut incoming, |update| match update {
+    let raw = next_update(&mut incoming, |update| match update {
         UiUpdate::StructuredManagement { title, fields, .. } if title == "shell | 保存出力" => {
             Some(fields)
         }
@@ -1603,7 +1570,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let copied = next_state_update(&mut incoming, |update| match update {
+    let copied = next_update(&mut incoming, |update| match update {
         UiUpdate::TerminalRequest { bytes } => Some(bytes),
         _ => None,
     })
@@ -1622,7 +1589,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let fallback = next_state_update(&mut incoming, |update| match update {
+    let fallback = next_update(&mut incoming, |update| match update {
         UiUpdate::NodeWindow { node, .. } if node.node_id == "stream-node" => Some(node),
         _ => None,
     })
@@ -1655,7 +1622,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    let expired = next_state_update(&mut incoming, |update| match update {
+    let expired = next_update(&mut incoming, |update| match update {
         UiUpdate::ToolPreview {
             request_revision: 18,
             result,
@@ -1754,7 +1721,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })))
     .await
     .unwrap();
-    next_state_update(&mut incoming, |update| match update {
+    next_update(&mut incoming, |update| match update {
         UiUpdate::StructuredManagement { fields, .. }
             if fields
                 .iter()
@@ -1773,7 +1740,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
-    next_state_update(&mut incoming, |update| match update {
+    next_update(&mut incoming, |update| match update {
         UiUpdate::ManagementDetailFailure {
             request_id,
             detail_request_id: 1,

@@ -174,35 +174,14 @@ async fn interrupted_vacuum_invalidates_clean_marker_and_forces_check() {
     assert_eq!(std::fs::read(&marker).unwrap(), clean);
     abort_owner(root.path(), "vacuum_in_progress").await;
     assert_ne!(std::fs::read(&marker).unwrap(), clean);
-    let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
-        .await
-        .unwrap();
-    owner.shutdown().await.unwrap();
-    let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
-    assert!(logs.lines().any(|line| {
-        let row: serde_json::Value = serde_json::from_str(line).unwrap();
-        row["event"] == "startup_stage" && row["startup_stage"]["stage"] == "database_quick_check"
-    }));
+    abort_owner(root.path(), "after_dirty_startup_check").await;
 }
 
 #[tokio::test]
 async fn crash_after_dirty_vacuum_check_does_not_clear_startup_check() {
     let root = fixture();
     abort_owner(root.path(), "vacuum_after_dirty_check").await;
-    let data = root.path().join("data");
-    let owner = DataOwner::start(
-        Some(root.path().join("config.toml")),
-        Some(data.clone()),
-        root.path().into(),
-    )
-    .await
-    .unwrap();
-    owner.shutdown().await.unwrap();
-    let logs = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
-    assert!(logs.lines().any(|line| {
-        let row: serde_json::Value = serde_json::from_str(line).unwrap();
-        row["startup_stage"]["stage"] == "database_quick_check"
-    }));
+    abort_owner(root.path(), "after_dirty_startup_check").await;
 }
 
 #[tokio::test]
@@ -237,33 +216,11 @@ async fn crash_before_or_inside_migration_checks_old_database_again() {
             pending
         );
         drop(db);
-        let log = data.join("logs/shellboy.log");
-        match std::fs::remove_file(&log) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => panic!("cannot isolate restart diagnostics: {error}"),
-        }
-        let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+        abort_owner(root.path(), "after_check_before_migration").await;
+        let owner = DataOwner::start(Some(config), Some(data), root.path().into())
             .await
             .unwrap();
         owner.shutdown().await.unwrap();
-        let logs = std::fs::read_to_string(log).unwrap();
-        let stages: Vec<_> = logs
-            .lines()
-            .filter_map(|line| {
-                let row: serde_json::Value = serde_json::from_str(line).unwrap();
-                row["startup_stage"]["stage"].as_str().map(str::to_owned)
-            })
-            .collect();
-        let migration = stages
-            .iter()
-            .position(|stage| stage == "database_migration")
-            .unwrap();
-        assert!(
-            stages[..migration]
-                .iter()
-                .any(|stage| stage == "database_quick_check")
-        );
         let db =
             Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
         assert_eq!(
