@@ -3164,6 +3164,7 @@ async fn headless_background_parent_stop_preserves_containment_and_saved_shutdow
             assert!(tool_pid > 1);
             committed_spawn(&child_data, &child_thread, &child_run).await;
             assert_eq!(std::fs::read_to_string(&effects).unwrap(), "once\n");
+            let nested_lock = std::fs::File::open(child_data.join("owner.lock")).unwrap();
             match mode {
                 "run" => { headless_cli(&parent_data, &["run", "stop", "--run", accepted["run_id"].as_str().unwrap()]).await; },
                 "shell" => { headless_cli(&parent_data, &["shell", "stop", "--execution", &execution]).await; },
@@ -3184,16 +3185,32 @@ async fn headless_background_parent_stop_preserves_containment_and_saved_shutdow
                 ).unwrap();
                 assert!(cleanup, "{mode}: the parent supervisor did not confirm group cleanup");
             }
+            // Acquire the same lock the nested owner held (fs2's whole-file range
+            // overlaps the Windows owner byte). A plain thread lets the watchdog
+            // fail the fixture without waiting for a blocked Tokio task to shut down.
+            let (released, wait_for_release) = tokio::sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let result = fs2::FileExt::lock_shared(&nested_lock);
+                drop(nested_lock);
+                let _ = released.send(result);
+            });
+            wait_for_release.await.unwrap().unwrap();
             let restarted = HeadlessOwner::start(&child_data, &child_config).await;
             let db = headless_db(&child_data);
             assert_eq!(db.query_row("PRAGMA quick_check", [], |r| r.get::<_,String>(0)).unwrap(), "ok");
+            let reason: String = db.query_row("SELECT stop_reason FROM run WHERE id=?1", [&child_run], |r| r.get(0)).unwrap();
+            if mode == "owner_kill" {
+                assert_eq!(reason, "previous_instance_interrupted");
+            } else {
+                assert!(matches!(reason.as_str(), "app_shutdown" | "previous_instance_interrupted"), "{mode}: {reason}");
+            }
             drop(db);
             let recovered = headless_cli(&child_data, &["run", "get", "--run", &child_run]).await;
             assert_eq!(recovered["state"], "stopped");
             let listed = headless_cli(&child_data, &["thread", "list"]).await;
             let thread = listed["items"].as_array().unwrap().iter()
                 .find(|item| item["thread_id"] == child_thread).unwrap();
-            assert!(matches!(thread["latest_run_stop_reason"].as_str(), Some("app_shutdown" | "previous_instance_interrupted")), "{mode}: {thread}");
+            assert_eq!(thread["latest_run_stop_reason"], reason, "{mode}: {thread}");
             assert_eq!(std::fs::read_to_string(&effects).unwrap(), "once\n");
             let continued = headless_cli(&child_data, &["message", "send", "--thread", &child_thread, "--text", "continue from saved tool, do not repeat it"]).await;
             let continuation = child_requests.recv().await.unwrap();

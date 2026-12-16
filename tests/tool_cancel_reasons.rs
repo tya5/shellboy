@@ -175,12 +175,12 @@ async fn check(scenario: Scenario, expected: &str) {
     ]}))).ok().unwrap();
     if let Scenario::ExplicitBackground = scenario {
         let run = accepted.run_id.as_deref().unwrap();
-        let execution = crate::test_watchdog::watchdog("foreground shell publishes its running state", async {
+        let execution = crate::test_watchdog::watchdog("foreground shell commits its binding", async {
             loop {
                 let owner = run.to_owned();
                 let execution = control.store.database.call(move |db| {
                     use rusqlite::OptionalExtension;
-                    Ok(db.query_row("SELECT id FROM shell_execution WHERE owner_run_id=?1 AND state='running'", [owner], |row| row.get::<_, String>(0)).optional()?)
+                    Ok(db.query_row("SELECT s.id FROM turn_foreground_hold h JOIN shell_execution s ON s.id=h.execution_id WHERE s.owner_run_id=?1", [owner], |row| row.get::<_, String>(0)).optional()?)
                 }).await.unwrap();
                 if let Some(execution) = execution { break execution; }
                 match changes.recv().await {
@@ -189,10 +189,12 @@ async fn check(scenario: Scenario, expected: &str) {
                 }
             }
         }).await.unwrap();
-        control
+        let release = control
             .background(&accepted.thread_id, Some((run, &execution)))
             .await
             .unwrap();
+        assert_eq!(release["execution_id"], execution);
+        assert_eq!(release["requested"], true);
     }
     let next = incoming(&mut requests).await;
     let results = next.body["input"]
