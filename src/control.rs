@@ -2348,7 +2348,7 @@ mod failure_tests {
         let cwd = root.path().to_string_lossy().into_owned();
         owner.db.call(move |db| {
             db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t',?1,'','p','m','now')", [&cwd])?;
-            db.execute("INSERT INTO schedule(id,thread_id,next_at,enabled,cwd,command) VALUES('s','t',?1,1,?2,'true')", params![due,cwd])?;
+            db.execute("INSERT INTO schedule(id,thread_id,once_at,next_at,enabled,cwd,command) VALUES('s','t',?1,?1,1,?2,'true')", params![due,cwd])?;
             Ok(())
         }).await.unwrap();
         let (updates, mut refreshes) = mpsc::unbounded_channel();
