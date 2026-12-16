@@ -1648,10 +1648,12 @@ The reply acknowledges saved acceptance, not successful termination. Observe the
 owner process and its final stdout JSON (`event: "stopped"`, `ok` and `state`).
 A normal lifecycle emits starting, ready, then stopped, each flushed. Failures
 after ready normally use the final JSON and exit 1, not startup stderr. On
-Unix, SIGTERM, SIGHUP and Ctrl+C request cleanup. A second SIGTERM or Ctrl+C,
-or expiry of the cleanup budget, forces exit 1 without a `stopped` line.
-SIGHUP does not escalate. Windows Ctrl+C and Ctrl+Break continue to request
-cleanup without a Core force deadline. Missing final output is not success.
+Unix, SIGTERM, SIGINT (Ctrl+C), and SIGHUP request cleanup. If Core observes two
+explicit stops before cleanup completes, it forces exit 1 without a `stopped`
+line. Two SIGTERM signals, two SIGINT signals, or a mixed pair count; SIGHUP
+does not count. Expiry of the cleanup budget can also force that exit. On
+Windows, Ctrl+C and Ctrl+Break request cleanup when the OS delivers them,
+without a Core force deadline. Missing final output is not success.
 
 The directory is required for shutdown too; inherited endpoint variables cannot
 select another owner. Requests are pinned to the observed instance, and a stale

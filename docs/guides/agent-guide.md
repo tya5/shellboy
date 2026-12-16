@@ -1862,11 +1862,8 @@ process or remove `owner.lock` based on the record.
 
 Headless owners remain owned descendants of their launching background shell;
 parent shell/Run/owner stop can terminate them and their tools. Do not detach or
-break away. On Unix SIGINT, SIGTERM and SIGHUP request cleanup. A second
-SIGINT or SIGTERM (including a mixed pair) or expiry of the cleanup budget can
-force exit 1 without a `stopped` record. SIGHUP does not count as an explicit
-stop signal. On Windows, Ctrl+C and Ctrl+Break request cleanup where the OS
-delivers them; use the shutdown CLI for detached owners.
+break away. See the [owner lifecycle](cli-reference.md#terminal-free-owner-startup-5)
+for platform signal behavior.
 After interruption, inspect status/run get and saved tool outputs before explicit
 retry/new input/stop; do not repeat a possibly executed command blindly.
 
