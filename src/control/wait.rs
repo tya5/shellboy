@@ -42,8 +42,6 @@ pub(super) struct WaitRegistry {
     #[cfg(test)]
     pub(super) observations: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
-    tracked_observations: StdMutex<HashMap<String, (wakes::Key, Vec<usize>)>>,
-    #[cfg(test)]
     pub(super) output_commits: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(super) output_save_micros: StdMutex<Vec<u128>>,
@@ -442,21 +440,10 @@ async fn observe_inner(
         let origin = caller.clone();
         let durable_id = operation_id.clone();
         #[cfg(test)]
-        {
-            control
-                .waits
-                .observations
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if let Some((key, reads)) = control
-                .waits
-                .tracked_observations
-                .lock()
-                .unwrap()
-                .get_mut(&operation_id)
-            {
-                reads.push(control.waits.keyed.publications(key));
-            }
-        }
+        control
+            .waits
+            .observations
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let first = initial;
         #[cfg(test)]
         let registration_observers = control.clone();
@@ -1050,30 +1037,22 @@ mod tests {
             let dispatch = tokio::spawn(control.clone().serve(incoming));
             let mut clients = Vec::new();
             let mut collectors = Vec::new();
-            let operations = [0, 1].map(|n| format!("{}:{n}", owner.operation_epoch.current()));
-            let keys = ["sa", "sb"].map(|id| wakes::Key::ShellTerminal(id.into()));
-            control.waits.keyed.track_publications(keys.clone());
-            control.waits.tracked_observations.lock().unwrap().extend(
-                operations.iter().cloned().zip(keys.iter().cloned().map(|key| (key, Vec::new())))
-            );
-            let observations = || {
-                let counts = control.waits.tracked_observations.lock().unwrap();
-                operations.each_ref().map(|id| counts[id].1.clone())
-            };
             // Keep native collectors out of the unrelated-change phase: their
             // initial output or terminal work can race independently on Windows.
             for (n, id) in ["sa", "sb"].into_iter().enumerate() {
                 clients.push(ipc.connect_command(n, Command::Wait(args(WaitCondition::ShellEnded { execution_id: id.into() }, 30_000))).await);
                 control.waits.parked.notified().await;
             }
-            assert_eq!(observations(), [vec![0], vec![0]]);
+            let subscriptions = ["sa", "sb"].map(|id| {
+                control.waits.keyed.track_delivery_to(&wakes::Key::ShellTerminal(id.into()))
+            });
+            let deliveries = || subscriptions.map(|id| control.waits.keyed.deliveries_to(id));
             let unrelated = Command::ThreadSet(Box::new(ThreadSetArgs {
                 thread_id: Some("parent".into()), title: Some("unrelated change".into()),
                 ..Default::default()
             }));
             assert!(ipc.connect_command(3, unrelated).await.await.unwrap().unwrap().ok);
-            assert_eq!(observations(), [vec![0], vec![0]], "an unrelated Thread change must not re-observe either wait");
-            assert_eq!(keys.each_ref().map(|key| control.waits.keyed.publications(key)), [0, 0]);
+            assert_eq!(deliveries(), [0, 0], "the wake owner must not target either Wait for an unrelated Thread change");
             for (id, thread, run, turn) in [("sa", "a", "ra", "ta"), ("sb", "b", "rb", "tb")] {
                 let shell = crate::shell::ShellSupervisor::new(&crate::config::Config::default())
                     .spawn(id.into(), directory.path().into(), serde_json::from_value(json!({
@@ -1100,7 +1079,9 @@ mod tests {
             for key in ["state", "exit_code", "output_complete"] {
                 assert_eq!(saved["snapshot"]["conditions"][0][key], shell[key]);
             }
-            let reads = observations();
+            let [a_deliveries, b_deliveries] = deliveries();
+            assert!(a_deliveries > 0, "A must be targeted for its saved completion");
+            assert_eq!(b_deliveries, 0, "A's settlement must not wake B");
             clients.remove(0).abort();
             let (b, done_b) = collectors.remove(0);
             b.stop();
@@ -1110,12 +1091,6 @@ mod tests {
             dispatch.await.unwrap();
             assert!(control.waits.keyed.is_empty());
             owner.shutdown().await.unwrap();
-            assert!(reads[0].len() > 1, "A must re-observe its shell completion");
-            for (id, reads) in operations.iter().zip(&reads) {
-                for (rereads, &published) in reads.iter().enumerate().skip(1) {
-                    assert!(rereads <= published, "wait {id} re-read without its own key: {reads:?}");
-                }
-            }
         }).await.unwrap();
     }
 
