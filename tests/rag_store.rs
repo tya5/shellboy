@@ -149,6 +149,13 @@ async fn proxy(
     proxy_with_gate(root, None).await
 }
 
+// The gate marker is decoded from JSON and starts with a byte not used in guide text.
+const HELD_QUERY_PREFIX: &str = "\0shellboy-rag-held-query:";
+
+fn gated_query(query: &str) -> String {
+    format!("{HELD_QUERY_PREFIX}{query}")
+}
+
 // Only marked query requests are held. Each arrival owns its response release;
 // dropping the test-side sender closes that request instead of orphaning it.
 async fn held_query(arrivals: &mut mpsc::Receiver<oneshot::Sender<()>>) -> oneshot::Sender<()> {
@@ -227,10 +234,7 @@ async fn proxy_with_gate(
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|s| {
-                        let input = s.as_str().unwrap();
-                        input.contains("DELAY") || input.contains("SHUTDOWN")
-                    });
+                    .any(|s| s.as_str().unwrap().starts_with(HELD_QUERY_PREFIX));
                 if held {
                     let gate = gate.as_ref().expect("marked query requires an explicit test gate");
                     let (release, released) = oneshot::channel();
@@ -606,10 +610,9 @@ async fn readonly_history_semantic_reuses_index_and_rejects_space_change_and_tom
     .await;
     assert_eq!(got["result"]["text"], "NEAR 会話の復旧");
     let path = root.to_path_buf();
-    let pending =
-        tokio::spawn(
-            async move { search(&path, "history", "DELAY NEAR", SearchMode::Semantic).await },
-        );
+    let pending = tokio::spawn(async move {
+        search(&path, "history", &gated_query("NEAR"), SearchMode::Semantic).await
+    });
     let release = held_query(&mut arrivals).await;
     db.call(|c| {
         c.execute(
@@ -667,7 +670,7 @@ async fn material_query_releases_snapshot_during_api_and_rejects_new_publication
         search(
             &task_root,
             "source:notes",
-            "DELAY NEAR",
+            &gated_query("NEAR"),
             SearchMode::Semantic,
         )
         .await
@@ -832,7 +835,13 @@ async fn owner_shuts_down_normally_during_history_query_http_and_query_reopens_o
     {}
     let task_root = root.to_path_buf();
     let pending = tokio::spawn(async move {
-        search(&task_root, "history", "SHUTDOWN NEAR", SearchMode::Semantic).await
+        search(
+            &task_root,
+            "history",
+            &gated_query("NEAR"),
+            SearchMode::Semantic,
+        )
+        .await
     });
     let release = held_query(&mut arrivals).await;
     crate::test_watchdog::watchdog("tests/rag_store.rs: owner_shuts_down_normally_during_history_query_http_and_query_reopens_offline", owner.shutdown())
@@ -2085,7 +2094,7 @@ async fn scoped_history_deleted_during_query_embedding_reports_thread_not_found(
         search(
             &directory,
             "history:selected",
-            "DELAY NEAR",
+            &gated_query("NEAR"),
             SearchMode::Semantic,
         )
         .await
@@ -2311,7 +2320,11 @@ async fn shared_semantic_search_uses_matching_spaces_and_reports_incompatible_on
     assert_eq!(status(&result, "compatible"), "keyword_only");
     assert!(result["result"]["items"].as_array().unwrap().is_empty());
     assert_eq!(requests.load(Ordering::SeqCst), before + 2);
-    let delayed = search(SearchMode::Semantic, vec![matching], "DELAY release");
+    let delayed = search(
+        SearchMode::Semantic,
+        vec![matching],
+        &gated_query("release"),
+    );
     let publish = async {
         let release = held_query(&mut arrivals).await;
         std::fs::write(personal.join("note.txt"), "new personal publication").unwrap();
