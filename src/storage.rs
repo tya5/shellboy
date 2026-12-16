@@ -86,6 +86,7 @@ pub(crate) mod scratch;
 pub(crate) mod startup_activity;
 pub use scratch::{ScratchGroup, clear_scratch};
 mod dirty_units;
+mod unit_verify;
 mod vacuum;
 pub use vacuum::vacuum;
 #[cfg(test)]
@@ -2661,6 +2662,14 @@ fn open_at_startup(
         // Check the inherited schema before journal-mode changes or migration
         // writes can obscure damage. The pending FK check still follows upgrades.
         trace.borrow_mut().quick_check(&mut connection, path)?;
+        if version == SCHEMA_VERSION {
+            startup_activity::observe(
+                &mut connection,
+                publisher.clone(),
+                Unit::SqliteProgressCallbacks,
+                |connection| unit_verify::verify(connection),
+            )?;
+        }
         #[cfg(test)]
         crate::app::startup_crash_tests::crash_at("after_dirty_startup_check");
         #[cfg(test)]

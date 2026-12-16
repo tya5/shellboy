@@ -656,6 +656,40 @@ feature and keep the timed deadline.
 | VACUUM after marker invalidation, before clean publication | May contain old-layout buckets or be empty after retirement | Unclean; whole scan before trusting a rewritten layout |
 | VACUUM completes and restores inherited clean marker | No old-layout buckets | Inherited clean decision |
 
+### Scoped verification at unclean startup (#547 step c)
+
+The existing whole-database `quick_check` still runs first. On the current
+schema the same read-only preflight verifies the persisted units before any
+admission, journal change, or startup write. Old-schema upgrades retain the
+whole scan without interpreting units from the old schema. An unreadable or
+invalid mark or a failed verification refuses startup with the existing
+integrity hint; there is no quarantine, new certificate, or clean-marker change.
+A valid unit with no rows passes.
+
+Thread scopes enumerate identities through each complete leading Thread index,
+compare ordered identities from independent indexes where available, and seek
+every candidate by its actual base rowid or clustered primary key. Bucket scopes
+walk only their inclusive rowid range; WITHOUT ROWID scopes seek the leading
+primary-key value. The base row supplies foreign-key operands and the expected
+keys for each secondary index, including expressions and predicates for partial
+indexes. Path links use the same scoped FK and index checks. Node buckets compare
+stored hashes to the exact saved bytes where both body and hash exist. Legacy
+null hashes and collected bodies have no comparable pair. No current table has
+a named table-only fallback.
+
+| Boundary (step c) | Recovery on next unclean open |
+| --- | --- |
+| Abort before, during, or after read-only verification | Marks are unchanged; whole and applicable scoped checks run again |
+| Invalid input or scoped check fails before admission | Refuse startup, preserve the database, no mark retirement |
+| Unit has no rows | Verification can complete; the existing whole check still runs |
+
+A second rowid-bucket mark on Thread writes could expose a base row missing from
+its only Thread index, by walking the base bucket and probing outward. It would
+not enumerate orphan index entries left by deletes, which have no surviving
+base row, or prove completeness for unmarked units. The current `quick_check`
+is not a full index/table consistency check. Removing it in (d) is a separate
+release decision, not implied by these probes.
+
 ### Schema v7（G4/G11）
 
 `0007_usage_and_source_indexes`はlogical bytes集計用scalar index13本とbootstrap/autoの
