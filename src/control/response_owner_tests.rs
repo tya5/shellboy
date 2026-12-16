@@ -109,6 +109,7 @@ async fn concurrent_threads_record_independent_429_observations() {
         .await;
         assert_eq!(outcome["status"], "recovery_wait", "{outcome}");
     }
+    let expected_turns = [turn1.clone(), turn2.clone()];
     fixture.control.store.database.call(move |db| {
         for turn in [turn1, turn2] {
             let count = db.query_row(
@@ -119,8 +120,21 @@ async fn concurrent_threads_record_independent_429_observations() {
         }
         Ok(())
     }).await.unwrap();
-    let mut rate_limits: Vec<_> = emitted
-        .try_iter()
+    let records: Vec<_> = emitted.try_iter().collect();
+    for turn in &expected_turns {
+        assert_eq!(
+            records
+                .iter()
+                .filter(
+                    |row| row["event"] == "model_failure" && row["ids"]["turn_id"] == turn.as_str()
+                )
+                .count(),
+            1,
+            "each response handler emits a failure for its own Turn"
+        );
+    }
+    let mut rate_limits: Vec<_> = records
+        .iter()
         .filter(|row| row["event"] == "model_rate_limited")
         .collect();
     rate_limits.sort_by_key(|row| row["rate_limit"]["retry_after_present"].as_bool());
