@@ -142,6 +142,10 @@ impl ShellHandle {
     pub fn is_finished(&self) -> bool {
         self.inner.finished.is_cancelled()
     }
+    #[cfg(test)]
+    pub(crate) async fn finished_for_test(&self) {
+        self.inner.finished.cancelled().await;
+    }
     pub async fn write(&self, text: &str, encoding: &str) -> Result<StdinWriteResult, ApiError> {
         let bytes = encode_input(text, encoding, self.inner.stdin_limit)?;
         let deadline = Instant::now() + self.inner.write_timeout;
