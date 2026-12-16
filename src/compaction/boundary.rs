@@ -53,78 +53,61 @@ impl<'a> Boundary<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-    use tokio::sync::oneshot;
+    use std::task::Poll;
 
     #[tokio::test]
     async fn pause_releases_boundary_then_reacquires_before_return() {
-        let mutex = Arc::new(Mutex::new(()));
-        let (ready_tx, ready_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel();
-        let task = tokio::spawn({
-            let mutex = mutex.clone();
-            async move {
-                let guard = mutex.lock().await;
-                let mut boundary = Boundary::new(&mutex, guard);
-                let result = boundary
-                    .pause(
-                        &CancellationToken::new(),
-                        WaitCancellation::Interruptible,
-                        async {
-                            ready_tx.send(()).unwrap();
-                            release_rx.await.unwrap();
-                            42
-                        },
-                    )
-                    .await
-                    .unwrap();
-                assert_eq!(result, 42);
-                assert!(boundary.into_guard().is_some());
-            }
-        });
-        ready_rx.await.unwrap();
-        let other = mutex
-            .try_lock()
-            .expect("admission wait must release boundary");
-        release_tx.send(()).unwrap();
-        tokio::task::yield_now().await;
-        assert!(!task.is_finished(), "boundary must be reacquired first");
-        drop(other);
-        task.await.unwrap();
+        let mutex = Mutex::new(());
+        let mut boundary = Boundary::new(&mutex, mutex.lock().await);
+        let cancel = CancellationToken::new();
+        let (release, released) = tokio::sync::oneshot::channel();
+        {
+            let pause = boundary.pause(&cancel, WaitCancellation::Interruptible, async {
+                released.await.unwrap();
+                42
+            });
+            tokio::pin!(pause);
+            assert!(futures_util::poll!(&mut pause).is_pending());
+            let other = mutex
+                .try_lock()
+                .expect("admission wait must release boundary");
+            release.send(()).unwrap();
+            assert!(
+                futures_util::poll!(&mut pause).is_pending(),
+                "boundary must be reacquired first"
+            );
+            drop(other);
+            assert!(matches!(
+                futures_util::poll!(&mut pause),
+                Poll::Ready(Ok(42))
+            ));
+        }
+        assert!(boundary.into_guard().is_some());
     }
 
     #[tokio::test]
     async fn cancellation_during_reacquire_does_not_wait_for_the_boundary() {
-        let mutex = Arc::new(Mutex::new(()));
+        let mutex = Mutex::new(());
+        let mut boundary = Boundary::new(&mutex, mutex.lock().await);
         let cancel = CancellationToken::new();
-        let (ready_tx, ready_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel();
-        let task = tokio::spawn({
-            let mutex = mutex.clone();
-            let cancel = cancel.clone();
-            async move {
-                let guard = mutex.lock().await;
-                let mut boundary = Boundary::new(&mutex, guard);
-                let result = boundary
-                    .pause(&cancel, WaitCancellation::Interruptible, async {
-                        ready_tx.send(()).unwrap();
-                        release_rx.await.unwrap();
-                    })
-                    .await;
-                assert!(result.is_err());
-                assert!(boundary.into_guard().is_none());
-            }
-        });
-        ready_rx.await.unwrap();
-        let held = mutex.lock().await;
-        release_tx.send(()).unwrap();
-        tokio::task::yield_now().await;
-        cancel.cancel();
-        crate::test_watchdog::watchdog("cancel boundary reacquisition", task)
-            .await
-            .unwrap()
-            .unwrap();
-        drop(held);
+        let (release, released) = tokio::sync::oneshot::channel();
+        {
+            let pause = boundary.pause(&cancel, WaitCancellation::Interruptible, async {
+                released.await.unwrap();
+            });
+            tokio::pin!(pause);
+            assert!(futures_util::poll!(&mut pause).is_pending());
+            let held = mutex.try_lock().unwrap();
+            release.send(()).unwrap();
+            assert!(futures_util::poll!(&mut pause).is_pending());
+            cancel.cancel();
+            assert!(matches!(
+                futures_util::poll!(&mut pause),
+                Poll::Ready(Err(PauseError::Cancelled))
+            ));
+            drop(held);
+        }
+        assert!(boundary.into_guard().is_none());
     }
     #[tokio::test]
     async fn cancelled_pause_leaves_boundary_unheld() {

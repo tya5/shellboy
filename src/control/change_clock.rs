@@ -3997,22 +3997,21 @@ mod tests {
             for disconnect in [true, false] {
                 assert!(control.waits.keyed.is_empty());
                 let token = CancellationToken::new();
+                let command = command(Some(at.clone()));
+                let Command::EventsWait(args) = &command else {
+                    unreachable!()
+                };
+                let admitted = control.observe_events_wait_admission(args.clone());
                 let poll = tokio::spawn({
                     let control = control.clone();
                     let token = token.clone();
-                    let request = Request::new(
-                        control.store.operation_epoch.mint(),
-                        command(Some(at.clone())),
-                    );
+                    let request = Request::new(control.store.operation_epoch.mint(), command);
                     async move { control.request_cancellable(request, token).await }
                 });
-                crate::test_watchdog::watchdog("events.wait keyed registration", async {
-                    while control.waits.keyed.is_empty() {
-                        tokio::task::yield_now().await;
-                    }
-                })
-                .await
-                .unwrap();
+                crate::test_watchdog::watchdog("events.wait keyed registration", admitted)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 let receipts: i64 = control.store.database.call(|db| Ok(db.query_row(
                     "SELECT (SELECT count(*) FROM operation_receipt)+(SELECT count(*) FROM app_meta WHERE key LIKE 'wait.pending.%')", [], |row| row.get(0),
                 )?)).await.unwrap();
@@ -4167,11 +4166,19 @@ mod tests {
         let baseline = control.request(wait(None)).await.result.unwrap();
         let cursor = baseline["change_cursor"].as_str().unwrap().to_owned();
         let after = EventCursor::decode(&cursor).unwrap();
+        let request = wait(Some(cursor));
+        let Command::EventsWait(args) = &request.command else {
+            unreachable!()
+        };
+        let admitted = control.observe_events_wait_admission(args.clone());
         let waiting = {
             let control = control.clone();
-            tokio::spawn(async move { control.request(wait(Some(cursor))).await })
+            tokio::spawn(async move { control.request(request).await })
         };
-        tokio::task::yield_now().await;
+        crate::test_watchdog::watchdog("saved response EventsWait registration", admitted)
+            .await
+            .unwrap()
+            .unwrap();
         // This is the same post-commit hook used by response adoption: it records
         // before notify, so an events.wait waiter can read the new sequence.
         control.changed("thread");
