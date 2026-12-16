@@ -42,6 +42,8 @@ pub enum OutputsChange {
         attachments: Vec<AttachmentOutputChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attachment_window: Option<OutputsPrefix>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifacts_truncated: Option<bool>,
     },
     Lost,
 }

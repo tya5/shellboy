@@ -1154,6 +1154,7 @@ Use the existing list/detail commands for rows outside the promised prefix.
 `events.wait` with `outputs_thread_ids` requests saved coverage for exact
 Threads. Apply artifact entries by key, then order by descending update time
 and ID and trim to the row limit. An entering boundary row is included.
+When present, `artifacts_truncated` updates the artifact window marker.
 For attachments, a complete unit with `attachment_window` replaces the
 attachment prefix with its upserts in selection order; any removals are true
 selection tombstones. Deselection is represented by the saved row with
