@@ -83,13 +83,13 @@ async fn incomplete_output_preserves_native_facts_and_cancels_unexecuted_calls()
         .into();
     response["output"].as_array_mut().unwrap().push(second);
     reply.send(response).unwrap();
-    let execution = crate::test_watchdog::watchdog("running shell has committed output", async {
+    let execution = crate::test_watchdog::watchdog("running shell has committed stdout START", async {
             use rusqlite::OptionalExtension;
             loop {
                 output_commits.notify.notified().await;
                 let thread = thread.clone();
                 let execution = control.store.database.call(move |db| {
-                    Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE r.thread_id=?1 AND s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id AND length(o.bytes)>0)", [thread], |row| row.get::<_, String>(0)).optional()?)
+                    Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE r.thread_id=?1 AND s.state='running' AND (SELECT group_concat(text, '') FROM (SELECT CAST(bytes AS TEXT) AS text FROM output_chunk WHERE execution_id=s.id AND stream='stdout' ORDER BY sequence))='START'", [thread], |row| row.get::<_, String>(0)).optional()?)
                 }).await.unwrap();
                 if let Some(execution) = execution { break execution; }
             }

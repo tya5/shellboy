@@ -38,13 +38,13 @@ async fn actual_signal_and_forced_completion_survive_model_event_get_and_restart
         if forced {
             // The saved READY bytes are an actual process/DB boundary: TERM
             // cannot arrive before its ignore handler has been installed.
-            let execution = crate::test_watchdog::watchdog("running shell has committed output", async {
+            let execution = crate::test_watchdog::watchdog("running shell has committed stdout READY", async {
             use rusqlite::OptionalExtension;
             loop {
                 output_commits.notify.notified().await;
                 let thread = thread.clone();
                 let execution = control.store.database.call(move |db| {
-                    Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE r.thread_id=?1 AND s.state='running' AND EXISTS(SELECT 1 FROM output_chunk o WHERE o.execution_id=s.id)", [thread], |row| row.get::<_, String>(0)).optional()?)
+                    Ok(db.query_row("SELECT s.id FROM shell_execution s JOIN run r ON r.id=s.owner_run_id WHERE r.thread_id=?1 AND s.state='running' AND (SELECT group_concat(text, '') FROM (SELECT CAST(bytes AS TEXT) AS text FROM output_chunk WHERE execution_id=s.id AND stream='stdout' ORDER BY sequence))='READY'", [thread], |row| row.get::<_, String>(0)).optional()?)
                 }).await.unwrap();
                 if let Some(execution) = execution { break execution; }
             }
