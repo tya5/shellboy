@@ -570,6 +570,7 @@ impl ChangeClock {
     ) -> rusqlite::Result<super::outputs::Batch> {
         let (readers, threads) = self.wakes.retention_audience();
         let mut batch = super::outputs::Batch::for_retention(tx, threads, paths)?;
+        batch.capture_affected_prefixes(tx);
         batch.1 = Some(readers);
         Ok(batch)
     }
