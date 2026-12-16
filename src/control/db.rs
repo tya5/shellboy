@@ -254,14 +254,12 @@ fn lookup_reservation(
             Err(super::receipt::expired_error()),
         )),
         Some(body) => {
-            let outcome: SavedOutcome = serde_json::from_str(&body).map_err(|_| {
+            let outcome = decode_saved_outcome(&body).map_err(|_| {
                 StorageError::Schema("saved runtime operation result is malformed".into())
             })?;
             match (outcome.result, outcome.error) {
                 (Some(value), None) => Ok(RuntimeReservation::Saved(Ok(value))),
-                (None, Some(error)) => {
-                    Ok(RuntimeReservation::Saved(Err(error.with_settled_receipt())))
-                }
+                (None, Some(error)) => Ok(RuntimeReservation::Saved(Err(error))),
                 _ => Err(error(
                     ErrorCode::InvalidState,
                     "saved runtime outcome is inconsistent",
@@ -278,6 +276,12 @@ struct SavedOutcome {
     result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<ApiError>,
+}
+
+fn decode_saved_outcome(body: &str) -> serde_json::Result<SavedOutcome> {
+    let mut outcome: SavedOutcome = serde_json::from_str(body)?;
+    outcome.error = outcome.error.map(ApiError::with_settled_receipt);
+    Ok(outcome)
 }
 
 /// Reclamation must not replace malformed durable data with an expiry marker.
@@ -4697,7 +4701,7 @@ fn saved_operation(
         if body == super::receipt::EXPIRED_OUTCOME {
             return Err(super::receipt::expired_error());
         }
-        let outcome: SavedOutcome = serde_json::from_str(&body).map_err(|_| {
+        let outcome = decode_saved_outcome(&body).map_err(|_| {
             error(
                 ErrorCode::InvalidState,
                 "saved operation result is malformed",
@@ -4708,7 +4712,7 @@ fn saved_operation(
                 result,
                 ..MutationResult::default()
             })),
-            (None, Some(error)) => Err(error.with_settled_receipt()),
+            (None, Some(error)) => Err(error),
             _ => Err(error(
                 ErrorCode::InvalidState,
                 "saved operation result is inconsistent",
