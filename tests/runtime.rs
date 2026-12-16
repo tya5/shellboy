@@ -353,7 +353,7 @@ async fn saved_output(
                 let bytes = control.store.database.call({
                     let id = id.clone();
                     move |db| {
-                        let mut query = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 ORDER BY sequence")?;
+                        let mut query = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?;
                         let rows = query.query_map([id], |row| row.get::<_, Vec<u8>>(0))?;
                         Ok(rows.collect::<Result<Vec<_>, _>>()?.concat())
                     }
@@ -364,6 +364,31 @@ async fn saved_output(
             cursor = page["change_cursor"].as_str().unwrap().into();
         }
     }).await.unwrap()
+}
+
+async fn await_foreground_hold(control: &Arc<Control>, execution: &str) {
+    let mut changes = control.subscribe();
+    watchdog("exact shell commits its foreground hold", async {
+        loop {
+            let shell = command(
+                control,
+                Command::ShellGet(ExecutionTarget {
+                    execution_id: execution.to_owned(),
+                }),
+            )
+            .await;
+            if shell["foreground"] == true {
+                assert_eq!(shell["state"], "running", "{shell}");
+                return;
+            }
+            match changes.recv().await {
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(error) => panic!("runtime change stream: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
 }
 
 async fn wait_saved(control: &Arc<Control>, condition: WaitCondition) -> Value {
@@ -979,7 +1004,7 @@ async fn ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell
         .ok()
         .unwrap();
     let shell = saved_output(&control, &accepted.thread_id, before, None, b"ready").await;
-    state(&control, "shell_execution", &shell, "running").await;
+    await_foreground_hold(&control, &shell).await;
     let additional = crate::test_watchdog::watchdog(
         "tests/runtime.rs: ordinary_input_does_not_wake_foreground_and_stop_reaps_background_shell",
         command(
@@ -2961,6 +2986,7 @@ async fn graceful_shutdown_captures_real_shell_wait_once_and_replays_context_aft
         b"SHUTDOWN_READY",
     )
     .await;
+    await_foreground_hold(&control, &execution).await;
     let operation = format!(
         "{}:graceful-real-wait",
         control.store.operation_epoch.current()
