@@ -396,6 +396,23 @@ There are no automatic lifecycle notices for the recipient's Turn or Run; an una
 can get a Run-end reminder. The recipient Thread's Run is independent: your Run ending neither
 waits for nor stops it. See [Delegation](delegation.md).
 
+## How replies are displayed
+
+Replies use CommonMark, including GFM tables. Raw HTML is shown as text, not
+rendered as markup.
+
+When a reply produces or updates a file, include a Markdown link to it, such
+as `[Open report](./report.md)`, so the person can open it with one click in a
+client that supports file links.
+
+To show a generated chart or screenshot, write the image file first, then
+include it with `![Chart description](./chart.png)`. Clients that can read
+local images through the owner can display them inline. Relative paths resolve
+against the Thread's working directory for the reply. If the image cannot be
+shown, the client may show its path or an unavailable indicator instead.
+External `https://` images are shown only if the person's external-images
+setting allows them.
+
 ## Thread artifacts
 
 Register every output meant for the person as a Thread artifact rather than only pasting its path in a reply. Clients show registered artifacts to the person. Register each result once and update that artifact when you revise it, rather than creating duplicates. Mention the artifact in your final reply.
