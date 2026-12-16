@@ -2048,7 +2048,6 @@ mod tests {
     #[tokio::test]
     async fn overflow_rows_survive_failed_sweep_until_the_next_run_ends() {
         use futures_util::FutureExt;
-        use rusqlite::functions::FunctionFlags;
         use std::sync::Arc;
 
         let temp = tempfile::tempdir().unwrap();
@@ -2075,10 +2074,6 @@ mod tests {
                 INSERT INTO run(id,thread_id,state,created_at) VALUES('overflow','t','stopped','now'),('later','t','live','now');
                 INSERT INTO event(id,kind,source_json,target_thread_id,target_run_id,payload_ref_json,created_at) VALUES('e','shell_ended','{}','t','overflow','{}','now');
                 INSERT INTO delivery(event_id,recipient_id,state) VALUES('e','overflow','pending');")?;
-            db.create_scalar_function("test_full", 0, FunctionFlags::SQLITE_INNOCUOUS, |_| -> rusqlite::Result<i64> {
-                Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None))
-            })?;
-            db.execute_batch("CREATE TEMP TRIGGER fail_delivery_delete BEFORE DELETE ON delivery WHEN OLD.event_id='e' BEGIN SELECT test_full(); END;")?;
             Ok(())
         }).await.unwrap();
         let rows = || {
@@ -2088,17 +2083,23 @@ mod tests {
             signals.run_ended(&format!("queued-{i}"));
         }
         signals.run_ended("overflow");
+        let full = rusqlite::ffi::SQLITE_FULL;
+        db.inject_sqlite_error_once("gc::GcService::collect_event_backlog", full);
         signals.changed().await;
-        gc.maintain(signals.take(), chrono::Utc::now())
+        let pass = gc
+            .maintain(signals.take(), chrono::Utc::now())
             .await
             .unwrap();
+        assert!(pass.scoped_failures.contains(&Some(full)));
         assert_eq!(rows().await.unwrap(), (true, true));
         assert!(signals.changed().now_or_never().is_none());
 
         db.call(|db| {
-            db.execute_batch("DROP TRIGGER fail_delivery_delete; UPDATE run SET state='stopped' WHERE id='later';")?;
+            db.execute_batch("UPDATE run SET state='stopped' WHERE id='later';")?;
             Ok(())
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         signals.run_ended("later");
         signals.changed().await;
         gc.maintain(signals.take(), chrono::Utc::now())

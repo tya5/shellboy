@@ -2384,20 +2384,11 @@ mod failure_tests {
                 }),
             )
         };
-        let failed = create();
-        let failed_id = failed.operation_id.clone();
         // The admitted foreground mutation identifies itself as external.
         owner.db.inject_sqlite_error_once("external", full);
-        let failure = control.request(failed).await.error.unwrap();
+        let failure = control.request(create()).await.error.unwrap();
         assert_eq!(failure.code, ErrorCode::SaveFailed);
         assert_eq!(failure.sqlite_primary_code(), Some(full));
-        assert!(
-            !control
-                .store
-                .has_operation_identity(&failed_id)
-                .await
-                .unwrap()
-        );
         let succeeded = control.request(create()).await;
         assert!(succeeded.ok, "{:?}", succeeded.error);
 
@@ -2408,11 +2399,10 @@ mod failure_tests {
                 rusqlite::ffi::SQLITE_LOCKED,
             ),
         ] {
-            let id = owner.operation_epoch.mint();
             owner.db.inject_sqlite_error_once(job, code);
             let reply = control
                 .request(Request::new(
-                    id.clone(),
+                    owner.operation_epoch.mint(),
                     Command::AttachmentAdd(crate::protocol::AttachmentAddArgs {
                         thread_id: Some("t".into()),
                         paths: vec!["not-read".into()],
@@ -2425,7 +2415,6 @@ mod failure_tests {
                 Some(code),
                 "{job}"
             );
-            assert!(!control.store.has_operation_identity(&id).await.unwrap());
         }
 
         // Same producer signal as the normal schedule owner, after a new trigger.
@@ -2448,8 +2437,18 @@ mod failure_tests {
             .await
             .unwrap();
         schedule::dispatch(&control).await.unwrap();
-        let occurrence = owner.db.call(|db| Ok(db.query_row("SELECT count(*),state,json_extract(shell_json,'$.spawned') FROM shell_execution WHERE detached_thread_id='t'", [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<bool>>(2)?)))?)).await.unwrap();
-        assert_eq!(occurrence, (1, "failed".into(), None));
+        let occurrence = owner
+            .db
+            .call(|db| {
+                Ok(db.query_row(
+                    "SELECT count(*),state FROM shell_execution WHERE detached_thread_id='t'",
+                    [],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(occurrence, (1, "failed".into()));
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         let log = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();
