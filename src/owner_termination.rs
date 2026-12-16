@@ -66,6 +66,12 @@ impl Source {
         }
     }
 }
+#[cfg(all(test, unix))]
+struct ServeFixture {
+    grace: CancellationToken,
+    accepted: tokio::sync::mpsc::UnboundedSender<Source>,
+}
+
 struct Shared {
     // low two bits: observed OS signal count (saturates at 2); bit2: terminal
     // lost; bytes1/2: first/second OS source. One atomic snapshot prevents races.
@@ -78,6 +84,8 @@ struct Shared {
     done: CancellationToken,
     diagnostics: OnceLock<Diagnostics>,
     shell: OnceLock<crate::shell::ShellSupervisor>,
+    #[cfg(all(test, unix))]
+    fixture: OnceLock<ServeFixture>,
     grace_ms: AtomicU64,
     started: Instant,
 }
@@ -93,6 +101,8 @@ impl Shared {
             done: CancellationToken::new(),
             diagnostics: OnceLock::new(),
             shell: OnceLock::new(),
+            #[cfg(all(test, unix))]
+            fixture: OnceLock::new(),
             grace_ms: AtomicU64::new(GRACE.as_millis() as u64),
             started: Instant::now(),
         }
@@ -120,8 +130,8 @@ impl Shared {
                 Some(next)
             });
         #[cfg(all(test, unix))]
-        if let Some(accepted) = self.accepted.get() {
-            let _ = accepted.send(source);
+        if let Some(fixture) = self.fixture.get() {
+            let _ = fixture.accepted.send(source);
         }
         #[cfg(unix)]
         self.stop_requested.cancel();
@@ -177,8 +187,11 @@ impl Shared {
             return;
         }
         #[cfg(all(test, unix))]
-        if let Some(decision) = self.force_decision.get() {
-            decision(deadline);
+        if self.fixture.get().is_some() {
+            eprintln!(
+                "signal-force-{}",
+                if deadline { "deadline" } else { "explicit" }
+            );
         }
         self.flush();
         self.record(
@@ -262,6 +275,11 @@ impl Termination {
                     _=observed.done.cancelled()=>break,
                     _=async {
                         if let Some(start)=shutdown_started {
+                            #[cfg(all(test, unix))]
+                            if let Some(fixture) = observed.fixture.get() {
+                                fixture.grace.cancelled().await;
+                                return;
+                            }
                             loop {
                                 let grace=Duration::from_millis(observed.grace_ms.load(Ordering::Acquire));
                                 let remaining=grace.saturating_sub(start.elapsed());
@@ -307,20 +325,16 @@ impl Termination {
     #[cfg(all(test, unix))]
     pub(crate) fn serve_fixture_frames(&self) -> CancellationToken {
         let grace = CancellationToken::new();
-        assert!(self.shared.drive_grace.set(grace.clone()).is_ok());
+        let (accepted, mut receive) = tokio::sync::mpsc::unbounded_channel();
         assert!(
             self.shared
-                .force_decision
-                .set(|deadline| {
-                    eprintln!(
-                        "signal-force-{}",
-                        if deadline { "deadline" } else { "explicit" }
-                    );
+                .fixture
+                .set(ServeFixture {
+                    grace: grace.clone(),
+                    accepted
                 })
                 .is_ok()
         );
-        let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
-        assert!(self.shared.accepted.set(send).is_ok());
         tokio::spawn(async move {
             assert!(receive.recv().await.is_some());
             eprintln!("serve-stop-accepted");
