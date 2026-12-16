@@ -206,28 +206,31 @@ fn assert_provenance(before: &Saved, after: &Saved) {
     assert_eq!(before.node_turn, after.node_turn);
     assert_eq!(before.body, after.body);
 }
-async fn complete(owner: &DataOwner, turn: &str) {
-    let turn = turn.to_owned();
-    crate::test_watchdog::wait_for_condition("resumed Turn completion", async || {
-        let id = turn.clone();
-        let state: String = owner
-            .db
-            .call(move |db| {
-                Ok(db.query_row("SELECT state FROM turn WHERE id=?1", [id], |r| r.get(0))?)
-            })
-            .await
-            .unwrap();
-        assert!(
-            !matches!(state.as_str(), "recovery_wait" | "failed" | "stopped"),
-            "unexpected resumed Turn state: {state}"
-        );
-        if state == "completed" {
-            return Some(());
-        }
-        None
-    })
-    .await
-    .unwrap();
+async fn wait_for_saved_end(control: &Arc<Control>, condition: WaitCondition, expected: &str) {
+    let result = rpc(
+        control,
+        Command::Wait(WaitArgs {
+            conditions: vec![condition],
+            timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+            settlement_cursor: None,
+        }),
+    )
+    .await;
+    assert_eq!(result["status"], "satisfied", "{result}");
+    assert_eq!(
+        result["snapshot"]["conditions"][0]["state"], expected,
+        "{result}"
+    );
+}
+async fn complete(control: &Arc<Control>, turn: &str) {
+    wait_for_saved_end(
+        control,
+        WaitCondition::TurnCompleted {
+            turn_id: turn.to_owned(),
+        },
+        "completed",
+    )
+    .await;
 }
 async fn assert_terminal_delivery_snapshot(owner: &DataOwner, attempts: i64, receipts: i64) {
     owner.db.call(move |db| {
@@ -279,7 +282,7 @@ fn recovery_owner_process_child() {
         let (send, receive) = mpsc::channel(16);
         let _server = ipc::LocalServer::bind(&owner, send).await.unwrap();
         tokio::spawn(control.serve(receive));
-        std::fs::write(root.join("owner-ready"), b"ready").unwrap();
+        eprintln!("message-recovery-owner-ready");
         std::future::pending::<()>().await;
     });
 }
@@ -292,6 +295,7 @@ async fn ipc_rpc(data: &Path, command: Command) -> Value {
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn killed_owner_distinguishes_admitted_input_from_held_and_recovers_once_on_human_send() {
+    use tokio::io::AsyncBufReadExt;
     let root = tempfile::tempdir().unwrap();
     let mut proxy = Proxy::new().await;
     config(root.path(), &proxy.url);
@@ -307,23 +311,30 @@ async fn killed_owner_distinguishes_admitted_input_from_held_and_recovers_once_o
         .env("SHELLBOY_MESSAGE_RECOVERY_ROOT", root.path())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    crate::test_watchdog::wait_for_condition("child owner readiness", async || {
-        if !root.path().join("owner-ready").exists() {
-            assert!(
-                child.try_wait().unwrap().is_none(),
-                "child exited before ready (filter {filter})"
-            );
-            None
-        } else {
-            Some(())
+    let mut stderr = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
+    bounded("child owner readiness", async {
+        loop {
+            let line = stderr
+                .next_line()
+                .await
+                .unwrap()
+                .expect("child exited before readiness");
+            if line == "message-recovery-owner-ready" {
+                break;
+            }
+            eprintln!("{line}");
         }
     })
-    .await
-    .unwrap();
+    .await;
+    let stderr = tokio::spawn(async move {
+        while let Some(line) = stderr.next_line().await.unwrap() {
+            eprintln!("{line}");
+        }
+    });
     let data = root.path().join("data");
     let thread = ipc_rpc(&data, create(None)).await["thread_id"]
         .as_str()
@@ -354,6 +365,9 @@ async fn killed_owner_distinguishes_admitted_input_from_held_and_recovers_once_o
     {
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(child.wait().await.unwrap().signal(), Some(libc::SIGKILL));
+        bounded("child stderr closes on exit", stderr)
+            .await
+            .unwrap();
     }
     let owner = open(root.path()).await;
     let control = Control::new(&owner, root.path().into());
@@ -410,7 +424,7 @@ async fn killed_owner_distinguishes_admitted_input_from_held_and_recovers_once_o
             "THIRD_EXPLICIT_RESUME_MARKER",
         ],
     );
-    complete(&owner, third.turn_id.as_deref().unwrap()).await;
+    complete(&control, third.turn_id.as_deref().unwrap()).await;
     let recovered = snapshot(&owner, &second.message_id).await;
     assert_provenance(&before_second, &recovered);
     assert_eq!(recovered.state, "applied");
@@ -654,31 +668,20 @@ async fn run_stop_classifies_admitted_and_queued_input_before_restart_and_explic
         )),
     )
     .await;
-    crate::test_watchdog::wait_for_condition("RunStop terminal repair", async || {
-        let current = snapshot(&owner, &second.message_id).await;
-        let run = first.run_id.clone().unwrap();
-        let terminal = owner
-            .db
-            .call(move |db| {
-                Ok(db.query_row(
-                    "SELECT state='stopped' FROM run WHERE id=?1",
-                    [run],
-                    |row| row.get::<_, bool>(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        if terminal
-            && current.state == "held"
-            && current.reason.as_deref() == Some("terminal_before_path_admission")
-        {
-            return Some(());
-        }
-        None
-    })
-    .await
-    .unwrap();
+    wait_for_saved_end(
+        &control,
+        WaitCondition::RunEnded {
+            run_id: first.run_id.unwrap(),
+        },
+        "stopped",
+    )
+    .await;
     let stopped = snapshot(&owner, &second.message_id).await;
+    assert_eq!(stopped.state, "held");
+    assert_eq!(
+        stopped.reason.as_deref(),
+        Some("terminal_before_path_admission")
+    );
     assert_provenance(&before, &stopped);
     assert_eq!(snapshot(&owner, &first.message_id).await.state, "applied");
     assert!(
@@ -707,7 +710,7 @@ async fn run_stop_classifies_admitted_and_queued_input_before_restart_and_explic
             "STOP_THIRD_EXPLICIT_RESUME",
         ],
     );
-    complete(&owner, third.turn_id.as_deref().unwrap()).await;
+    complete(&control, third.turn_id.as_deref().unwrap()).await;
     assert_provenance(&before, &snapshot(&owner, &second.message_id).await);
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();

@@ -76,47 +76,54 @@ async fn update<T>(
     receive: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
     mut take: impl FnMut(UiUpdate<ApiError, ContentFilterFacts>) -> Option<T>,
 ) -> T {
-    crate::test_watchdog::wait_for_condition("tests/frontend_ordered.rs: update", async || {
-        loop {
-            match receive.try_recv() {
-                Ok(UiUpdate::SavedMessage {
+    crate::test_watchdog::receive_until(
+        "ordered frontend update",
+        receive,
+        crate::test_watchdog::WATCHDOG,
+        |value| match value {
+            UiUpdate::SavedMessage {
+                draft_id,
+                revision,
+                thread_id,
+                status,
+                history,
+                ..
+            } => {
+                // The atomic ACK carries the receipt and the paired History.
+                take(UiUpdate::Receipt {
                     draft_id,
                     revision,
-                    thread_id,
+                    thread_id: Some(thread_id),
                     status,
-                    history,
-                    ..
-                }) => {
-                    // Observe the receipt fact and the paired history carried by the atomic ACK.
-                    if let Some(value) = take(UiUpdate::Receipt {
-                        draft_id,
-                        revision,
-                        thread_id: Some(thread_id),
-                        status,
-                        message: None,
-                    }) {
-                        return Some(value);
-                    }
-                    if let Some(value) = take(*history) {
-                        return Some(value);
-                    }
-                }
-                Ok(value) => {
-                    if let Some(value) = take(value) {
-                        return Some(value);
-                    }
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-                Err(error) => panic!("{error}"),
+                    message: None,
+                })
+                .or_else(|| take(*history))
             }
-        }
-    })
+            value => take(value),
+        },
+    )
     .await
-    .unwrap()
 }
 async fn settled(control: &Control, thread: &str) {
-    let thread = thread.to_owned();
-    crate::test_watchdog::wait_for_condition("tests/frontend_ordered.rs: settled", async || {let thread=thread.clone();if control.store.database.call(move|db|Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[thread],|r|r.get::<_,bool>(0))?)).await.unwrap(){return Some(());}None
+    let mut events = control.subscribe();
+    crate::test_watchdog::watchdog("committed Thread settlement", async {
+        loop {
+            let id = thread.to_owned();
+            if control.store.database.call(move |db| Ok(db.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",
+                [id], |row| row.get::<_, bool>(0),
+            )?)).await.unwrap() {
+                break;
+            }
+            loop {
+                match events.recv().await {
+                    Ok(shellboy::control::EngineEvent::Changed { thread_id, .. }) if thread_id == thread => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                    Err(error) => panic!("settlement event stream: {error}"),
+                    _ => {}
+                }
+            }
+        }
     }).await.unwrap();
 }
 async fn send(control: &Arc<Control>, thread: &str, text: &str) {

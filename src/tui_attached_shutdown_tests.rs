@@ -149,14 +149,12 @@ async fn reserved_shutdown_choices_keep_the_existing_grace_wait_and_force_bounda
         incoming: &std::sync::mpsc::Receiver<UiUpdate<ApiError, ContentFilterFacts>>,
         wanted: bool,
     ) {
-        crate::test_watchdog::wait_for_condition("shutdown progress exposes force choice", async || {
-            while let Ok(update) = incoming.try_recv() {
-                if matches!(update, UiUpdate::ShutdownProgress { force_available, .. } if force_available == wanted) {
-                    return Some(());
-                }
-            }
-            None
-        }).await.unwrap();
+        crate::test_watchdog::receive_until(
+            "shutdown progress exposes force choice",
+            incoming,
+            crate::test_watchdog::WATCHDOG,
+            |update| matches!(update, UiUpdate::ShutdownProgress { force_available, .. } if force_available == wanted).then_some(()),
+        ).await;
     }
     progress(&incoming, true).await;
     assert!(!shutdown.is_finished());

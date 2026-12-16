@@ -312,14 +312,16 @@ async fn activity_delivery_observes_the_new_selection() {
     })
     .await
     .unwrap();
-    crate::test_watchdog::wait_for_condition(
-        "tests/frontend_activity.rs: activity_delivery_observes_the_new_selection",
-        async || {
-            if let Ok(UiUpdate::Activity {
+    crate::test_watchdog::receive_until(
+        "activity delivery observes the selected Thread",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            if let UiUpdate::Activity {
                 thread_id,
                 snapshot,
                 ..
-            }) = incoming.try_recv()
+            } = update
             {
                 assert_eq!(thread_id, "a");
                 assert_eq!(snapshot.phase, ActivityPhase::Preparing);
@@ -328,8 +330,7 @@ async fn activity_delivery_observes_the_new_selection() {
             None
         },
     )
-    .await
-    .unwrap();
+    .await;
     send.send(UiAction::SelectThread {
         thread_id: "b".into(),
         generation: 2,
@@ -339,15 +340,17 @@ async fn activity_delivery_observes_the_new_selection() {
     })
     .await
     .unwrap();
-    crate::test_watchdog::wait_for_condition(
-        "tests/frontend_activity.rs: activity_delivery_observes_the_new_selection",
-        async || {
-            if let Ok(UiUpdate::Activity {
+    crate::test_watchdog::receive_until(
+        "activity delivery observes the selected Thread",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
+            if let UiUpdate::Activity {
                 thread_id,
                 generation,
                 snapshot,
                 ..
-            }) = incoming.try_recv()
+            } = update
                 && thread_id == "b"
             {
                 assert_eq!(generation, 2);
@@ -357,8 +360,7 @@ async fn activity_delivery_observes_the_new_selection() {
             None
         },
     )
-    .await
-    .unwrap();
+    .await;
     send.send(UiAction::Quit).await.unwrap();
     crate::test_watchdog::watchdog(
         "tests/frontend_activity.rs: activity_delivery_observes_the_new_selection",

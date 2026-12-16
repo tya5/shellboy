@@ -188,8 +188,11 @@ async fn phase_where(
 ) -> shellboy_tui::activity_model::ActivitySnapshot<
     shellboy::shared::content_filter::ContentFilterFacts,
 > {
-    crate::test_watchdog::wait_for_condition("phase", async || {
-        while let Ok(update) = incoming.try_recv() {
+    crate::test_watchdog::receive_until(
+        "selected recovery phase",
+        incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| {
             let found = match &update {
                 UiUpdate::Activity { snapshot, .. }
                     if snapshot.phase == wanted && matching(snapshot) =>
@@ -200,14 +203,10 @@ async fn phase_where(
             };
             ui.apply(update);
             deliver(sender, ui.take_deferred_actions());
-            if let Some(snapshot) = found {
-                return Some(snapshot);
-            }
-        }
-        None
-    })
+            found
+        },
+    )
     .await
-    .unwrap()
 }
 fn screen(ui: &mut UiState<shellboy::tui_terminal::Native>) -> String {
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 28)).unwrap();
@@ -581,26 +580,28 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
                     ui.management.is_none(),
                     "/retry and a new instruction keep the conversation visible"
                 );
-                crate::test_watchdog::wait_for_condition(
-                    "recovered History displays failure title",
-                    async || {
-                        while let Ok(update) = incoming.try_recv() {
+                if !ui
+                    .view()
+                    .nodes()
+                    .iter()
+                    .any(|node| node.presentation.title.contains(failure_note))
+                {
+                    crate::test_watchdog::receive_until(
+                        "recovered History displays failure title",
+                        &incoming,
+                        crate::test_watchdog::WATCHDOG,
+                        |update| {
                             ui.apply(update);
                             deliver(&sender, ui.take_deferred_actions());
-                        }
-                        if ui
-                            .view()
-                            .nodes()
-                            .iter()
-                            .any(|node| node.presentation.title.contains(failure_note))
-                        {
-                            return Some(());
-                        }
-                        None
-                    },
-                )
-                .await
-                .unwrap();
+                            ui.view()
+                                .nodes()
+                                .iter()
+                                .any(|node| node.presentation.title.contains(failure_note))
+                                .then_some(())
+                        },
+                    )
+                    .await;
+                }
                 let mut history = screen(&mut ui);
                 if !history.contains(failure_note) || !history.contains(last_reason) {
                     deliver(
@@ -637,16 +638,14 @@ async fn recovery_retry_new_instruction_and_stop_keep_current_targets_and_saved_
             }
         }
         deliver(&sender, vec![UiAction::Quit]);
-        crate::test_watchdog::wait_for_condition(
-            "recovery retry new instruction and stop keep current targets and saved reasons",
-            async || {
-                while incoming.try_recv().is_ok() {}
-                bridge.is_finished().then_some(())
-            },
+        crate::test_watchdog::drain_to_completion(
+            bridge,
+            &incoming,
+            crate::test_watchdog::WATCHDOG,
         )
         .await
+        .unwrap()
         .unwrap();
-        bridge.await.unwrap().unwrap();
         if matches!(route, RecoveryRoute::Reselect) {
             assert_eq!(
                 submissions.try_recv().unwrap(),
@@ -874,29 +873,23 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
             nodes: early_nodes,
         }],
     );
-    let early_enriched = crate::test_watchdog::wait_for_condition(
-        "multiple calls keep source order numbers commands background and cancel reasons",
-        async || {
-            loop {
-                match incoming.try_recv() {
-                    Ok(UiUpdate::CurrentView {
-                        tool_facts: Some(scope),
-                        ..
-                    }) if scope.revision == u64::MAX => return Some(scope.nodes),
-                    Ok(update) => {
-                        ui.apply(update);
-                        deliver(&sender, ui.take_deferred_actions());
-                    }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => return None,
-                    Err(error) => {
-                        panic!("frontend closed before the controlled observation: {error}")
-                    }
-                }
+    let early_enriched = crate::test_watchdog::receive_until(
+        "controlled tool observation",
+        &incoming,
+        crate::test_watchdog::WATCHDOG,
+        |update| match update {
+            UiUpdate::CurrentView {
+                tool_facts: Some(scope),
+                ..
+            } if scope.revision == u64::MAX => Some(scope.nodes),
+            update => {
+                ui.apply(update);
+                deliver(&sender, ui.take_deferred_actions());
+                None
             }
         },
     )
-    .await
-    .unwrap();
+    .await;
     // The controlled observation is a retained scope now, not a one-shot job.
     // Clear this deliberately artificial maximum revision before UI observations resume.
     deliver(
@@ -1049,16 +1042,10 @@ async fn multiple_calls_keep_source_order_numbers_commands_background_and_cancel
         .unwrap();
     assert_eq!(count, 2, "third call was never spawned");
     deliver(&sender, vec![UiAction::Quit]);
-    crate::test_watchdog::wait_for_condition(
-        "multiple calls keep source order numbers commands background and cancel reasons",
-        async || {
-            while incoming.try_recv().is_ok() {}
-            bridge.is_finished().then_some(())
-        },
-    )
-    .await
-    .unwrap();
-    bridge.await.unwrap().unwrap();
+    crate::test_watchdog::drain_to_completion(bridge, &incoming, crate::test_watchdog::WATCHDOG)
+        .await
+        .unwrap()
+        .unwrap();
     attached.shutdown().await;
     proxy.abort();
 }
