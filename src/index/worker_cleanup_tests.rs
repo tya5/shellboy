@@ -8,9 +8,7 @@ mod fixture;
 #[path = "../../tests/support/legacy_rows.rs"]
 #[allow(dead_code)] // The integration suite also uses seed() without extra rows.
 mod legacy_rows;
-#[path = "../../tests/support/schema42_fixture.rs"]
-#[allow(dead_code)]
-mod schema42_fixture;
+use crate::storage as schema42_fixture;
 use fixture::{Fixture, Reply};
 
 fn args() -> IndexArgs {
