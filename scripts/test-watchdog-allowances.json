@@ -72,46 +72,6 @@
     "reason": "Product deadline input on a controlled Tokio clock after the real blocking worker signals entry; advance/resume explicitly, no wall-time success criterion."
   },
   {
-    "file": "tests/support/deadline.rs",
-    "rule": "raw-timeout",
-    "fingerprint": "462c12cf8b8a62f1c5c842d34984f85b5710ebeb5c2a90e42fb5c012b92ddd9c",
-    "function": "receive",
-    "count": 1,
-    "reason": "Shared Deadline implementation: event-driven fixture receives use the remaining part of the one WATCHDOG budget; no per-fixture time or speed exception."
-  },
-  {
-    "file": "tests/support/watchdog.rs",
-    "rule": "raw-timeout",
-    "fingerprint": "7839cfdd97b01c9d4db328743c87a3cf68d01a879bb2d9fb6b3036a24e30a382",
-    "function": "watchdog",
-    "count": 1,
-    "reason": "Single shared deadlock-watchdog implementation; all async, sync and blocking guards use the one WATCHDOG constant."
-  },
-  {
-    "file": "tests/support/watchdog.rs",
-    "rule": "raw-timeout",
-    "fingerprint": "89af60cb495fe2c7cd858c595429d0d54e96fe6cf1a4cd38e7fcba6fbba64a55",
-    "function": "blocking_recv",
-    "count": 1,
-    "reason": "Single shared deadlock-watchdog implementation; all async, sync and blocking guards use the one WATCHDOG constant."
-  },
-  {
-    "file": "tests/support/watchdog.rs",
-    "rule": "raw-timeout",
-    "fingerprint": "0fbf512923356eae4bb32a4283f88c2e09446b7c5b9ef261ee9149a324af0230",
-    "function": "drain_to_completion",
-    "count": 1,
-    "reason": "Issue124: unchanged existing phase/shutdown diagnostic bound around concrete state/delivery completion; receive_until keeps one original caller deadline, not a renewed per-update timeout. No latency success criterion or increased duration."
-  },
-  {
-    "file": "tests/support/watchdog.rs",
-    "rule": "raw-timeout",
-    "fingerprint": "face92f8f13654300be24c83c07129112580fcbe48557b10e32e5498a336c680",
-    "function": "receive_until",
-    "count": 1,
-    "reason": "Issue124: unchanged existing phase/shutdown diagnostic bound around concrete state/delivery completion; receive_until keeps one original caller deadline, not a renewed per-update timeout. No latency success criterion or increased duration."
-  },
-  {
     "file": "tests/support/watchdog.rs",
     "rule": "wall-deadline",
     "fingerprint": "5b2d7bd674a142bc162fe1873f225fe79ab75b51d1d6864b0ad1c66931c5855b",
