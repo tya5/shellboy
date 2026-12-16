@@ -2334,6 +2334,119 @@ async fn proactive_growing_active_range_permits_one_summary_per_new_report() {
     }).await.unwrap();
 }
 
+/// A report that began before a FINISH reset and completes afterwards carries a
+/// stale A token: its usage never becomes #A, so the next attempt it triggers is
+/// spill-only and, with nothing closed to spill, `no_target` with no Summary POST.
+/// Built from committed DB state; the integration counterpart
+/// (tests/runtime_features.rs `proactive_summary_failure_stale_report_is_no_target`)
+/// cannot force the Driver to reach this attempt.
+#[tokio::test]
+async fn stale_report_after_finish_reset_runs_a_no_target_attempt() {
+    use crate::control::compaction_test_fixture::{
+        StagePlacement, append_completed_tool_group, stage_fixture,
+    };
+
+    crate::test_watchdog::watchdog("stale report after FINISH reset", async {
+        let root = tempfile::tempdir().unwrap();
+        let (url, mut receive, _heads, server) = proxy().await;
+        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=200\n").await;
+        let control = Control::new(&owner, root.path().into());
+        let cwd = root.path().to_string_lossy().into_owned();
+        let agents = root.path().join("AGENTS.md").to_string_lossy().into_owned();
+        control.store.database.call(move |db| {
+            db.execute(
+                "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,auto_compact_at,auto_compact_target_percent,updated_at) VALUES('t',?1,?2,'fixture','fixture',200,20,'now')",
+                rusqlite::params![cwd, agents],
+            )?;
+            Ok(())
+        }).await.unwrap();
+        let mut fixture = stage_fixture(
+            &control.store.database,
+            StagePlacement::ActiveTurn,
+            20,
+            true,
+        ).await;
+        let slot = DriverSlot {
+            id: "direct-stale-slot".into(),
+            run_id: fixture.run_id.clone(),
+            ..DriverSlot::default()
+        };
+        slot.turn.lock().await.replace(crate::control::turn_interrupt::TurnBinding {
+            turn: fixture.turn_id.into(),
+            cancel: tokio_util::sync::CancellationToken::new(),
+            start_gate: Arc::new(tokio::sync::Mutex::new(false)),
+        });
+        const STALE: &str = "00000000-0000-4000-8000-000000009999";
+        let (thread, turn) = (fixture.thread_id, fixture.turn_id);
+        let (stale_token, reset_token) = control.store.database.call(move |db| {
+            // 1. The stale report begins on the current (old) A boundary.
+            let tx = db.transaction()?;
+            let stale = crate::compaction::a_state::begin_report_tx(&tx, thread, "fixture", "fixture")?;
+            let manifest = json!({"adoption":{"outcome":"adopted"},"compaction_report_token":stale}).to_string();
+            tx.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at) SELECT 'conversation',(SELECT thread_id FROM turn WHERE id=?2),?1,?2,0,revision,profile_id,model_id,reasoning_epoch,'inflight',?3,'stale' FROM thread WHERE id=?4", rusqlite::params![STALE, turn, manifest, thread])?;
+            tx.commit()?;
+            // 2. An earlier automatic attempt begins on that boundary and FINISHes,
+            //    which advances it (attempt::finish_tx -> a_state::reset_tx).
+            let tx = db.transaction()?;
+            let gc = "00000000-0000-4000-8000-00000000f1a1";
+            assert!(crate::compaction::attempt_begin_tx(
+                &tx, "trigger", gc, REASON,
+                crate::compaction::ABoundaryObservation::Observe,
+                &json!({"input_tokens":200}),
+            )?);
+            assert!(crate::compaction::attempt_finish_tx(&tx, "trigger", gc, "failed", None)?);
+            let reset = crate::compaction::a_state::read(&tx, thread)?.expect("A state").token();
+            tx.commit()?;
+            // 3. The stale report completes with its pre-FINISH token.
+            let tx = db.transaction()?;
+            let usage = json!({"input_tokens":9999}).to_string();
+            tx.execute("UPDATE model_attempt SET state='completed',usage_json=?2,ended_at='now' WHERE id=?1", rusqlite::params![STALE, usage])?;
+            append_completed_tool_group(&tx, thread, STALE, turn, "g4", 4_000, "out-g4")?;
+            tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES(?1,0,'function_call','completed',?2,'g4-call')", rusqlite::params![STALE, json!({"type":"function_call","call_id":"g4","name":"shell","arguments":"{}"}).to_string()])?;
+            crate::compaction::a_state::complete_report_tx(
+                &tx, thread, "fixture", "fixture", STALE, Some(stale), Some(9999),
+            )?;
+            tx.commit()?;
+            Ok((stale, reset))
+        }).await.unwrap();
+        assert_ne!(stale_token, reset_token, "FINISH advanced the A boundary past the stale report");
+        fixture.attempt_id = STALE;
+        fixture.input_tokens = 9999;
+        // 4. The stale report triggers an attempt; it reads #A as unknown.
+        let mut snapshot = direct_snapshot_for_fixture(&control, &fixture).await;
+        let plan = preflight(&control, &snapshot).await.unwrap().expect("eligible report");
+        assert_eq!(plan.attempt_id, STALE);
+        assert_eq!(plan.input_tokens, 9999);
+        assert!(plan.spill_effective);
+        let lock = control.boundary(fixture.thread_id).await;
+        let mut boundary = crate::compaction::boundary::Boundary::new(&lock, lock.lock().await);
+        let outcome = {
+            let direct = maybe_compact_with_run_stop(
+                &control, &mut snapshot, &slot, &mut boundary, slot.stop.clone(), plan,
+            );
+            tokio::pin!(direct);
+            tokio::select! {
+                result = &mut direct => result.unwrap(),
+                post = receive.recv() => panic!("a stale report sent a Summary: {:?}", post.map(|p| p.body)),
+            }
+        };
+        drop(boundary.into_guard());
+        assert_eq!(outcome, ProactiveOutcome::Finished { path_changed: false });
+        let record = automatic_attempt_record(&control, &fixture).await;
+        assert_eq!(record["trigger"]["input_tokens"], 9999, "{record:#?}");
+        assert_eq!(record["state"], "no_target", "{record:#?}");
+        let thread = fixture.thread_id;
+        let first = control.store.database.call(move |db| {
+            Ok(crate::compaction::a_state::read(db, thread)?.expect("A state").reading())
+        }).await.unwrap();
+        assert_eq!(first, crate::compaction::a_state::Reading::AwaitingFirst, "stale usage never becomes #A");
+        assert!(matches!(receive.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        server.abort();
+    }).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn proactive_postcommit_storage_boundaries() {
     crate::test_watchdog::watchdog(
