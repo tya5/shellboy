@@ -1958,13 +1958,7 @@ mod cancel_tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|item| {
-                    if section == "attachments" {
-                        item["row"][key].clone()
-                    } else {
-                        item[key].clone()
-                    }
-                })
+                .map(|item| item[key].clone())
                 .collect::<Vec<_>>();
             assert_eq!(joined.len(), OUTPUTS_WINDOW_LIMIT as usize);
             let tail = tail["items"].as_array().unwrap();
