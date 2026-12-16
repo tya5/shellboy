@@ -492,6 +492,7 @@ impl ModelFailureDetails {
 struct Record {
     event: DiagnosticEvent,
     ids: DiagnosticIds,
+    #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
     failure: Option<ModelFailureDetails>,
     stream_difference: Option<ModelFailureDetails>,
     send: Option<MessageSendTrace>,
@@ -2230,5 +2231,72 @@ mod rate_limit_tests {
         assert_eq!(event["rate_limit"]["retry_after_ms"], 2000);
         assert!(event["rate_limit"]["applied_wait_ms"].is_null());
         assert!(event.get("body").is_none());
+    }
+}
+
+#[cfg(test)]
+use crate as shellboy;
+#[cfg(test)]
+#[path = "../tests/support/streamed_diagnostics.rs"]
+mod streamed;
+
+#[cfg(test)]
+mod streamed_emission_tests {
+    use super::streamed;
+    use serde_json::json;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn streamed_owner_emits_typed_observation_or_one_correlated_failure() {
+        for malformed_final in [false, true] {
+            let (emitted, thread, turn, attempt) =
+                streamed::streamed_fixture(malformed_final, |owner| {
+                    owner.diagnostics.observe_emitted()
+                })
+                .await;
+            let rows: Vec<_> = emitted.try_iter().collect();
+            assert!(!serde_json::to_string(&rows).unwrap().contains("PRIVATE_"));
+            let failures = rows
+                .iter()
+                .filter(|row| row["event"] == "model_failure")
+                .collect::<Vec<_>>();
+            let observations = rows
+                .iter()
+                .filter(|row| row["event"] == "model_stream_difference")
+                .collect::<Vec<_>>();
+            if malformed_final {
+                assert!(observations.is_empty());
+                assert_eq!(
+                    failures.len(),
+                    1,
+                    "generic recovery must not duplicate the typed failure"
+                );
+                assert_eq!(failures[0]["ids"]["thread_id"], thread);
+                assert_eq!(failures[0]["ids"]["turn_id"], turn);
+                assert_eq!(
+                    failures[0]["failure"],
+                    json!({"reason":"protocol","attempt_id":attempt})
+                );
+            } else {
+                assert!(
+                    failures.is_empty(),
+                    "valid final differences are not model failures"
+                );
+                assert_eq!(observations.len(), 3);
+                assert_eq!(observations[0]["ids"]["thread_id"], thread);
+                assert_eq!(observations[0]["ids"]["turn_id"], turn);
+                assert!(observations[0].get("failure").is_none());
+                assert_eq!(
+                    observations[0]["stream_difference"],
+                    json!({"reason":"stream_difference","attempt_id":attempt,"output_index":0,"field":"text"})
+                );
+                for (row, field) in observations[1..].iter().zip(["text", "reasoning_content"]) {
+                    assert!(row.get("failure").is_none());
+                    assert_eq!(
+                        row["stream_difference"],
+                        json!({"reason":"stream_delta_difference","attempt_id":attempt,"field":field})
+                    );
+                }
+            }
+        }
     }
 }

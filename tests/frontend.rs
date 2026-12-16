@@ -512,6 +512,7 @@ type ShutdownUpdate = UiUpdate<ApiError, ContentFilterFacts>;
 struct ShutdownUpdates(tokio::sync::mpsc::UnboundedSender<ShutdownUpdate>);
 
 impl shellboy_tui::pending_updates::UpdateTarget<ApiError, ContentFilterFacts> for ShutdownUpdates {
+    #[allow(clippy::result_large_err)] // The trait returns the original update on rejection.
     fn try_send(
         &self,
         value: ShutdownUpdate,
@@ -542,7 +543,11 @@ async fn shutdown_grace_offers_wait_then_explicit_force_without_blocking_input()
     let (updates, mut incoming) = tokio::sync::mpsc::unbounded_channel();
     send.try_send(UiAction::ForceQuit).unwrap();
     let task = tokio::spawn(async move {
-        shellboy_tui::lifecycle::wait_for_shutdown::<_, ApiError, ContentFilterFacts>(
+        shellboy_tui::lifecycle::wait_for_shutdown::<
+            shellboy::client_operation::ClientOperation,
+            ApiError,
+            ContentFilterFacts,
+        >(
             &mut receive,
             &ShutdownUpdates(updates),
             Duration::from_millis(20),
@@ -574,7 +579,11 @@ async fn completed_shutdown_after_wait_reports_normal_completion() {
     let (updates, mut incoming) = tokio::sync::mpsc::unbounded_channel();
     let (done, complete) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
-        shellboy_tui::lifecycle::wait_for_shutdown::<_, ApiError, ContentFilterFacts>(
+        shellboy_tui::lifecycle::wait_for_shutdown::<
+            shellboy::client_operation::ClientOperation,
+            ApiError,
+            ContentFilterFacts,
+        >(
             &mut receive,
             &ShutdownUpdates(updates),
             Duration::from_millis(10),
