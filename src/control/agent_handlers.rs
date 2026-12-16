@@ -2473,18 +2473,24 @@ mod tests {
             assert_eq!(turn(fresh["turn_id"].as_str().unwrap()).await["state"], "completed");
             let handoff_turn = fresh["turn_id"].as_str().unwrap().to_owned();
             let handoff_history = owner.db.call(move |db| {
-                let mut rows = db.prepare("SELECT n.kind,n.payload_json FROM thread_path p JOIN node n ON n.id=p.node_id JOIN turn u ON u.id=n.turn_id AND u.thread_id=p.thread_id WHERE u.id=?1 ORDER BY p.ordinal")?;
-                let history = rows.query_map([handoff_turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                let mut rows = db.prepare("SELECT n.kind,n.payload_json,e.id IS NOT NULL FROM thread_path p
+                    JOIN node n ON n.id=p.node_id JOIN turn u ON u.id=n.turn_id AND u.thread_id=p.thread_id
+                    LEFT JOIN event e ON n.kind='event' AND n.id='event-' || e.id
+                        AND json_extract(n.payload_json,'$.event_id')=e.id
+                    WHERE u.id=?1 ORDER BY p.ordinal")?;
+                let history = rows.query_map([handoff_turn], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 Ok(history)
             }).await.unwrap();
-            assert_eq!(handoff_history.iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["user", "event", "assistant_response"]);
-            assert!(handoff_history[0].1.contains("finish C again"));
-            assert_eq!(serde_json::from_str::<Value>(&handoff_history[1].1).unwrap(), json!({"kind":"agent_session_started_fresh","start":"handoff","cause":"no_saved"}));
-            assert!(handoff_history[2].1.contains("working on finish C again"));
-            for (_, payload) in &handoff_history {
+            // Ordinary notifications remain in the selected path; check their payloads too.
+            for (_, payload, _) in &handoff_history {
                 assert!(!payload.contains("shellboy history window --thread"));
                 assert!(!payload.contains("Shellboy Agent Guide"));
             }
+            let content = handoff_history.iter().filter(|(_, _, notification)| !notification).collect::<Vec<_>>();
+            assert_eq!(content.iter().map(|(kind, _, _)| kind.as_str()).collect::<Vec<_>>(), ["user", "event", "assistant_response"], "{handoff_history:?}");
+            assert!(content[0].1.contains("finish C again"));
+            assert_eq!(serde_json::from_str::<Value>(&content[1].1).unwrap(), json!({"kind":"agent_session_started_fresh","start":"handoff","cause":"no_saved"}));
+            assert!(content[2].1.contains("working on finish C again"));
             let thread = &turns["finish C"].2;
             assert_eq!(saved_session(&owner, thread, "fixture").await, (Some("finish C again".into()), vec![json!(["fresh","no_saved"]), json!(["handoff","no_saved"])]));
             invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
