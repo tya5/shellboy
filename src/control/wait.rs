@@ -40,13 +40,13 @@ const WAIT_BINDING_BYTES: usize = r#","turn_wait_generation":9223372036854775807
 pub(super) struct WaitRegistry {
     pub(super) keyed: wakes::Wakes,
     #[cfg(test)]
-    pub(super) observations: std::sync::atomic::AtomicUsize,
-    #[cfg(test)]
     pub(super) output_commits: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     pub(super) output_save_micros: StdMutex<Vec<u128>>,
     #[cfg(test)]
     pub(in crate::control) parked: tokio::sync::Notify,
+    #[cfg(test)]
+    parked_operations: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     #[cfg(test)]
     committed_registrations: StdMutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
     entries: Arc<StdMutex<HashMap<String, Registration>>>,
@@ -61,6 +61,19 @@ impl WaitRegistry {
 }
 #[cfg(test)]
 impl Control {
+    fn observe_wait_park(&self, operation: &str) -> tokio::sync::oneshot::Receiver<()> {
+        let (parked, observed) = tokio::sync::oneshot::channel();
+        assert!(
+            self.waits
+                .parked_operations
+                .lock()
+                .unwrap()
+                .insert(operation.into(), parked)
+                .is_none()
+        );
+        observed
+    }
+
     pub(crate) fn observe_wait_registrations<const N: usize>(
         &self,
         operations: [String; N],
@@ -439,11 +452,6 @@ async fn observe_inner(
         query.settlement_cursor = thread_after.clone();
         let origin = caller.clone();
         let durable_id = operation_id.clone();
-        #[cfg(test)]
-        control
-            .waits
-            .observations
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let first = initial;
         #[cfg(test)]
         let registration_observers = control.clone();
@@ -585,7 +593,18 @@ async fn observe_inner(
             }
         }
         #[cfg(test)]
-        control.waits.parked.notify_one();
+        {
+            control.waits.parked.notify_one();
+            if let Some(ack) = control
+                .waits
+                .parked_operations
+                .lock()
+                .unwrap()
+                .remove(&operation_id)
+            {
+                let _ = ack.send(());
+            }
+        }
         tokio::select! {
             _=keyed=>{},
             _=lifetime.cancelled()=>return outcome(&args,&observation,lifetime.status())?.ok_or_else(||invalid("wait cancellation did not produce a result")),
@@ -1040,13 +1059,14 @@ mod tests {
             // Keep native collectors out of the unrelated-change phase: their
             // initial output or terminal work can race independently on Windows.
             for (n, id) in ["sa", "sb"].into_iter().enumerate() {
+                let [committed] = control.observe_wait_registrations([format!("{}.0:{n}", owner.instance_id)]);
                 clients.push(ipc.connect_command(n, Command::Wait(args(WaitCondition::ShellEnded { execution_id: id.into() }, 30_000))).await);
-                control.waits.parked.notified().await;
+                acknowledged(committed).await;
             }
             let subscriptions = ["sa", "sb"].map(|id| {
                 control.waits.keyed.track_delivery_to(&wakes::Key::ShellTerminal(id.into()))
             });
-            let deliveries = || subscriptions.map(|id| control.waits.keyed.deliveries_to(id));
+            let deliveries = || subscriptions.each_ref().map(|count| count());
             let unrelated = Command::ThreadSet(Box::new(ThreadSetArgs {
                 thread_id: Some("parent".into()), title: Some("unrelated change".into()),
                 ..Default::default()
@@ -1094,13 +1114,11 @@ mod tests {
         }).await.unwrap();
     }
 
-    async fn registered(control: &Control) {
-        crate::test_watchdog::watchdog(
-            "Wait owner parked the observation",
-            control.waits.parked.notified(),
-        )
-        .await
-        .unwrap();
+    async fn acknowledged(observed: tokio::sync::oneshot::Receiver<()>) {
+        crate::test_watchdog::watchdog("Wait owner acknowledgement", observed)
+            .await
+            .unwrap()
+            .unwrap();
     }
     async fn read(control: &Arc<Control>, command: Command) -> Value {
         let response = control
@@ -1127,13 +1145,14 @@ mod tests {
         let (_dir, owner, control) = fixture().await;
         assert_eq!(shell_wait(&control, "sa").await, Value::Null);
         let cancel = CancellationToken::new();
+        let ack = control.observe_wait_park("visible");
         let task = spawn_wait(
             &control,
             "visible",
             Some(origin("a", "ra", "ta", "sa")),
             cancel.clone(),
         );
-        registered(&control).await;
+        acknowledged(ack).await;
         let wait = shell_wait(&control, "sa").await;
         assert_eq!(wait["operation_id"], "visible");
         assert_eq!(wait["timeout_ms"], 30000);
@@ -1430,6 +1449,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let first_control = control.clone();
         let first_cancel = cancel.clone();
+        let ack = control.observe_wait_park("a-waits-b");
         let first = tokio::spawn(async move {
             observe(
                 first_control,
@@ -1445,7 +1465,7 @@ mod tests {
             )
             .await
         });
-        registered(&control).await;
+        acknowledged(ack).await;
         let result = observe(
             control.clone(),
             "b-waits-a".into(),
@@ -1473,6 +1493,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let waiting_control = control.clone();
         let observer_cancel = cancel.clone();
+        let [ack] = control.observe_wait_registrations(["completion".into()]);
         let waiting = tokio::spawn(async move {
             observe(
                 waiting_control,
@@ -1488,7 +1509,7 @@ mod tests {
             )
             .await
         });
-        registered(&control).await;
+        acknowledged(ack).await;
         control
             .store
             .database
@@ -1627,6 +1648,7 @@ mod tests {
     async fn pending_wait_is_durable_without_token_and_removed_on_disconnect_or_save_failure() {
         let (_dir, owner, control) = fixture().await;
         let disconnected = CancellationToken::new();
+        let [ack] = control.observe_wait_registrations(["durable".into()]);
         let task = tokio::spawn(observe(
             control.clone(),
             "durable".into(),
@@ -1639,7 +1661,7 @@ mod tests {
             Some(origin("a", "ra", "ta", "sa")),
             disconnected.clone(),
         ));
-        registered(&control).await;
+        acknowledged(ack).await;
         let body: String = control
             .store
             .database
@@ -1881,6 +1903,11 @@ mod tests {
             let cancel = CancellationToken::new();
             // A background shell can observe another live shell without being
             // the execution that blocks the model. Avoid the own-shell cycle.
+            let ack = control.observe_wait_park(if source.is_some() {
+                "background"
+            } else {
+                "human"
+            });
             let task = if source.is_some() {
                 let control = control.clone();
                 let cancel = cancel.clone();
@@ -1902,7 +1929,7 @@ mod tests {
             } else {
                 spawn_wait(&control, "human", source, cancel.clone())
             };
-            registered(&control).await;
+            acknowledged(ack).await;
             pending_count(&control, 1).await;
             waiting_state(&control, "running").await;
             cancel.cancel();
@@ -1919,21 +1946,26 @@ mod tests {
             .unwrap();
         let first_cancel = CancellationToken::new();
         let second_cancel = CancellationToken::new();
+        let ack = control.observe_wait_park("first");
         let first = spawn_wait(
             &control,
             "first",
             Some(caller.clone()),
             first_cancel.clone(),
         );
-        registered(&control).await;
+        acknowledged(ack).await;
+        let ack = control.observe_wait_park("second");
         let second = spawn_wait(&control, "second", Some(caller), second_cancel.clone());
-        registered(&control).await;
+        acknowledged(ack).await;
         waiting_state(&control, "waiting").await;
         pending_count(&control, 2).await;
-        let bindings = control.store.database.call(|db| {
-            Ok(db.query_row("SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%' AND json_type(value,'$.turn_wait_generation')='integer'", [], |r| r.get::<_, i64>(0))?)
+        control.store.database.call(|db| {
+            for id in ["first", "second"] {
+                let matches: bool = db.query_row("SELECT json_extract(value, '$.turn_wait_generation') = (SELECT generation FROM turn WHERE id='ta') FROM app_meta WHERE key=?1", [WaitKeys::new(id).pending()], |r| r.get(0))?;
+                assert!(matches, "{id} must bind to the saved Turn generation");
+            }
+            Ok(())
         }).await.unwrap();
-        assert_eq!(bindings, 2);
         first_cancel.cancel();
         first.await.unwrap().unwrap();
         waiting_state(&control, "waiting").await;
@@ -1950,13 +1982,14 @@ mod tests {
         for next in ["generation", "recovery_wait", "stopped"] {
             let (_directory, owner, control, foreground, _receive) = foreground_fixture().await;
             let cancel = CancellationToken::new();
+            let ack = control.observe_wait_park("old");
             let task = spawn_wait(
                 &control,
                 "old",
                 Some(origin("a", "ra", "ta", "sa")),
                 cancel.clone(),
             );
-            registered(&control).await;
+            acknowledged(ack).await;
             waiting_state(&control, "waiting").await;
             let updated = next.to_owned();
             control
@@ -2026,13 +2059,15 @@ mod tests {
         control.store.database.call(|db| {db.execute_batch("DROP TRIGGER forbid_immediate_wait; UPDATE shell_execution SET state='running',exit_code=NULL,ended_at=NULL,output_complete=NULL WHERE id='sa2';")?;Ok(())}).await.unwrap();
         foreground.clear();
         let cancel = CancellationToken::new();
+        let ack = control.observe_wait_park("early");
         let task = spawn_wait(&control, "early", Some(caller), cancel.clone());
-        registered(&control).await;
+        acknowledged(ack).await;
         pending_count(&control, 1).await;
         waiting_state(&control, "running").await;
+        let ack = control.observe_wait_park("early");
         let _current = foreground.register("sa");
         control.waits.keyed.publish([Key::Foreground("sa".into())]);
-        registered(&control).await;
+        acknowledged(ack).await;
         waiting_state(&control, "waiting").await;
         cancel.cancel();
         task.await.unwrap().unwrap();
@@ -2075,6 +2110,7 @@ mod tests {
     async fn a_looping_text_client_does_not_reobserve_parked_waits() {
         let (_directory, owner, control) = fixture().await;
         let watching = control.clone();
+        let [ack] = control.observe_wait_registrations(["parked-through-text".into()]);
         let observer = tokio::spawn(async move {
             observe(
                 watching,
@@ -2091,7 +2127,7 @@ mod tests {
             .await
             .unwrap()
         });
-        registered(&control).await;
+        acknowledged(ack).await;
         pending_count(&control, 1).await;
         let poll = |after: Option<String>| {
             Request::new(
@@ -2112,29 +2148,15 @@ mod tests {
             )
         };
         let first = control.request(poll(None)).await.result.unwrap();
-        let mut at = first["change_cursor"].as_str().unwrap().to_owned();
-        let before = control
+        let at = first["change_cursor"].as_str().unwrap().to_owned();
+        let deliveries = control
             .waits
-            .observations
-            .load(std::sync::atomic::Ordering::Relaxed);
-        for offset in 0..200 {
-            control.stream_delta("streaming", "attempt", "x", false, offset);
-            let value = control
-                .request(poll(Some(at.clone())))
-                .await
-                .result
-                .unwrap();
-            assert_eq!(value["status"], "text");
-            at = value["change_cursor"].as_str().unwrap().to_owned();
-        }
-        assert_eq!(
-            control
-                .waits
-                .observations
-                .load(std::sync::atomic::Ordering::Relaxed),
-            before,
-            "text deltas and events.wait completions must not re-observe a parked wait"
-        );
+            .keyed
+            .track_delivery_to(&Key::Turn("ta".into()));
+        control.stream_delta("streaming", "attempt", "x", false, 0);
+        let value = control.request(poll(Some(at))).await.result.unwrap();
+        assert_eq!(value["status"], "text");
+        assert_eq!(deliveries(), 0, "text must not target the lifecycle Wait");
         // A saved change still reaches it.
         owner
             .db
@@ -2169,6 +2191,7 @@ mod tests {
                 },
             };
             let watching = control.clone();
+            let [ack] = control.observe_wait_registrations([format!("lifecycle-{case}")]);
             let observer = tokio::spawn(async move {
                 observe(
                     watching,
@@ -2180,23 +2203,16 @@ mod tests {
                 .await
                 .unwrap()
             });
-            registered(&control).await;
+            acknowledged(ack).await;
             pending_count(&control, 1).await;
-            let before = control
-                .waits
-                .observations
-                .load(std::sync::atomic::Ordering::Relaxed);
-            for _ in 0..100 {
-                control.waits.keyed.publish([Key::ShellOutput("sa".into())]);
-            }
-            assert_eq!(
-                control
-                    .waits
-                    .observations
-                    .load(std::sync::atomic::Ordering::Relaxed),
-                before,
-                "output-only notifications must not enqueue a lifecycle observation"
-            );
+            let terminal = match case {
+                0 => Key::ShellTerminal("sa".into()),
+                2 => Key::Run("ra".into()),
+                _ => Key::Turn("ta".into()),
+            };
+            let deliveries = control.waits.keyed.track_delivery_to(&terminal);
+            control.waits.keyed.publish([Key::ShellOutput("sa".into())]);
+            assert_eq!(deliveries(), 0, "output must not target the lifecycle Wait");
             owner.db.call(move |db| {
                 db.execute_batch(match case {
                     0 => "UPDATE shell_execution SET state='exited',output_complete=1,exit_code=0 WHERE id='sa'",
@@ -2205,11 +2221,7 @@ mod tests {
                     _ => "UPDATE turn SET state='recovery_wait' WHERE id='ta'",
                 })?; Ok(())
             }).await.unwrap();
-            control.waits.keyed.publish([match case {
-                0 => Key::ShellTerminal("sa".into()),
-                2 => Key::Run("ra".into()),
-                _ => Key::Turn("ta".into()),
-            }]);
+            control.waits.keyed.publish([terminal]);
             let value = crate::test_watchdog::watchdog(
                 "output notifications do not reobserve lifecycle waits but terminal changes do",
                 observer,
@@ -2262,6 +2274,7 @@ mod tests {
             timeout_ms: 30_000,
         };
         let watching = control.clone();
+        let [ack] = control.observe_wait_registrations(["output-any".into()]);
         let observer = tokio::spawn(async move {
             observe(
                 watching,
@@ -2273,7 +2286,7 @@ mod tests {
             .await
             .unwrap()
         });
-        registered(&control).await;
+        acknowledged(ack).await;
         pending_count(&control, 1).await;
         owner.db.call(|db| {
             let tx = db.transaction()?;
