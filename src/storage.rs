@@ -3518,7 +3518,7 @@ mod lane_budget_tests {
                 selection_revision: 0, reasoning_epoch: 0, summary_node_id: "synthetic-summary".into(),
                 source_nodes: 1, spilled_groups: 0, drop_all_reasoning: false, captured_reasoning_epoch: 0,
                 source_characters: None, summary_characters: None, summary_limit: None, model_requests: None, summary_usage: None,
-            }))).await.unwrap();
+            })), |_, _| {}).await.unwrap();
             let adopted = db.call(|db| Ok(db.query_row("SELECT closed_summary IS NOT NULL FROM automatic_compaction WHERE attempt_id='a' AND token='tok'", [], |row| row.get::<_, bool>(0))?)).await.unwrap();
             assert!(adopted);
             db.shutdown().await.unwrap();
