@@ -105,6 +105,15 @@ fn phase() {
 """})
         self.assertEqual([v['rule'] for v in findings(root)], ['raw-timeout'] * 3)
 
+    def test_generic_blocking_method_call_is_not_a_field(self):
+        root = self.fixture({'tests/native.rs': """
+fn phase() {
+    let configured_value = mutex.wait_timeout_while;
+    mutex.wait_timeout_while::<Option<Vec<u8>>, fn(&mut Option<Vec<u8>>) -> bool>(guard, budget, ready);
+}
+"""})
+        self.assertEqual([(v['rule'], v['line']) for v in findings(root)], [('raw-timeout', 4)])
+
     def test_qualified_native_call_in_path_selected_unit_module(self):
         root = self.fixture({
             'Cargo.toml': '[package]\nname="fixture"',

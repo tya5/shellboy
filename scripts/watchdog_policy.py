@@ -1,4 +1,9 @@
-"""Lexical Rust test-scope inventory; no provider, build or third-party parser."""
+"""Lexical Rust test-scope inventory for accidental raw waits, not evasion.
+
+Recognizes direct paths, grouped/glob imports with one alias, and references
+and calls (including turbofish). Alias chains re-bound through self::/super::
+or re-exports are outside this guard; compiler name resolution is #703.
+"""
 import re, json, tomllib
 from pathlib import Path
 
@@ -259,6 +264,31 @@ def item_path(path, bindings, position):
     return path
 
 
+def raw_call_opening(masked, after_name):
+    suffix = masked[after_name:]
+    if generic := re.match(r'\s*::\s*<', suffix):
+        angles = 1
+        groups = []
+        for token in re.finditer(r'->|=>|[<>{}()\[\]]', suffix[generic.end():]):
+            text = token[0]
+            if text in ('(', '[', '{'):
+                groups.append(text)
+            elif text in (')', ']', '}') and groups:
+                groups.pop()
+            elif not groups and text == '<':
+                angles += 1
+            elif not groups and text == '>':
+                angles -= 1
+                if angles == 0:
+                    after_name += generic.end() + token.end()
+                    break
+        else:
+            return None
+    if opening := re.match(r'\s*\(', masked[after_name:]):
+        return after_name + opening.end() - 1
+    return None
+
+
 def findings(root):
     root = root.resolve()
     import hashlib
@@ -298,8 +328,8 @@ def findings(root):
                     method = before.endswith('.') and m[0] in WAIT_METHOD_NAMES
                     if not method and item_path(reference, bindings, m.start()) not in WAIT_ITEMS:
                         continue
-                    if opening := re.match(r'\s*\(', after):
-                        end, _ = call(text, masked, m.end() + opening.end() - 1)
+                    if (opening := raw_call_opening(masked, m.end())) is not None:
+                        end, _ = call(text, masked, opening)
                     elif method:
                         continue  # An ordinary field, not a method invocation.
                     else:
