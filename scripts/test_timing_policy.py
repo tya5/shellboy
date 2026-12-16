@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 
-from watchdog_policy import call, mask, test_scopes
+from watchdog_policy import call
 
 
 FUNCTION = re.compile(r'\bfn\s+(\w+)\s*(?:<[^{};]*?>\s*)?\(')
@@ -72,11 +72,10 @@ def own_iteration(iteration):
     yield iteration[start:]
 
 
-def findings(root: Path):
-    root = root.resolve()
-    for path, spans in sorted(test_scopes(root).items()):
-        source = path.read_text(encoding='utf-8')
-        code = mask(source)
+def findings(inventory):
+    root = inventory.root
+    for path, spans in inventory.scopes.items():
+        source, code = inventory.sources[path]
         relative = path.relative_to(root).as_posix()
         imported = {}
         modules = {"thread": "thread", "time": "time"}
