@@ -309,6 +309,11 @@ enum Command {
         lane: Lane,
         requester: Option<&'static str>,
     },
+    #[cfg(test)]
+    QuietTest {
+        fire: bool,
+        reply: oneshot::Sender<Option<Instant>>,
+    },
     Shutdown,
 }
 
@@ -796,7 +801,17 @@ impl DbWorker {
         path: impl AsRef<Path>,
         owner: Arc<dyn Send + Sync>,
     ) -> Result<Self, StorageError> {
-        Self::open_internal(path, DEFAULT_QUEUE_CAPACITY, Some(owner), None, None, false).await
+        Self::open_internal(
+            path,
+            DEFAULT_QUEUE_CAPACITY,
+            Some(owner),
+            None,
+            None,
+            false,
+            #[cfg(test)]
+            false,
+        )
+        .await
     }
 
     pub(crate) async fn open_owned_reporting(
@@ -813,6 +828,8 @@ impl DbWorker {
             Some(progress),
             Some(startup_diagnostics),
             clean_shutdown,
+            #[cfg(test)]
+            false,
         )
         .await
     }
@@ -822,7 +839,17 @@ impl DbWorker {
         path: impl AsRef<Path>,
         capacity: usize,
     ) -> Result<Self, StorageError> {
-        Self::open_internal(path, capacity, None, None, None, false).await
+        Self::open_internal(
+            path,
+            capacity,
+            None,
+            None,
+            None,
+            false,
+            #[cfg(test)]
+            false,
+        )
+        .await
     }
 
     async fn open_internal(
@@ -832,6 +859,7 @@ impl DbWorker {
         progress: Option<crate::app::startup_stage::DbProgress>,
         startup_diagnostics: Option<crate::diagnostics::Diagnostics>,
         clean_shutdown: bool,
+        #[cfg(test)] manual_quiet: bool,
     ) -> Result<Self, StorageError> {
         if capacity == 0 {
             return Err(StorageError::Configuration(
@@ -857,6 +885,8 @@ impl DbWorker {
         let background_steps = Arc::new(Mutex::new(Vec::new()));
         let diagnostic_clock = DiagnosticClock::default();
         let worker = WorkerState {
+            #[cfg(test)]
+            manual_quiet,
             diagnostic_clock: diagnostic_clock.clone(),
             diagnostics: diagnostics.clone(),
             foreground_waiting: foreground_waiting.clone(),
@@ -1105,6 +1135,27 @@ impl DbWorker {
             Ok(value) => value,
             Err(panic) => std::panic::resume_unwind(panic),
         }
+    }
+
+    #[cfg(test)]
+    async fn open_with_manual_quiet(path: impl AsRef<Path>) -> Result<Self, StorageError> {
+        Self::open_internal(path, DEFAULT_QUEUE_CAPACITY, None, None, None, false, true).await
+    }
+
+    #[cfg(test)]
+    async fn quiet_test(&self, fire: bool) -> Option<Instant> {
+        let lane = self
+            .shared
+            .sender
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .foreground
+            .clone();
+        let (reply, res) = oneshot::channel();
+        lane.send(Command::QuietTest { fire, reply }).await.unwrap();
+        res.await.unwrap()
     }
 
     /// Number of idle checkpoint attempts, including partial or failed attempts.
@@ -1963,36 +2014,12 @@ impl SlowJobLimit {
     }
 }
 
-// This is an idle opportunity throttle, not a periodic worker or durability timer.
+// Wait for a quiet gap and throttle retries without leaving a clean writer armed.
 const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(1);
 
-struct IdleCheckpoint {
-    last_attempt: Instant,
-    checkpointed_changes: u64,
-}
-
-impl IdleCheckpoint {
-    fn new(now: Instant, changes: u64) -> Self {
-        Self {
-            last_attempt: now,
-            checkpointed_changes: changes,
-        }
-    }
-
-    fn due(&self, now: Instant, changes: u64) -> bool {
-        changes != self.checkpointed_changes
-            && now.duration_since(self.last_attempt) >= IDLE_CHECKPOINT_INTERVAL
-    }
-
-    fn attempted(&mut self, now: Instant, changes: u64, complete: bool) {
-        self.last_attempt = now;
-        if complete {
-            self.checkpointed_changes = changes;
-        }
-    }
-}
-
 struct WorkerState {
+    #[cfg(test)]
+    manual_quiet: bool,
     diagnostic_clock: DiagnosticClock,
     diagnostics: Arc<Mutex<Option<crate::diagnostics::Diagnostics>>>,
     foreground_waiting: Arc<AtomicUsize>,
@@ -2017,8 +2044,14 @@ struct LaneReceivers {
     background_open: bool,
     /// The previous job was foreground, so a waiting background job goes next.
     background_turn: bool,
-    /// Blocks only the DB OS thread; no I/O or timer driver is enabled.
+    /// Blocks only the DB OS thread; uses the time driver but not the I/O driver.
     runtime: tokio::runtime::Runtime,
+}
+
+enum WriterWake {
+    Command(Command),
+    Quiet,
+    Closed,
 }
 
 impl LaneReceivers {
@@ -2040,7 +2073,7 @@ impl LaneReceivers {
         }
     }
 
-    fn next(&mut self) -> Option<Command> {
+    fn next(&mut self, quiet_at: Option<Instant>) -> WriterWake {
         loop {
             let order = if self.background_turn {
                 [Lane::Background, Lane::Foreground]
@@ -2049,25 +2082,29 @@ impl LaneReceivers {
             };
             for lane in order {
                 if let Some(command) = self.try_lane(lane) {
-                    return Some(command);
+                    return WriterWake::Command(command);
                 }
             }
             if !self.foreground_open && !self.background_open {
-                return None;
+                return WriterWake::Closed;
             }
             let (foreground_open, background_open) = (self.foreground_open, self.background_open);
             let (foreground, background) = (&mut self.foreground, &mut self.background);
             let woke = self.runtime.block_on(async {
                 tokio::select! {
                     biased;
-                    command = foreground.recv(), if foreground_open => (Lane::Foreground, command),
-                    command = background.recv(), if background_open => (Lane::Background, command),
+                    command = foreground.recv(), if foreground_open => Some((Lane::Foreground, command)),
+                    command = background.recv(), if background_open => Some((Lane::Background, command)),
+                    () = async {
+                        tokio::time::sleep_until(quiet_at.expect("armed quiet deadline").into()).await;
+                    }, if quiet_at.is_some() => None,
                 }
             });
             match woke {
-                (_, Some(command)) => return Some(command),
-                (Lane::Foreground, None) => self.foreground_open = false,
-                (Lane::Background, None) => self.background_open = false,
+                Some((_, Some(command))) => return WriterWake::Command(command),
+                Some((Lane::Foreground, None)) => self.foreground_open = false,
+                Some((Lane::Background, None)) => self.background_open = false,
+                None => return WriterWake::Quiet,
             }
         }
     }
@@ -2080,6 +2117,55 @@ impl LaneReceivers {
         self.foreground.close();
         self.background.close();
     }
+}
+
+fn idle_checkpoint(connection: &Connection, state: &WorkerState) -> bool {
+    use crate::diagnostics::IdleCheckpointOutcome;
+
+    #[cfg(test)]
+    checkpoint_tests::abort_at("before");
+    // PASSIVE never waits on a reader. A partial or failed attempt stays armed.
+    let result = connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
+    });
+    let outcome = match result {
+        Ok((0, frames, copied)) if frames >= 0 && frames == copied => {
+            IdleCheckpointOutcome::Complete
+        }
+        Ok(_) => IdleCheckpointOutcome::Incomplete,
+        Err(_) => IdleCheckpointOutcome::Error,
+    };
+    let complete = outcome == IdleCheckpointOutcome::Complete;
+    #[cfg(test)]
+    if complete {
+        checkpoint_tests::abort_at("after");
+    }
+    if let Some(diagnostics) = state
+        .diagnostics
+        .lock()
+        .expect("diagnostics mutex")
+        .as_ref()
+    {
+        diagnostics.record_idle_checkpoint(outcome);
+    }
+    state.checkpoint_attempts.fetch_add(1, Ordering::SeqCst);
+    complete
+}
+
+fn checkpoint_on_quiet(
+    connection: &Connection,
+    state: &WorkerState,
+    deadline: &mut Option<Instant>,
+    observed: &mut u64,
+) {
+    let started = Instant::now();
+    let complete = idle_checkpoint(connection, state);
+    *observed = connection.total_changes();
+    *deadline = (!complete).then_some(started + IDLE_CHECKPOINT_INTERVAL);
 }
 
 fn run_worker(
@@ -2095,7 +2181,10 @@ fn run_worker(
     ),
 ) -> Result<(), StorageError> {
     let (progress, startup_diagnostics, clean_shutdown) = startup;
-    let runtime = match tokio::runtime::Builder::new_current_thread().build() {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+    {
         Ok(runtime) => runtime,
         Err(error) => {
             let _ = ready.send(Err(StorageError::Worker(error.to_string())));
@@ -2125,10 +2214,26 @@ fn run_worker(
         background_turn: false,
         runtime,
     };
-    let mut checkpoint = IdleCheckpoint::new(Instant::now(), connection.total_changes());
+    let mut observed_changes = connection.total_changes();
+    #[cfg(test)]
+    let auto_quiet = !state.manual_quiet;
+    #[cfg(not(test))]
+    let auto_quiet = true;
+    let mut quiet_at = None;
     let mut budget_limit = SlowJobLimit::new();
     let mut no_progress_limit = SlowJobLimit::new();
-    while let Some(command) = lanes.next() {
+    loop {
+        let command = match lanes.next(quiet_at.filter(|_| auto_quiet)) {
+            WriterWake::Command(command) => command,
+            WriterWake::Closed => break,
+            WriterWake::Quiet => {
+                if !lanes.is_empty() {
+                    continue;
+                }
+                checkpoint_on_quiet(&connection, &state, &mut quiet_at, &mut observed_changes);
+                continue;
+            }
+        };
         match command {
             Command::Run {
                 job,
@@ -2240,28 +2345,31 @@ fn run_worker(
                     }
                 }
             }
+            #[cfg(test)]
+            Command::QuietTest { fire, reply } => {
+                assert!(state.manual_quiet);
+                let before = quiet_at;
+                if fire && before.is_some() {
+                    checkpoint_on_quiet(&connection, &state, &mut quiet_at, &mut observed_changes);
+                }
+                let _ = reply.send(before);
+                continue;
+            }
             Command::Shutdown => {
                 // Admission is already closed; run every admitted job in both
                 // lanes before the final checkpoint and close.
                 lanes.close();
+                quiet_at = None;
                 continue;
             }
         }
-        let now = Instant::now();
         let changes = connection.total_changes();
-        if lanes.is_empty() && checkpoint.due(now, changes) {
-            // PASSIVE never waits for readers. Partial/failed attempts stay dirty
-            // but cannot spin on every job; shutdown still checks real errors.
-            let complete = connection
-                .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
-                    let busy = row.get::<_, i64>(0)?;
-                    let frames = row.get::<_, i64>(1)?;
-                    let checkpointed = row.get::<_, i64>(2)?;
-                    Ok(busy == 0 && frames >= 0 && frames == checkpointed)
-                })
-                .unwrap_or(false);
-            checkpoint.attempted(now, changes, complete);
-            state.checkpoint_attempts.fetch_add(1, Ordering::SeqCst);
+        if changes != observed_changes {
+            observed_changes = changes;
+            quiet_at = Some(Instant::now() + IDLE_CHECKPOINT_INTERVAL);
+        } else if auto_quiet && quiet_at.is_some_and(|deadline| Instant::now() >= deadline) {
+            // A ready command wins, but a read backlog cannot defer an expired deadline.
+            checkpoint_on_quiet(&connection, &state, &mut quiet_at, &mut observed_changes);
         }
     }
     // All accepted commands have completed. Admission is closed, so any producer
@@ -2741,25 +2849,198 @@ fn validate_ledger(connection: &Connection, version: i64) -> Result<(), StorageE
 
 #[cfg(test)]
 mod checkpoint_tests {
-    use super::{IDLE_CHECKPOINT_INTERVAL, IdleCheckpoint};
-    use std::time::Instant;
+    use super::*;
+    use crate::test_watchdog::watchdog;
 
-    #[test]
-    fn idle_checkpoint_requires_activity_and_throttles_partial_or_failed_attempts() {
-        let start = Instant::now();
-        let mut checkpoint = IdleCheckpoint::new(start, 10);
-        let due = start + IDLE_CHECKPOINT_INTERVAL;
-        assert!(!checkpoint.due(due, 10));
-        assert!(!checkpoint.due(due - std::time::Duration::from_nanos(1), 11));
-        assert!(checkpoint.due(due, 11));
-        // Both a blocked reader and an SQLite error leave activity pending.
-        checkpoint.attempted(due, 11, false);
-        assert!(!checkpoint.due(due, 11));
-        let retry = due + IDLE_CHECKPOINT_INTERVAL;
-        assert!(checkpoint.due(retry, 11));
-        checkpoint.attempted(retry, 11, true);
-        assert!(!checkpoint.due(retry + IDLE_CHECKPOINT_INTERVAL, 11));
-        assert!(checkpoint.due(retry + IDLE_CHECKPOINT_INTERVAL, 12));
+    const POINT: &str = "SHELLBOY_TEST_TIMED_CHECKPOINT_ABORT";
+    const DB_PATH: &str = "SHELLBOY_TEST_TIMED_CHECKPOINT_DB";
+    const CHILD: &str = "storage::checkpoint_tests::quiet_checkpoint_child";
+
+    pub(super) fn abort_at(point: &str) {
+        if std::env::var(POINT).as_deref() == Ok(point) {
+            eprintln!("reached timed checkpoint: {point}");
+            std::process::abort();
+        }
+    }
+
+    fn fixture_value(db: &Connection) -> rusqlite::Result<String> {
+        db.query_row(
+            "SELECT value FROM app_meta WHERE key='quiet-checkpoint-test'",
+            [],
+            |row| row.get(0),
+        )
+    }
+
+    #[tokio::test]
+    async fn read_only_idle_jobs_do_not_checkpoint() {
+        let root = tempfile::tempdir().unwrap();
+        let db = DbWorker::open_with_manual_quiet(root.path().join("fixture.db"))
+            .await
+            .unwrap();
+        db.call(|writer| Ok(writer.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))?))
+            .await
+            .unwrap();
+        assert!(db.quiet_test(true).await.is_none());
+        assert_eq!(db.checkpoint_attempts(), 0);
+        db.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pinned_snapshot_leaves_quiet_checkpoint_armed_for_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("fixture.db");
+        let db = DbWorker::open_with_manual_quiet(&path).await.unwrap();
+        db.call(|writer| {
+            assert_eq!(
+                writer.query_row("PRAGMA wal_autocheckpoint", [], |r| r.get::<_, i64>(0))?,
+                1000
+            );
+            writer.execute(
+                "INSERT INTO app_meta VALUES ('quiet-checkpoint-test','old')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        assert_eq!(fixture_value(&reader).unwrap(), "old");
+        db.call(|writer| {
+            writer.execute(
+                "UPDATE app_meta SET value='new' WHERE key='quiet-checkpoint-test'",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(db.quiet_test(true).await.is_some());
+        assert!(db.quiet_test(false).await.is_some());
+        assert_eq!(db.checkpoint_attempts(), 1);
+        reader.close().unwrap();
+        assert!(db.quiet_test(true).await.is_some());
+        assert!(db.quiet_test(false).await.is_none());
+        assert_eq!(db.checkpoint_attempts(), 2);
+        let copy = root.path().join("main-only.db");
+        std::fs::copy(&path, &copy).unwrap();
+        assert_eq!(
+            fixture_value(&Connection::open(copy).unwrap()).unwrap(),
+            "new"
+        );
+        db.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn read_after_write_preserves_deadline_and_checkpoint_reports_completion() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("fixture.db");
+        let logs = root.path().join("logs");
+        let diagnostics =
+            crate::diagnostics::Diagnostics::start(logs.clone(), crate::config::Logging::default());
+        let db = DbWorker::open_with_manual_quiet(path).await.unwrap();
+        db.attach_diagnostics(diagnostics.clone());
+        db.call(|writer| {
+            writer.execute(
+                "INSERT INTO app_meta VALUES ('quiet-checkpoint-test', 'present')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let wrote = db.quiet_test(false).await.expect("write arms deadline");
+        db.call(|writer| Ok(fixture_value(writer)?)).await.unwrap();
+        assert_eq!(db.quiet_test(true).await, Some(wrote));
+        assert!(db.quiet_test(true).await.is_none());
+        db.shutdown().await.unwrap();
+        diagnostics.shutdown().await;
+        let log = std::fs::read_to_string(logs.join("shellboy.log")).unwrap();
+        let outcomes: Vec<_> = log
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["event"] == "db_idle_checkpoint")
+            .map(|row| row["db_idle_checkpoint"]["outcome"].clone())
+            .collect();
+        assert_eq!(outcomes, [serde_json::json!("complete")]);
+    }
+
+    #[tokio::test]
+    async fn quiet_checkpoint_child() {
+        let Some(path) = std::env::var_os(DB_PATH) else {
+            return;
+        };
+        let db = DbWorker::open_with_manual_quiet(PathBuf::from(path))
+            .await
+            .unwrap();
+        db.call(|writer| {
+            assert_eq!(
+                writer.execute(
+                    "UPDATE app_meta SET value='new' WHERE key='quiet-checkpoint-test'",
+                    []
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+        db.quiet_test(true).await;
+        panic!("timed checkpoint did not reach the selected abort point");
+    }
+
+    #[tokio::test]
+    async fn quiet_checkpoint_abort_edges_preserve_committed_rows_on_unclean_reopen() {
+        for (point, on_disk) in [("before", "old"), ("after", "new")] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("fixture.db");
+            let db = DbWorker::open(&path).await.unwrap();
+            db.call(|writer| {
+                writer.execute(
+                    "INSERT INTO app_meta VALUES ('quiet-checkpoint-test', 'old')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+            db.shutdown().await.unwrap();
+
+            let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", CHILD, "--nocapture"])
+                .env(DB_PATH, &path)
+                .env(POINT, point)
+                .kill_on_drop(true);
+            let output = watchdog("process abort at timed checkpoint edge", command.output())
+                .await
+                .unwrap()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success()
+                    && stderr.contains(&format!("reached timed checkpoint: {point}")),
+                "{point}: {}\n{stderr}",
+                output.status
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                assert_eq!(output.status.signal(), Some(libc::SIGABRT));
+            }
+
+            // No writable connection observes the original until the actual
+            // unclean reopen. A copy of only the main file distinguishes WAL
+            // recovery from checkpoint completion at the two crash edges.
+            let copy = root.path().join("main-only.db");
+            std::fs::copy(&path, &copy).unwrap();
+            let disk = Connection::open(&copy).unwrap();
+            assert_eq!(fixture_value(&disk).unwrap(), on_disk, "{point}");
+            let db = DbWorker::open(&path).await.unwrap(); // clean_shutdown=false
+            let value = db.call(|db| Ok(fixture_value(db)?)).await.unwrap();
+            assert_eq!(value, "new", "{point}");
+            db.shutdown().await.unwrap();
+        }
     }
 }
 
