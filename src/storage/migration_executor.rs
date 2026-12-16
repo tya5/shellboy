@@ -505,4 +505,9 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         sql: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0102_thread_divergence_parent_ordinal.sql")),
         foreign_keys: Some(Impact::IndexOnly),
     },
+    Migration {
+        version: 103,
+        sql: include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0103_attachment_ref_path.sql")),
+        foreign_keys: Some(Impact::IndexOnly),
+    },
 ];

@@ -1303,3 +1303,8 @@ CREATE INDEX thread_divergence_parent_ordinal ON thread_divergence(parent_thread
 
 INSERT INTO schema_migration(version,name) VALUES(102,'0102_thread_divergence_parent_ordinal');
 PRAGMA user_version=102;
+
+CREATE INDEX attachment_ref_path ON attachment_ref(absolute_path, id);
+
+INSERT INTO schema_migration(version,name) VALUES(103,'0103_attachment_ref_path');
+PRAGMA user_version=103;
