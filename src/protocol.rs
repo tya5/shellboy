@@ -60,6 +60,7 @@ pub const PROTOCOL_CAPABILITIES: &[&str] = &[
     "events.reasoning_activity",
     "events.thread_summary",
     "events.history_image",
+    "events.outputs_image",
     "events.thread_execution",
     "events.named_request_fence",
     "history.window.placement",
