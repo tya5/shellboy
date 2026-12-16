@@ -259,7 +259,9 @@ fn lookup_reservation(
             })?;
             match (outcome.result, outcome.error) {
                 (Some(value), None) => Ok(RuntimeReservation::Saved(Ok(value))),
-                (None, Some(error)) => Ok(RuntimeReservation::Saved(Err(error))),
+                (None, Some(error)) => {
+                    Ok(RuntimeReservation::Saved(Err(error.with_settled_receipt())))
+                }
                 _ => Err(error(
                     ErrorCode::InvalidState,
                     "saved runtime outcome is inconsistent",
@@ -4671,49 +4673,19 @@ fn saved_operation(
     operation_id: &str,
     fingerprint: &str,
 ) -> Result<Option<MutationResult>> {
-    let saved: Option<(String, Option<String>)> = db
-        .query_row(
-            "SELECT request_hash,result_ref_json FROM operation_receipt WHERE operation_id=?1",
-            [operation_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(sql_error)?;
-    if let Some((saved_hash, body)) = saved {
-        if saved_hash != fingerprint {
-            return Err(error(
-                ErrorCode::OperationConflict,
-                "operation ID was already used with different arguments",
-            ));
-        }
-        let body = body.ok_or_else(|| {
-            error(
-                ErrorCode::InvalidState,
-                "saved operation has no committed result",
-            )
-        })?;
-        if body == super::receipt::EXPIRED_OUTCOME {
-            return Err(super::receipt::expired_error());
-        }
-        let outcome: SavedOutcome = serde_json::from_str(&body).map_err(|_| {
-            error(
-                ErrorCode::InvalidState,
-                "saved operation result is malformed",
-            )
-        })?;
-        return match (outcome.result, outcome.error) {
-            (Some(result), None) => Ok(Some(MutationResult {
-                result,
-                ..MutationResult::default()
-            })),
-            (None, Some(error)) => Err(error.with_settled_receipt()),
-            _ => Err(error(
-                ErrorCode::InvalidState,
-                "saved operation result is inconsistent",
-            )),
-        };
+    match lookup_reservation(db, operation_id, fingerprint).map_err(StorageError::into_api_error)? {
+        None => Ok(None),
+        Some(Err(error)) | Some(Ok(RuntimeReservation::Saved(Err(error)))) => Err(error),
+        Some(Ok(RuntimeReservation::Saved(Ok(result)))) => Ok(Some(MutationResult {
+            result,
+            ..MutationResult::default()
+        })),
+        Some(Ok(RuntimeReservation::Pending)) => Err(error(
+            ErrorCode::InvalidState,
+            "saved operation has no committed result",
+        )),
+        Some(Ok(RuntimeReservation::New(_))) => unreachable!("lookup does not reserve operations"),
     }
-    Ok(None)
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

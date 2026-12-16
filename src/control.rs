@@ -2347,6 +2347,40 @@ mod failure_tests {
     use std::collections::BTreeMap;
 
     #[tokio::test]
+    async fn replaying_scoped_edit_preflight_failure_keeps_owner_running() {
+        let root = tempfile::tempdir().unwrap();
+        let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let operation = owner.operation_epoch.mint();
+        let edit = |id| {
+            control.edit_request(
+                id,
+                "target".into(),
+                "source".into(),
+                "edit".into(),
+                Vec::new(),
+            )
+        };
+        let busy = rusqlite::ffi::SQLITE_BUSY;
+        owner
+            .db
+            .inject_sqlite_error_once("control::Control::edit_ordered_request", busy);
+        let first = edit(operation.clone()).await.unwrap_err();
+        assert_eq!(first.code, ErrorCode::SaveFailed);
+        assert_eq!(first.sqlite_primary_code(), Some(busy));
+
+        let replay = edit(operation).await.unwrap_err();
+        assert_eq!(replay.code, first.code);
+        assert_eq!(replay.message, first.message);
+        let fresh = edit(owner.operation_epoch.mint()).await.unwrap_err();
+        assert_eq!(fresh.code, ErrorCode::ThreadNotFound);
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn sqlite_full_schedule_refresh_and_foreground_rpc_are_scoped() {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
