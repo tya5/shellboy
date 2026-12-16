@@ -653,9 +653,9 @@ fn shutdown_owner_crash_child() {
     let root = PathBuf::from(root);
     let phase = std::env::var("SHELLBOY_SHUTDOWN_CRASH_PHASE").unwrap();
     tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap().block_on(async {
-        crate::test_watchdog::wait_for_condition("parent installs native process containment", async || {
-if !root.join("go").exists() {   None } else { Some(()) }
-}).await.unwrap();
+        let mut gate = [0];
+        std::io::Read::read_exact(&mut std::io::stdin(), &mut gate).unwrap();
+        assert_eq!(gate, [1]);
         let owner=open(&root).await;
         let control=Control::new(&owner, root.clone());
         if phase == "service" {
@@ -721,19 +721,19 @@ if !root.join("go").exists() {   None } else { Some(()) }
             "control-await" | "control-transaction" => {
                 let shutdown=control.shutdown();tokio::pin!(shutdown);
                 assert!(futures_util::poll!(&mut shutdown).is_pending());
-                std::fs::write(root.join("boundary-ready"),&phase).unwrap();
+                println!("shutdown-boundary-ready:{phase}");
                 std::future::pending::<()>().await;
             },
             "after-control" => { test_watchdog::watchdog("Control shutdown",control.shutdown()).await.unwrap().unwrap(); },
             "owner-await" => {
                 let shutdown=owner.shutdown();tokio::pin!(shutdown);
                 assert!(futures_util::poll!(&mut shutdown).is_pending());
-                std::fs::write(root.join("boundary-ready"),&phase).unwrap();
+                println!("shutdown-boundary-ready:{phase}");
                 std::future::pending::<()>().await;
             },
             _=>panic!("unknown crash boundary"),
         }
-        std::fs::write(root.join("boundary-ready"),phase).unwrap();
+        println!("shutdown-boundary-ready:{phase}");
         // Keep the test-only barrier sender alive until the native force-kill.
         let _barrier=barrier;
         std::future::pending::<()>().await;
@@ -807,6 +807,10 @@ fn spawn_shutdown_victim(command: &mut std::process::Command) -> ShutdownVictim 
     }
 }
 
+fn release_contained(victim: &mut ShutdownVictim) {
+    std::io::Write::write_all(&mut victim.child.stdin.take().unwrap(), &[1]).unwrap();
+}
+
 #[tokio::test]
 async fn forced_owner_death_cleans_and_restarts_enabled_service() {
     let root = tempfile::tempdir().unwrap();
@@ -821,9 +825,10 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
         ])
         .env("SHELLBOY_SHUTDOWN_CRASH_ROOT", root.path())
         .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", "service")
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null());
     let mut victim = spawn_shutdown_victim(&mut command);
-    std::fs::write(root.path().join("go"), "").unwrap();
+    release_contained(&mut victim);
     async fn pid(root: &Path, index: usize) -> u32 {
         test_watchdog::wait_for_condition("service native pid", async || {
             if let Some(pid) = std::fs::read_to_string(root.join("service-pids"))
@@ -928,8 +933,8 @@ async fn forced_shutdown_boundaries_preserve_facts_and_recover_without_duplicate
             ])
             .env("SHELLBOY_SHUTDOWN_CRASH_ROOT", root.path())
             .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", phase)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit());
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("SHELLBOY_") {
@@ -940,22 +945,23 @@ async fn forced_shutdown_boundaries_preserve_facts_and_recover_without_duplicate
             .env("SHELLBOY_SHUTDOWN_CRASH_ROOT", root.path())
             .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", phase);
         let mut victim = spawn_shutdown_victim(&mut command);
-        std::fs::write(root.path().join("go"), b"contained").unwrap();
-        crate::test_watchdog::wait_for_condition(
+        release_contained(&mut victim);
+        let stdout = victim.child.stdout.take().unwrap();
+        let frame = format!("shutdown-boundary-ready:{phase}");
+        test_watchdog::watchdog(
             "child reaches named persisted shutdown boundary",
-            async || {
-                if !root.path().join("boundary-ready").exists() {
-                    assert!(
-                        victim.child.try_wait().unwrap().is_none(),
-                        "child exited at {phase}"
-                    );
-                    None
-                } else {
-                    Some(())
-                }
-            },
+            tokio::task::spawn_blocking(move || {
+                use std::io::BufRead;
+                assert!(
+                    std::io::BufReader::new(stdout)
+                        .lines()
+                        .any(|line| line.unwrap() == frame),
+                    "child exited before {frame}"
+                );
+            }),
         )
         .await
+        .unwrap()
         .unwrap();
         let before = {
             let db = rusqlite::Connection::open_with_flags(
