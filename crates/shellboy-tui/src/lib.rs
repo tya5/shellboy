@@ -26,6 +26,7 @@ pub mod history_extent;
 pub mod host;
 #[path = "ui/i18n.rs"]
 pub mod i18n;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(any(unix, test))]
 mod input_decoder;
 pub mod input_recall;
