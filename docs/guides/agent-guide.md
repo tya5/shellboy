@@ -401,15 +401,16 @@ waits for nor stops it. See [Delegation](delegation.md).
 Replies use CommonMark, including GFM tables. Raw HTML is shown as text, not
 rendered as markup.
 
-When a reply produces or updates a file, include a Markdown link to it, such
-as `[Open report](./report.md)`, so the person can open it with one click in a
-client that supports file links.
+Link each file you create or change with a relative Markdown link, such as
+`[Open report](./report.md)`, so the person can open it with one click in a
+client that supports file links. Show images inline as well: after writing a
+chart, include `![Chart description](./chart.png)`. See [Thread artifacts](#thread-artifacts)
+for the separate registration rule.
 
-To show a generated chart or screenshot, write the image file first, then
-include it with `![Chart description](./chart.png)`. Clients that can read
-local images through the owner can display them inline. Relative paths resolve
-against the Thread's working directory for the reply. If the image cannot be
-shown, the client may show its path or an unavailable indicator instead.
+Clients with local file access can display supported images inline. Relative
+paths resolve against the Thread's working directory for the reply. If the
+image cannot be shown, the client may show its path or an unavailable indicator
+instead.
 External `https://` images are shown only if the person's external-images
 setting allows them.
 
