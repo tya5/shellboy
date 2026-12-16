@@ -56,28 +56,24 @@ async fn luna_discovers_bundled_guides_and_observes_its_background_shell() {
             connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
         })).await;
         let thread_id = thread["thread_id"].as_str().unwrap().to_owned();
-        request(&control, Command::MessageSend(MessageSendArgs { max_model_requests: None, human: false, resume_recovery: false,
+        let accepted = request(&control, Command::MessageSend(MessageSendArgs { max_model_requests: None, human: false, resume_recovery: false,
 sender_label: None,
 deliver: Deliver::Next,
             thread_id: Some(thread_id.clone()),
-            text: "操作に不慣れなので、まず利用可能な操作ガイドで背景shellの手順を確認してから実行して。shell toolで command='sleep 2; printf SHELLBOY_DOCS_DISCOVERY_V1' をbackground:trueで直接起動し、その実行の出力だけを後続のshell get/readで確認して結果を報告してください。リポジトリはありません。続いて子エージェントを一つ作り、SHELLBOY_DOCS_CHILD_V1 とだけ回答するよう依頼し、回答原文を取得して報告してください。親自身への会話送信は不要です。".into(),
+            text: "操作に不慣れなので、まず利用可能な操作ガイドで背景shellの手順を確認してから実行して。shell toolで command='printf SHELLBOY_DOCS_DISCOVERY_V1' をbackground:trueで直接起動し、その実行の出力だけを後続のshell get/readで確認して結果を報告してください。リポジトリはありません。続いて子エージェントを一つ作り、SHELLBOY_DOCS_CHILD_V1 とだけ回答するよう依頼し、回答原文を取得して報告してください。親自身への会話送信は不要です。".into(),
         })).await;
-        crate::test_watchdog::wait_for_condition("docs discovery Turn and Runs settled", async || {
-            let target = thread_id.clone();
-            let observed = control.store.database.call(move |db| {
-                use rusqlite::OptionalExtension;
-                Ok(db.query_row(
-                    "SELECT state, NOT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping')) FROM turn WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1",
-                    [target], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
-                ).optional()?)
-            }).await;
-            match observed {
-                Ok(Some((state, true))) if state == "completed" => Some(Ok(())),
-                Ok(Some((state, _))) if matches!(state.as_str(), "recovery_wait" | "stopped") => Some(Err(format!("model turn ended in {state}"))),
-                Err(error) => Some(Err(error.to_string())),
-                _ => None,
+        for (condition, expected) in [
+            (WaitCondition::TurnCompleted { turn_id: accepted["turn_id"].as_str().unwrap().into() }, "completed"),
+            (WaitCondition::RunEnded { run_id: accepted["run_id"].as_str().unwrap().into() }, "completed"),
+        ] {
+            let result = request(&control, Command::Wait(WaitArgs {
+                conditions: vec![condition], settlement_cursor: None,
+                timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+            })).await;
+            if result["status"] != "satisfied" || result["snapshot"]["conditions"][0]["state"] != expected {
+                return Err(format!("discovery did not complete: {result}"));
             }
-        }).await.map_err(|_| "discovery timed out".to_owned())??;
+        }
         let target = thread_id;
         let commands = control.store.database.call(move |db| {
             Ok(db.prepare("SELECT c.arguments_json FROM tool_call c JOIN tool_group g ON g.id=c.group_id JOIN turn t ON t.id=g.turn_id WHERE t.thread_id=?1 ORDER BY c.rowid")?
@@ -94,7 +90,7 @@ deliver: Deliver::Next,
             return Err("model did not read its execution".into());
         }
         let evidence = control.store.database.call(|db| {
-            let origin: String = db.query_row("SELECT id FROM shell_execution WHERE json_extract(shell_json,'$.command')='sleep 2; printf SHELLBOY_DOCS_DISCOVERY_V1'", [], |r|r.get(0))?;
+            let origin: String = db.query_row("SELECT id FROM shell_execution WHERE json_extract(shell_json,'$.command')='printf SHELLBOY_DOCS_DISCOVERY_V1'", [], |r|r.get(0))?;
             let original = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 ORDER BY sequence")?.query_map([&origin], |r|r.get::<_,Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?.concat();
             let readers = db.prepare("SELECT id FROM shell_execution WHERE instr(json_extract(shell_json,'$.command'),'shell read')>0 AND instr(json_extract(shell_json,'$.command'),?1)>0")?.query_map([&origin], |r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             let mut read_exact = false;

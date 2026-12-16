@@ -18,16 +18,23 @@ async fn request(control: &Arc<Control>, command: Command) -> Value {
     assert!(response.ok, "{:?}", response.error);
     response.result.unwrap()
 }
-async fn completed(control: &Control, thread: &str) {
-    let thread = thread.to_owned();
-    crate::test_watchdog::wait_for_condition("attachment proxy Turn completed", async || {
-        let target = thread.clone();
-        let state = control.store.database.call(move |db| {
-            Ok(db.query_row("SELECT state,recovery_reason_json FROM turn WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 1", [target], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?)
-        }).await.unwrap();
-        assert_ne!(state.0, "recovery_wait", "{:?}", state.1);
-        (state.0 == "completed").then_some(())
-    }).await.unwrap();
+async fn completed(control: &Arc<Control>, accepted: &Value) {
+    let result = request(
+        control,
+        Command::Wait(WaitArgs {
+            conditions: vec![WaitCondition::TurnCompleted {
+                turn_id: accepted["turn_id"].as_str().unwrap().into(),
+            }],
+            timeout_ms: crate::test_watchdog::WATCHDOG.as_millis() as u64,
+            settlement_cursor: None,
+        }),
+    )
+    .await;
+    assert_eq!(result["status"], "satisfied", "{result}");
+    assert_eq!(
+        result["snapshot"]["conditions"][0]["state"], "completed",
+        "{result}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -53,8 +60,8 @@ async fn historical_image_replays_at_its_source_with_local_luna() {
         vec![AttachmentInput{path:file,kind:AttachmentKind::Image}],
     ).await.unwrap();
     let thread = accepted["thread_id"].as_str().unwrap();
-    completed(&control, thread).await;
-    request(
+    completed(&control, &accepted).await;
+    let accepted = request(
         &control,
         Command::MessageSend(MessageSendArgs {
             max_model_requests: None,
@@ -69,7 +76,7 @@ async fn historical_image_replays_at_its_source_with_local_luna() {
         }),
     )
     .await;
-    completed(&control, thread).await;
+    completed(&control, &accepted).await;
     let thread = thread.to_owned();
     control.store.database.call(move|db| {
         let rows=db.prepare("SELECT a.input_manifest_json FROM model_attempt a JOIN turn u ON u.id=a.turn_id WHERE u.thread_id=?1 AND a.state='completed' ORDER BY a.rowid")?.query_map([thread],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
