@@ -113,6 +113,7 @@ async fn raw_parts(fixture: &Fixture) -> i64 {
     fixture.db.call(|db|Ok(db.query_row("SELECT count(*) FROM app_meta WHERE key LIKE 'summary.part.%' AND json_extract(value,'$.raw_response.status')='completed'",[],|row|row.get(0))?)).await.unwrap()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn omitted_middle_summary_uses_original_data_and_retains_prefix_suffix_and_provenance() {
     let (fixture, mut requests, _release, server) = configured_fixture(1, false).await;
@@ -162,6 +163,7 @@ async fn omitted_middle_summary_uses_original_data_and_retains_prefix_suffix_and
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn partial_hidden_summary_is_rejected_with_boundary_candidates_without_http() {
     let fixture = Fixture::new().await;
@@ -201,6 +203,7 @@ async fn partial_hidden_summary_is_rejected_with_boundary_candidates_without_htt
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn hidden_summary_marker_revision_change_rejects_adoption_and_keeps_the_original_path() {
     let (fixture, mut requests, release, server) = configured_fixture(1, true).await;
@@ -254,6 +257,7 @@ async fn hidden_summary_marker_revision_change_rejects_adoption_and_keeps_the_or
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn hidden_summary_late_outside_r_append_is_preserved_during_adoption() {
     let (fixture, mut requests, release, server) = configured_fixture(1, true).await;
@@ -285,6 +289,7 @@ async fn hidden_summary_late_outside_r_append_is_preserved_during_adoption() {
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn explicit_tool_span_summary_sends_complete_groups_in_one_request() {
     let (fixture, mut requests, _release, server) = configured_fixture(1, false).await;
@@ -341,6 +346,7 @@ async fn explicit_tool_span_summary_sends_complete_groups_in_one_request() {
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn restore_rebases_unrelated_selection_and_turn_changes_without_overwriting_sources() {
     let fixture = Fixture::new().await;
@@ -488,6 +494,7 @@ async fn saved_context_trim_marker(fixture: &Fixture, marker: &str) -> (String, 
         .await
         .unwrap()
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn context_trim_large_marker_range_summarizes_short_notice_and_preserves_originals() {
     crate::test_watchdog::watchdog("large context trim marker summary", async {
@@ -573,6 +580,7 @@ async fn context_trim_large_marker_range_summarizes_short_notice_and_preserves_o
     .await
     .unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn context_trim_summary_projection_does_not_change_exact_restore_or_marker_payload() {
     crate::test_watchdog::watchdog("context trim exact restore after render", async {

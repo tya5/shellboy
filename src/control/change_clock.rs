@@ -533,6 +533,7 @@ impl ChangeClock {
     pub(super) fn new(wakes: Wakes) -> Self {
         Self::with_registry(MAX_CHANGE_THREADS, wakes)
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn with_capacity(cap: usize) -> Self {
         Self::with_registry(cap, Wakes::default())
@@ -638,6 +639,7 @@ impl ChangeClock {
     pub(super) fn record_change(&self, thread_id: &str, recovery: bool) {
         self.record_thread_change(thread_id, recovery, None, false, true, None);
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn record_shell_placement(&self, thread_id: &str, execution_id: &str) {
         self.record_thread_change(thread_id, false, Some(execution_id), true, true, None);
@@ -655,6 +657,7 @@ impl ChangeClock {
         self.record_with_history(threads, project, None, None, None, |_| None, None);
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn record_committed_named<'a>(
         &self,
@@ -1366,6 +1369,7 @@ impl ChangeClock {
             0,
         );
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn reserve_reply(
         &self,
@@ -1423,6 +1427,7 @@ impl ChangeClock {
         }
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn reserved_reply(&self, thread: &str, attempt: &str) -> Option<String> {
         let inner = self.lock();
@@ -1686,6 +1691,7 @@ impl ChangeClock {
         Some(reply)
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn retire_turn_reply(&self, thread: &str, turn: &str) {
         self.retire_replies(|id, permit| id == thread && permit.turn == turn);
@@ -1782,6 +1788,7 @@ impl ChangeClock {
         self.wakes
             .publish([Key::Reasoning(Some(thread.into())), Key::Reasoning(None)]);
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn settle_reply(
         &self,
@@ -1793,6 +1800,7 @@ impl ChangeClock {
         self.finish_reply(thread, attempt, outcome, output_limit, None, true);
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn record_attempt_end(
         &self,
@@ -1804,6 +1812,7 @@ impl ChangeClock {
         self.push_attempt_end(thread, attempt, outcome, output_limit, None);
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn push_attempt_end(
         &self,
@@ -1974,6 +1983,7 @@ impl ChangeClock {
         drop(inner);
         self.record(thread);
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn live_text_guard<'a>(
         &'a self,
@@ -1984,6 +1994,7 @@ impl ChangeClock {
         self.admit_live(thread, attempt, &guard.token, &guard.alive, None, None);
         guard
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn record_text(
         &self,
@@ -2166,6 +2177,7 @@ impl ChangeClock {
         (inner.seq, text, activity)
     }
     /// `None` when `after` is ahead of the clock (a forged or corrupt cursor).
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn poll(
         &self,
@@ -2574,6 +2586,7 @@ impl Inner {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 impl ChangeClock {
     pub(crate) fn standalone() -> std::sync::Arc<Self> {
@@ -3050,6 +3063,7 @@ impl Inner {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3502,6 +3516,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies exact samples to the receive-age observation without using speed as a success criterion"
+    )]
     fn receive_age_tracks_keepalives_without_text_or_retired_attempts() {
         let clock = ChangeClock::new(Wakes::default());
         let first = clock.live_text_guard("selected", "first");
@@ -3530,6 +3549,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies exact samples to the receive-age observation without using speed as a success criterion"
+    )]
     fn receive_only_item_requires_open_intake_even_with_a_reply_permit() {
         let clock = ChangeClock::new(Wakes::default());
         clock.reserve_reply("thread", "run", "turn", "attempt", "reply".into());
@@ -3542,6 +3566,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies exact samples to the receive-age observation without using speed as a success criterion"
+    )]
     fn retained_text_keeps_its_receive_age_after_intake_closes() {
         let clock = ChangeClock::new(Wakes::default());
         clock.reserve_reply("thread", "run", "turn", "attempt", "reply".into());
@@ -4093,6 +4122,11 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies exact samples to the receive-age observation without using speed as a success criterion"
+    )]
     async fn events_wait_samples_receive_age_without_completing_for_bytes_alone() {
         use crate::protocol::{Command, EventsWaitArgs, Request};
         let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
@@ -4349,6 +4383,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod admission_fence_tests {
     use super::*;

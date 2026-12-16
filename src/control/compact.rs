@@ -343,6 +343,7 @@ pub(super) async fn argument_free_compact(
     Ok(summary)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

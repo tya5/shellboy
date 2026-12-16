@@ -638,6 +638,7 @@ fn exact_filtered_hits(
     Ok(hits)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod pick_nodes_tests {
     use super::*;

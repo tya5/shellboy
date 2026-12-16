@@ -20,6 +20,7 @@ pub(crate) async fn work<T: Send + 'static>(
     .map_err(|_| ApiError::new(ErrorCode::IoFailed, "Presentation worker failed"))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use shellboy_tui::history_node::UiNode;

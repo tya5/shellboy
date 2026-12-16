@@ -80,6 +80,7 @@ mod tests {
         }
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test]
     async fn native_display_hydrates_the_exact_window_until_selection_changes() {
         use crate::{app::DataOwner, control::Control, ipc::LocalServer};
@@ -196,6 +197,7 @@ mod tests {
 
     /// Screen parity: every saved node kind the conversation shows projects to the
     /// same UI node from the owner's positioned extent as from its saved payload.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test]
     async fn native_display_projects_the_same_ui_nodes_as_saved_payloads() {
         use crate::{app::DataOwner, control::Control, ipc::LocalServer};
@@ -364,6 +366,7 @@ mod tests {
 
     /// The selected window's owner facts annotate the same saved tool, notice,
     /// recovery and usage rows as the frontend's former transaction readers.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test]
     async fn native_window_facts_annotate_like_saved_source_readers() {
         use crate::{app::DataOwner, control::Control, ipc::LocalServer};
@@ -666,6 +669,7 @@ mod refresh_observation {
         tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,path_admission)VALUES(?1,?1,'{\"kind\":\"external_cli\",\"label\":\"human\"}','t',?1,'r','u',?2,?1,?3)",rusqlite::params![id,if admitted {"applied"}else{"held"},if admitted {"admitted"}else{"unadmitted"}])?;
         Ok(())
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn native_window_facts_keep_the_selected_transaction_snapshot() {
         let root = tempfile::tempdir().unwrap();
@@ -767,6 +771,7 @@ mod refresh_observation {
         owner.shutdown().await.unwrap();
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn native_window_observation_does_not_require_writer_admission() {
         let root = tempfile::tempdir().unwrap();

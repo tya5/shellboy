@@ -2,6 +2,7 @@
 use super::*;
 use crate::{app::DataOwner, control::Control, protocol::*};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn accepted_user_message_fences_new_owner_scope_without_revising_selection() {
     for scope in ["new_run", "new_turn", "same_turn"] {

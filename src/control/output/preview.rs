@@ -1,14 +1,17 @@
 //! Bounded, indexed retained-output suffixes for previews and shell.read.
 use super::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod live;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PreviewLimits {
     pub bytes: usize,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[derive(Clone, Debug)]
 pub(crate) struct PreviewPage {
@@ -96,6 +99,7 @@ fn suffix_fragments(
     Ok((pieces, start))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn suffix(
     db: &Connection,
@@ -264,6 +268,7 @@ fn boundary_cut(bytes: &[u8], start: usize, encoding: &'static Encoding) -> (usi
     }
     (cut, uncertain)
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn decode(bytes: &[u8], start: usize, encoding: &'static Encoding) -> (String, bool, bool) {
     let (cut, uncertain) = boundary_cut(bytes, start, encoding);
@@ -272,6 +277,7 @@ fn decode(bytes: &[u8], start: usize, encoding: &'static Encoding) -> (String, b
 }
 
 /// Own one finite snapshot. The caller opens this connection read-only/query_only.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn preview_tail(
     db: &Connection,
@@ -308,6 +314,7 @@ pub(crate) fn preview_tail(
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

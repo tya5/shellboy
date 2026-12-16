@@ -35,6 +35,7 @@ impl SummaryUsage {
             field.add(value.map(u128::from), u64::from(value.is_none()));
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn begin(&mut self) {
         self.requests += 1;
@@ -43,6 +44,7 @@ impl SummaryUsage {
         }
     }
     /// Resolve the latest pending request. `None` keeps all four values unknown.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn observe(&mut self, usage: Option<StandardUsage>) {
         let Some(usage) = usage else { return };
@@ -119,6 +121,7 @@ pub(super) fn annotate(mut error: ApiError, usage: &SummaryUsage) -> ApiError {
     error
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +160,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod failure_projection_tests {
     use super::*;

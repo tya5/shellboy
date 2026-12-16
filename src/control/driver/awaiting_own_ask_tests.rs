@@ -297,6 +297,7 @@ impl Fixture {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn ask_back_keeps_duty_open_and_the_answering_run_owes_it_once() {
     // A Thread ask back and a named ask (the `--to NAME` leader flow) both block.
@@ -441,6 +442,7 @@ async fn ask_back_keeps_duty_open_and_the_answering_run_owes_it_once() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cancelled_own_ask_reowes_the_duty_to_the_run_that_receives_the_outcome() {
     let f = fixture(&["worker", "helper"]).await;
@@ -496,6 +498,7 @@ async fn cancelled_own_ask_reowes_the_duty_to_the_run_that_receives_the_outcome(
     f.shutdown().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn older_ask_and_pre_upgrade_duty_are_never_blocked() {
     let f = fixture(&["older", "upgraded", "helper"]).await;
@@ -554,6 +557,7 @@ async fn older_ask_and_pre_upgrade_duty_are_never_blocked() {
     f.shutdown().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn held_answer_or_outcome_across_stop_is_owned_by_the_run_that_admits_it() {
     // Held answer and untargeted outcome arrive while Stop is in progress; the
@@ -638,6 +642,7 @@ async fn held_answer_or_outcome_across_stop_is_owned_by_the_run_that_admits_it()
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn interruption_after_outcome_admission_retires_the_notice_and_keeps_the_owner() {
     let f = fixture(&["worker", "helper"]).await;

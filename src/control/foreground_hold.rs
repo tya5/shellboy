@@ -95,6 +95,7 @@ pub(crate) fn commit(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn crash_at(transition: Transition, boundary: &str) {
     let verb = match transition {
@@ -111,6 +112,7 @@ fn crash_at(transition: Transition, boundary: &str) {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::super::model_fixture::{fixture_in, incoming, rpc, start};

@@ -186,6 +186,7 @@ fn assert_trigger_evidence(trigger: &Value) {
     assert_eq!(trigger["auto_at_tokens"], Scenario::THRESHOLD);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn context_limit_waits_for_the_same_proactive_job_without_a_second_summary_post() {
     crate::test_watchdog::watchdog("context-limit joins the active proactive job", async {
@@ -256,6 +257,7 @@ async fn context_limit_waits_for_the_same_proactive_job_without_a_second_summary
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn completed_background_summary_releases_inactive_thread_slot() {
     let mut fx = prepare_held_summary(Scenario::ClosedSummary).await;
@@ -300,6 +302,7 @@ async fn completed_background_summary_releases_inactive_thread_slot() {
     fx.server.abort();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn proactive_background_summary_survives_next_turn_and_adopts_at_current_boundary() {
     let mut retained_fx: Option<DriverLifecycleFixture> = None;
@@ -635,6 +638,7 @@ async fn proactive_background_summary_survives_next_turn_and_adopts_at_current_b
     result.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deleting_a_naturally_idle_thread_cancels_and_joins_its_retained_summary() {
     crate::test_watchdog::watchdog("ThreadDelete drains the retained proactive job", async {
@@ -757,6 +761,7 @@ async fn deleting_a_naturally_idle_thread_cancels_and_joins_its_retained_summary
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spill_off_skips_automatic_spill_stages_and_adopts_summary() {
     for scenario in [Scenario::ClosedSummary, Scenario::ActiveSummary] {
@@ -1994,6 +1999,7 @@ impl CandidateMutation {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn direct_active_candidate_mutations_preserve_r_and_source_provenance() {
     for mutation in CandidateMutation::ALL {
@@ -2195,6 +2201,7 @@ async fn direct_active_candidate_mutation(mutation: CandidateMutation) {
 }
 
 /// #303 §6.3: growth changes the active range identity, not the live Turn.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn proactive_growing_active_range_permits_one_summary_per_new_report() {
     use crate::control::compaction_test_fixture::{
@@ -2340,6 +2347,7 @@ async fn proactive_growing_active_range_permits_one_summary_per_new_report() {
 /// Built from committed DB state; the integration counterpart
 /// (tests/runtime_features.rs `proactive_summary_failure_stale_report_is_no_target`)
 /// cannot force the Driver to reach this attempt.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn stale_report_after_finish_reset_runs_a_no_target_attempt() {
     use crate::control::compaction_test_fixture::{
@@ -2447,6 +2455,7 @@ async fn stale_report_after_finish_reset_runs_a_no_target_attempt() {
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn proactive_postcommit_storage_boundaries() {
     crate::test_watchdog::watchdog(
@@ -3732,6 +3741,7 @@ async fn proxy() -> (
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn completed_trigger_outside_context_changes_do_not_veto_current_r_adoption() {
     for change in [

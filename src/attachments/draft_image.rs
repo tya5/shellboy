@@ -262,12 +262,18 @@ impl AttachmentService {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::protocol::{AttachmentKind, Command};
 
     #[tokio::test(start_paused = true)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Sets the upload idle boundary on the paused Tokio clock"
+    )]
     async fn native_draft_image_disposes_abandoned_upload_at_idle_deadline() {
         let start = Instant::now();
         let deadline = start + Duration::from_secs(1);

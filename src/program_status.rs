@@ -1,6 +1,8 @@
 //! Core identity and configuration for OSC7501 status.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_protocol::activity::ActivityPhase;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use {
     base64::{Engine, engine::general_purpose::STANDARD},
@@ -18,6 +20,7 @@ pub fn thread_id(id: &str) -> String {
     format!("thread/{short}")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +148,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod setting_tests {
     #[test]

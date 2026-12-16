@@ -95,6 +95,7 @@ fn prepare_excerpt(parts: Vec<String>) -> String {
     let text = parts.join("\n").chars().take(512).collect::<String>();
     crate::plain_text::sanitize_plain(&text, 0).0
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn excerpt(db: &Connection, node: &str) -> Result<String> {
     excerpt_parts(db, node).map(prepare_excerpt)
@@ -217,6 +218,7 @@ pub(crate) fn last_input(db: &Connection, thread: &str) -> Result<Option<Value>>
         .map(|raw| prepare_message(raw, "last_input", &mut Vec::new())))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

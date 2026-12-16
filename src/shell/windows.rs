@@ -788,6 +788,7 @@ impl ShellSupervisor {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod environment_tests {
     use super::*;
@@ -817,6 +818,7 @@ mod environment_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn windows_stop_distinguishes_job_cleanup_from_root_exit_code() {

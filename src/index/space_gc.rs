@@ -37,6 +37,7 @@ fn removal_blocker(db: &Connection, id: &str) -> Result<Option<&'static str>, St
 }
 
 /// Compatibility for callers collecting one bounded unit. Production maintenance owns the cursor.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn collect_inactive_spaces(db: &mut Connection) -> Result<u64, StorageError> {
     let mut after = String::new();
@@ -264,6 +265,7 @@ impl IndexService {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,6 +356,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod decision_bounds_tests {
     use super::*;

@@ -123,6 +123,7 @@ fn io_error(error: io::Error) -> ApiError {
     ApiError::new(ErrorCode::IoFailed, error.to_string())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

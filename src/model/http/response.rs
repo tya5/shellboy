@@ -878,6 +878,7 @@ pub(super) fn parse_retry_after(value: &str) -> Option<std::time::Duration> {
     crate::model::usage_limit::parse_retry_after(value, chrono::Utc::now()).map(|(delay, _)| delay)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod admission_tests {
     use super::*;

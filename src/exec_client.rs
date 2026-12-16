@@ -722,6 +722,7 @@ fn impossible_reply_wait() -> Failure {
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod reply_mode_tests {
     use super::*;
@@ -933,10 +934,16 @@ pub async fn execute(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod diagnostic_id_tests {
     use super::*;
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Samples the paused clock for the handshake stage deadline"
+    )]
     async fn a_stage_that_never_reaches_the_handshake_reports_no_stale_ids() {
         let mut session = Session {
             client: &ipc::Client::published(PathBuf::new()),
@@ -963,6 +970,7 @@ mod diagnostic_id_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod owner_version_tests {
     use super::*;

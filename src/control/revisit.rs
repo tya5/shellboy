@@ -122,6 +122,7 @@ pub(super) fn hand_off_tx(
 
 /// Saved receipts as Revisit leaves them: `delivered` completion deliveries to
 /// `run`, plus one waiting message when `pending`.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn seed_fixture(
     db: &Connection,

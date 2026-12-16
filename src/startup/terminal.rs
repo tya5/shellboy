@@ -3,15 +3,20 @@ use crate::protocol::{ApiError, ErrorCode};
 use crate::shared::startup::UiLanguage;
 use crate::tui_terminal::TerminalSession;
 use crossterm::event::Event;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use ratatui::Frame;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_protocol::startup::StartupStage;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::i18n;
 use shellboy_tui::startup_paint;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use startup_paint::stage_text;
 use std::{
@@ -61,6 +66,7 @@ impl Screen {
         }
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn draw(frame: &mut Frame<'_>, screen: &Screen, stage: StartupStage, tick: usize) {
     startup_paint::draw(frame, screen.paint(), stage, tick, paint_palette);
@@ -189,6 +195,7 @@ pub fn forced_exit_notice() -> &'static str {
     "Forced exit: conversation saving and owned process cleanup may be incomplete. Restart to inspect interrupted work."
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,6 +559,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stderr_review_tests {
     use super::*;

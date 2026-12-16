@@ -29,6 +29,7 @@ mod unix_lifeline;
 #[cfg(unix)]
 use unix_group::{cleanup_group, signal_group};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, any(unix, windows)))]
 mod handler_tests;
 mod io_session;
@@ -404,6 +405,7 @@ impl ShellSupervisor {
             descriptor_fixture: Arc::new(StdMutex::new(None)),
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(all(unix, test))]
     pub(crate) fn set_descriptor_fixture(&self, used: Option<descriptor_budget::DescriptorUse>) {
         *self.descriptor_fixture.lock().unwrap() = used;
@@ -1312,6 +1314,7 @@ pub fn encode_input(text: &str, label: &str, limit: u64) -> Result<Vec<u8>, ApiE
     Ok(bytes)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod output_failure_tests {
     use super::*;
@@ -1319,6 +1322,11 @@ mod output_failure_tests {
 
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the paused clock deadlines for shell reap and the saved exit result"
+    )]
     async fn unix_reap_deadline_does_not_replace_a_known_shell_exit() {
         use std::os::unix::process::ExitStatusExt;
 
@@ -1390,6 +1398,11 @@ mod output_failure_tests {
 
     #[cfg(unix)]
     #[tokio::test(start_paused = true)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the paused clock deadlines for shell reap and the saved exit result"
+    )]
     async fn unix_guardian_reap_timeout_preserves_known_exit() {
         use std::os::unix::process::ExitStatusExt;
 
@@ -1534,6 +1547,7 @@ mod output_failure_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod stdin_fact_ack_tests {
     use super::*;
@@ -1859,6 +1873,7 @@ mod stdin_fact_ack_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod next_action_tests {
     use super::*;

@@ -16,6 +16,7 @@ pub(crate) fn finish_sha256_hex(hash: Sha256) -> String {
     hex
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

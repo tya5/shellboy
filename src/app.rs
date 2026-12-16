@@ -3,6 +3,7 @@ mod boot_identity;
 pub(crate) mod launch;
 pub(crate) mod lock_holder;
 mod retired_config;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod startup_crash_tests;
 pub mod startup_stage;
@@ -534,6 +535,7 @@ pub(crate) fn startup_failure(stage: StartupStage, mut error: ApiError) -> ApiEr
     error
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn startup_failure_reports_stage_and_one_action() {
     use StartupStage::*;
@@ -1043,6 +1045,7 @@ fn spawn_endpoint_publication(
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[tokio::test]
 async fn endpoint_temps_clear_waits_for_detached_publication_writer() {
@@ -1082,6 +1085,7 @@ async fn endpoint_temps_clear_waits_for_detached_publication_writer() {
     assert!(data.join("endpoint.json").is_file());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod startup_range_tests {
     use super::*;
@@ -1146,6 +1150,7 @@ mod startup_range_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod owner_lock_tests {
     use super::*;
@@ -1328,6 +1333,7 @@ mod owner_lock_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod integrity_marker_tests {
     use super::*;
@@ -1362,6 +1368,7 @@ mod integrity_marker_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, windows))]
 mod windows_owner_tests {
     use super::*;

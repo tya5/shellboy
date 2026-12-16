@@ -39,6 +39,7 @@ fn request(db: &rusqlite::Connection, id: &str, turn: &str, text: &str, at: &str
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn requests_bind_same_turn_and_classification_does_not_claim_missing_success() {
     let db = fixture();
@@ -119,6 +120,7 @@ fn requests_bind_same_turn_and_classification_does_not_claim_missing_success() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn sql_bounds_projection_and_pages_without_materializing_full_body() {
     let db = fixture();
@@ -173,6 +175,7 @@ fn page(
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn capped_receipt_prefix_keeps_proven_request_and_marks_only_unresolved_turn() {
     let db = fixture();
@@ -221,6 +224,7 @@ fn capped_receipt_prefix_keeps_proven_request_and_marks_only_unresolved_turn() {
     assert!(b.request.is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn empty_coverage_has_a_continuation_before_the_first_match() {
     let db = fixture();
@@ -249,6 +253,7 @@ fn empty_coverage_has_a_continuation_before_the_first_match() {
     assert!(second.next_cursor.is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn paid_channels_choose_one_source_and_never_show_tool_or_encrypted_metadata() {
     let payload = json!({"partial_reasoning":"考え","partial_text":"回答","raw_response":{"output":[{"type":"message","content":[{"type":"output_text","text":"回答"}]},{"type":"function_call","arguments":"PRIVATE_TOOL"},{"type":"reasoning","encrypted_content":"PRIVATE_OPAQUE","summary":[{"type":"summary_text","text":"考え"}]}]}});
@@ -288,6 +293,7 @@ fn paid_channels_choose_one_source_and_never_show_tool_or_encrypted_metadata() {
 
     assert_eq!(body(&json!({"completed_items":{"10":{"type":"message","content":[{"type":"refusal","refusal":"後"}]},"2":{"type":"message","content":[{"type":"output_text","text":"先"}]}}})).0,"先\n後");
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn empty_receipts_and_structural_differences_do_not_invent_or_duplicate_body() {
     let message = json!({"type":"message","content":[{"type":"output_text","text":"same answer"}]});
@@ -323,6 +329,7 @@ fn empty_receipts_and_structural_differences_do_not_invent_or_duplicate_body() {
         &body(&reason).0
     ));
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn done_only_prose_and_reasoning_are_compared_to_final_channels() {
     let message = |text| json!({"type":"message","content":[{"type":"output_text","text":text}]});

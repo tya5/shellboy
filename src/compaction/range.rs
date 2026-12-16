@@ -208,6 +208,7 @@ pub(super) fn from_prefix_end(snapshot: &Snapshot, to: &str) -> Result<Range<usi
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

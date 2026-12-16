@@ -1,10 +1,12 @@
 //! Owner read of historical failure evidence for window observation.
 use crate::protocol::{ApiError, ErrorCode};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use rusqlite::OptionalExtension;
 
 // A resume observation can omit turn_id in older data. Resolve its saved Run's
 // latest Turn at that observation time, not whichever Turn is currently active.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) const RESUME: &str = r"
 SELECT (SELECT t.id FROM turn t
@@ -18,11 +20,13 @@ FROM node n JOIN event e ON e.id=json_extract(n.payload_json,'$.event_id')
 WHERE n.id=?1 AND json_valid(n.payload_json) AND json_valid(e.payload_ref_json)
   AND e.kind='context_changed'
   AND json_extract(e.payload_ref_json,'$.kind')='recovery_resumed'";
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) const FAILURES: &str = r"
 SELECT count(*) FROM model_attempt
 WHERE turn_id=?1 AND julianday(ended_at)<=julianday(?2)
   AND json_valid(error_json) AND json_type(error_json,'$.error')='object'";
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) const LATEST: &str = r"
 SELECT a.id,CASE WHEN length(CAST(a.error_json AS BLOB))<=131072 THEN a.error_json END,
@@ -144,6 +148,7 @@ pub(crate) fn read_tx(
     Ok(evidence)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn read_tx_reference(
     db: &rusqlite::Connection,

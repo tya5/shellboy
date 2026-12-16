@@ -242,6 +242,7 @@ pub(crate) fn interrupt_previous_attempts(
     Ok(db.execute("UPDATE model_attempt SET state='incomplete',ended_at=?1,error_json=?2 WHERE state IN ('preparing','inflight')",params![at,r#"{"kind":"interrupted","message":"Previous instance ended; server-side results may be uncertain"}"#])?)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn recover_turn_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -451,6 +452,7 @@ pub(crate) fn admit_run_stop_tx(
     Ok(retired != 0)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn stop_drained_runs(
     tx: &rusqlite::Transaction<'_>,
@@ -718,6 +720,7 @@ fn finish_shell_spawn(
     Ok(changed)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1013,6 +1016,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod exit_reason_tests {
     use super::*;

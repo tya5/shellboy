@@ -59,6 +59,7 @@ pub(super) fn uptime_estimate_seconds() -> Option<u64> {
     None
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 #[test]
 fn native_uptime_is_available_and_nondecreasing() {
@@ -66,6 +67,7 @@ fn native_uptime_is_available_and_nondecreasing() {
     assert!(uptime_estimate_seconds().expect("system uptime") >= first);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     #[test]

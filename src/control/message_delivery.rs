@@ -93,6 +93,7 @@ pub(crate) fn settle_notification_tx(
 }
 
 /// Call only at an actual message-delivery path boundary, not generic history selection.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn mark_admitted_tx(
     db: &Connection,
@@ -454,6 +455,7 @@ pub(crate) fn recover_on_resume_tx(
     Ok(admitted_rows.len())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

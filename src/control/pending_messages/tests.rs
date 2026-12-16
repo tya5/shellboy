@@ -19,6 +19,7 @@ async fn store() -> (tempfile::TempDir, Store) {
     }).await.unwrap();
     (root, store)
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_does_not() {
     let (root, owner, control) = crate::tui_attached_fixture::unbound_fixture("en").await;
@@ -199,6 +200,7 @@ async fn admit_at_real_boundary(store: &Store, nodes: Vec<String>) {
         .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn human_question_reply_cancel_and_attachment_frontier_preserve_fifo() {
     let (root, store) = store().await;
@@ -563,6 +565,7 @@ async fn human_question_reply_cancel_and_attachment_frontier_preserve_fifo() {
     assert_eq!(persisted.3, "unadmitted");
     reopened.shutdown().await.unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn held_frontier_defers_the_replied_question_and_later_attachment() {
     let (root, store) = store().await;
@@ -689,6 +692,7 @@ async fn held_frontier_defers_the_replied_question_and_later_attachment() {
     store.database.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cancellation_is_partial_unrestricted_archived_idempotent_and_never_wakes_models() {
     let (_root, store) = store().await;
@@ -797,6 +801,7 @@ async fn cancellation_is_partial_unrestricted_archived_idempotent_and_never_wake
         .unwrap();
     store.database.shutdown().await.unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cancellation_and_admission_commit_boundary_prevents_retraction_or_partial_storage_success()
 {
@@ -865,6 +870,7 @@ fn submission(op: &str, source: &str, revision: u64, text: &str) -> DraftSubmiss
         snapshot: json!({"draft_id":source,"revision":revision,"text":text,"cursor":text.len(),"attachments":[],"folds":[],"literal_paste":false,"edit":null}),
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn epoch_roll_refuses_new_draft_work_but_not_an_admitted_edit() {
     let (_root, store) = store().await;
@@ -894,6 +900,7 @@ async fn epoch_roll_refuses_new_draft_work_but_not_an_admitted_edit() {
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::OperationExpired);
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_without_touching_newer_editable_draft()
  {
@@ -1062,6 +1069,7 @@ async fn frozen_submission_survives_precommit_failure_and_accepts_atomically_wit
     reopened.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn frozen_first_send_survives_without_thread_and_binds_only_at_acceptance() {
     let (_root, store) = store().await;
@@ -1123,6 +1131,7 @@ async fn frozen_first_send_survives_without_thread_and_binds_only_at_acceptance(
         .unwrap();
     store.database.shutdown().await.unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn managed_gc_protects_frozen_and_archived_sources_until_their_thread_is_deleted() {
     let (root, store) = store().await;
@@ -1191,6 +1200,7 @@ async fn managed_gc_protects_frozen_and_archived_sources_until_their_thread_is_d
     assert!(!file.exists());
     store.database.shutdown().await.unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn actual_control_draft_replay_precedes_missing_files_and_old_owner_checks() {
     use crate::{app::DataOwner, control::Control};
@@ -1383,6 +1393,7 @@ async fn actual_control_draft_replay_precedes_missing_files_and_old_owner_checks
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn frozen_budget_preserves_tiny_raw_text_limits_and_json_escaping_with_separate_metadata_bound()
  {
@@ -1482,6 +1493,7 @@ async fn frozen_budget_preserves_tiny_raw_text_limits_and_json_escaping_with_sep
     assert!(error.message.contains("metadata"));
     store.database.shutdown().await.unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cancelling_source_reference_is_independent_of_the_current_raw_draft_text_limit() {
     let (root, base) = store().await;
@@ -1512,6 +1524,7 @@ async fn cancelling_source_reference_is_independent_of_the_current_raw_draft_tex
     store.database.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn admitted_copy_retires_atomically_replay_stays_exact_and_storage_does_not_keep_two_bodies()
 {
@@ -1652,6 +1665,7 @@ async fn admitted_copy_retires_atomically_replay_stays_exact_and_storage_does_no
     reopened.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn submitting_and_unknown_copies_survive_collection_and_database_reopen() {
     let (root, store) = store().await;
@@ -1699,6 +1713,7 @@ async fn submitting_and_unknown_copies_survive_collection_and_database_reopen() 
     reopened.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn ordinary_history_gc_preserves_submitted_draft_identity() {
     let (root, store) = store().await;

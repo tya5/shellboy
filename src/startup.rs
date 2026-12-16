@@ -593,6 +593,7 @@ fn build_launch(records: Vec<Record>) -> Launch {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

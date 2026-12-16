@@ -924,6 +924,7 @@ fn cancel(tx: &Transaction<'_>) -> Result<Value, StorageError> {
     Ok(json!({"cancelled":true,"source_space":record.source}))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "shrink_tests.rs"]
 mod tests;

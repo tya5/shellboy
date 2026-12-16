@@ -13,6 +13,7 @@ fn enter(ui: &mut UiState<Native>, line: &str) {
     )));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn existing_ui_reads_adopted_connection_defaults_and_thresholds() {
     let mut config = Config::parse("default_connection='old'\ndefault_model='synthetic'\n[connections.old]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();

@@ -778,6 +778,7 @@ fn make_plan(loaded: &Loaded, args: &CompactPreviewArgs, config: &Config) -> Pla
 
 /// A bounded, payload-free witness of the sources that automatic compaction
 /// can currently consider. Source hashes, rather than text, are persisted.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[derive(Debug, Clone)]
 #[cfg(test)]
 pub(crate) struct AutomaticCandidates {
@@ -789,6 +790,7 @@ pub(crate) struct AutomaticCandidates {
 /// A metadata-only proof for an oversized protected current Turn. It never
 /// concludes "no target" unless the ordinary summary fence begins at the
 /// first selected source and replay proves that no older tool span can shrink.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn automatic_structural_no_target_tx(
     db: &Connection,
@@ -886,6 +888,7 @@ pub(crate) fn automatic_structural_no_target_tx(
     Ok(None)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn automatic_candidates_tx(
     db: &Connection,
@@ -1008,5 +1011,6 @@ pub(crate) fn prepare(raw: RawPreview) -> Value {
         "reservation":false,"provider_requests":0,"notice":"Snapshot forecast only; actual execution revalidates. Characters count replay JSON, messages are not wrapped terminal lines. Summary after-size is unknown. Default spill may commit before a later summary failure."})
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;

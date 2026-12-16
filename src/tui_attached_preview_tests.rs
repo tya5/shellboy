@@ -20,6 +20,7 @@ async fn next_on_blocking_worker<T: Send + 'static>(
     result.expect("waiting for the attached saved-event update")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {
     let (root, owner, control, server) = fixture_with_language("ja").await;
@@ -104,6 +105,7 @@ async fn native_failed_metadata_refreshes_do_not_mint_observation_notices() {
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
     let (root, owner, control, server) = fixture_with_language("en").await;
@@ -295,7 +297,13 @@ async fn missing_history_targets_are_local_errors_and_do_not_stop_other_runs() {
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies the UI observation timestamp for the preview scope and instance fence"
+)]
 async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
     let (_root, owner, control, server) = fixture().await;
     let data_dir = &owner.loaded.data_dir;
@@ -339,26 +347,31 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn selected_reply_recovers_through_native_dispatch_without_another_provider_event() {
     selected_reply_handoff(false, false, false, false).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_scrolled_history_keeps_its_anchor_on_a_covered_append() {
     selected_reply_handoff(true, false, false, false).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_missed_history_offer_recovers_with_one_baseline() {
     selected_reply_handoff(false, true, false, false).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_saved_header_refreshes_before_replacement_history_fence() {
     selected_reply_handoff(false, true, true, false).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_failed_reply_with_unsaved_attachment_notice_stays_visible() {
     selected_reply_handoff(false, false, false, true).await;
@@ -937,6 +950,7 @@ async fn assert_scoped_metadata_preserves_selected_paint(
     assert!(!visible.contains("unrelated live answer"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn offwindow_sources_are_bounded_and_unavailable_is_not_an_empty_link_list() {
     use crate::{app::DataOwner, control::Control};
@@ -1050,6 +1064,7 @@ async fn attached_links(
     .unwrap()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() {
     use crate::{
@@ -1167,6 +1182,7 @@ async fn native_gap_retires_the_old_browser_page_and_reloads_one_bounded_page() 
     dispatcher.await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_browser_separates_list_preview_from_scoped_watch_details() {
     use crate::{
@@ -1337,6 +1353,7 @@ async fn native_browser_separates_list_preview_from_scoped_watch_details() {
     dispatcher.await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_page_pairs_pending_with_one_observation_and_continues_before_it() {
     let (root, owner, control, server) = fixture().await;
@@ -1469,6 +1486,7 @@ fn hydration_rows() -> Vec<(&'static str, &'static str, serde_json::Value)> {
     ]
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn node_hydration_and_enriched_pages_share_the_existing_serialized_read_sequence() {
     let (root, owner, control, server) = fixture().await;
@@ -1577,6 +1595,7 @@ async fn node_hydration_and_enriched_pages_share_the_existing_serialized_read_se
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn detail_current_execution_and_availability_follow_saved_source_identity() {
     use crate::{app::DataOwner, control::Control};
@@ -1743,6 +1762,7 @@ async fn received_notice(
     .await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attention_follows_the_source_turn_and_survives_reopen_without_rewriting_audit() {
     use crate::control::Control;
@@ -1911,6 +1931,7 @@ async fn attention_follows_the_source_turn_and_survives_reopen_without_rewriting
     finish_bridge(bridge, &rx).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn saved_previews_survive_reopen_and_all_old_sources_are_paged_without_replay() {
     use crate::{control::Control, protocol::ErrorCode};

@@ -46,6 +46,7 @@ impl OverflowBudget {
     pub(super) fn succeeded(&mut self) {
         self.stage = 0;
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn unlock_current(&mut self) {
         self.stage = 2;
@@ -171,6 +172,7 @@ fn failure_code(error: &model::ModelError, http_status: Option<u16>) -> ErrorCod
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

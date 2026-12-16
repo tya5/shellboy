@@ -54,6 +54,7 @@ pub(super) fn database_volume_free(db: &Connection) -> Option<u64> {
     volume_free(directory)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

@@ -131,6 +131,7 @@ pub(super) fn scan(db: &Connection, node: &str) -> Result<Links, ApiError> {
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

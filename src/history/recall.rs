@@ -133,6 +133,7 @@ pub(crate) fn read(
     Ok(Ok(HistoryRecallResult::NotInWindow { boundary, revision }))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn query(
     db: &Connection,
@@ -172,6 +173,7 @@ fn query(
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

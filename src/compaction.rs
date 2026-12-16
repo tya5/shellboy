@@ -40,12 +40,14 @@ mod edit;
 mod failure_memory;
 mod gc_capture;
 mod gc_coordinator;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) use gc_capture::{CapturedGroup, CapturedSourceStamp, GcSourceFacts};
 pub(crate) use gc_capture::{CapturedSummaryInput, GcCaptureOutcome};
 pub(crate) use gc_coordinator::{CompletionDisposition, WriterGcCoordinator, WriterJobId};
 mod keys;
 pub(crate) mod preview;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod retry_suppressed_tests;
 pub use edit::ContextEditResult;
@@ -53,12 +55,14 @@ pub(crate) mod a_state;
 mod policy;
 mod range;
 mod single_request;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) use single_request::AdoptionSize;
 pub(crate) use single_request::Dispatched;
 mod summary;
 mod usage;
 pub(crate) use keys::CompactionKeys;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use policy::*;
 use std::ops::Range;
@@ -1093,6 +1097,7 @@ impl Compactor {
 
 /// The immutable spill projection is shared by explicit spills and the atomic
 /// disconnect-trim planner; neither operation changes the source payload.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn test_spill_reduces(sources: &[(String, Value)], epoch: i64) -> bool {
     let group = Group {
@@ -1377,6 +1382,7 @@ fn store_replacement(
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn test_replacement_admission(config: Config) -> ReplacementAdmission {
     let clients = HttpClients::new(&config);
@@ -1566,6 +1572,7 @@ pub(super) fn render_into(
     text[start..].chars().count()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

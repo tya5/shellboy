@@ -344,6 +344,7 @@ pub(super) async fn acknowledge_with_report(
     Ok(changed)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;

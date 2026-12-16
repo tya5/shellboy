@@ -131,12 +131,14 @@ pub(crate) struct Subscription {
 }
 
 impl Wakes {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         let index = self.0.lock().unwrap();
         index.by_key.is_empty() && index.cursors.is_empty()
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn subscriber_for(&self, key: &Key) -> u64 {
         let index = self.0.lock().unwrap();
@@ -149,6 +151,7 @@ impl Wakes {
         id
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn observe_publication(
         &self,

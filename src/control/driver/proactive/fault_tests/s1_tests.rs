@@ -1,57 +1,68 @@
 //! Public terminal facts from deterministic localhost provider responses.
 use super::*;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t10_responses_untyped_error_is_terminal_with_separate_status_provenance() {
     terminal_public_case("sse_terminal_responses").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t10_responses_embedded_429_over_http_200_does_not_become_rate_status() {
     terminal_public_case("sse_terminal_429_responses").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t10_chat_untyped_error_preserves_terminal_status_provenance() {
     terminal_public_case("sse_terminal_chat").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t11_responses_genuine_eof_retains_bounded_retry_vector() {
     terminal_public_case("sse_eof_responses").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t11_responses_genuine_eof_with_zero_retry_budget_posts_once() {
     terminal_public_case("sse_eof_r0_responses").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t11_chat_genuine_eof_with_zero_retry_budget_posts_once() {
     terminal_public_case("sse_eof_r0_chat").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t11_chat_genuine_eof_retains_bounded_retry_vector() {
     terminal_public_case("sse_eof_chat").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t5_provider_failure_has_one_public_outcome() {
     terminal_public_case("provider").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t5_context_terminal_has_one_public_outcome() {
     terminal_public_case("context").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s2_http_body_codes_are_not_stream_witnesses() {
     terminal_public_case("s2_minimum_http400_body500").await;
     terminal_public_case("s2_http500_body400").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s2_actual_auth_and_rate_status_veto_typed_context_halving() {
     for case in ["s2_veto_401_context", "s2_veto_429_context"] {
@@ -59,32 +70,38 @@ async fn s2_actual_auth_and_rate_status_veto_typed_context_halving() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s2_http500_body400_is_not_a_stream_witness() {
     terminal_public_case("s2_http500_body400").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s2_incomplete_numeric_http_refusals_never_halve_or_suppress() {
     terminal_public_case("s2_incomplete_http400").await;
     terminal_public_case("s2_truncated_http413").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn s2_retry_after_header_quota_is_public_provider_veto() {
     terminal_public_case("s2_retry_after_429").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t8_protocol_failure_is_unclassified_not_deterministic() {
     terminal_public_case("protocol").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t5_provider_429_preserves_zero_retry_budget() {
     terminal_public_case("provider429").await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn t5_provider_500_preserves_zero_retry_budget() {
     terminal_public_case("provider500").await;
@@ -419,6 +436,7 @@ async fn terminal_public_case(case: &str) {
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_canonical_guard_causes_share_one_public_projection_without_requests() {
     use crate::compaction::discard::{Outcome, RejectionReason as R};

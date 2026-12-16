@@ -131,6 +131,7 @@ pub(super) fn collect_batch(db: &mut Connection, cursor: Cursor) -> Result<Curso
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +416,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod notification_marker_tests {
     use super::*;

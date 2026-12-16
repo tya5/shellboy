@@ -320,6 +320,7 @@ pub(crate) fn read(db: &Connection, thread: &str) -> Result<Option<ThreadActivit
     Ok(Some(activity))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1046,5 +1046,6 @@ fn require_shell_owner(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod excerpt_tests;

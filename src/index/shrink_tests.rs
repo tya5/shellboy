@@ -216,6 +216,7 @@ impl Fixture {
 
 const CHUNKS: &str = "SELECT count(*) FROM embedding_chunk WHERE space_id=?1";
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn quantize_scales_rounds_and_saturates_symmetrically() {
     assert_eq!(
@@ -225,6 +226,7 @@ fn quantize_scales_rounds_and_saturates_symmetrically() {
 }
 
 /// The pinned sqlite-vec must do everything the int8 path relies on.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn pinned_sqlite_vec_supports_int8_knn_rowid_filter_exact_and_delete() {
     crate::storage::register_vec().unwrap();
@@ -287,6 +289,7 @@ fn pinned_sqlite_vec_supports_int8_knn_rowid_filter_exact_and_delete() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn conversion_calls_no_api_keeps_old_space_serving_and_preserves_rank() {
     let vectors = vec![
@@ -334,6 +337,7 @@ async fn conversion_calls_no_api_keeps_old_space_serving_and_preserves_rank() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn query_uses_saved_scale_and_distance_is_l2_of_the_stored_integers() {
     let vectors = vec![
@@ -359,6 +363,7 @@ async fn query_uses_saved_scale_and_distance_is_l2_of_the_stored_integers() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn interruption_resumes_at_the_saved_cursor_after_reopening() {
     let vectors = clustered(100, 16);
@@ -428,6 +433,7 @@ async fn interruption_resumes_at_the_saved_cursor_after_reopening() {
     drop(temp);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn failure_keeps_the_old_space_and_an_explicit_run_resumes() {
     let vectors = clustered(100, 16);
@@ -488,6 +494,7 @@ async fn failure_keeps_the_old_space_and_an_explicit_run_resumes() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn out_of_scale_embeddings_saturate_after_conversion() {
     let f = fixture(
@@ -541,6 +548,7 @@ async fn out_of_scale_embeddings_saturate_after_conversion() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn exact_fallback_and_thread_filter_rank_int8() {
     // More than 4096 nearest chunks of one node force the exact path.
@@ -590,6 +598,7 @@ async fn exact_fallback_and_thread_filter_rank_int8() {
     db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn changes_during_conversion_are_never_lost() {
     let vectors = clustered(40, 8);
@@ -643,6 +652,7 @@ async fn changes_during_conversion_are_never_lost() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn unfinished_jobs_follow_the_switch_and_gc_waits_for_them() {
     let f = fixture(clustered(3, 4), vec![1.0; 4]).await;
@@ -729,6 +739,7 @@ async fn unfinished_jobs_follow_the_switch_and_gc_waits_for_them() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn paused_source_stays_paused_after_the_switch() {
     let f = fixture(clustered(3, 4), vec![1.0; 4]).await;
@@ -750,6 +761,7 @@ async fn paused_source_stays_paused_after_the_switch() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cancel_refusals_and_a_later_space_choice_end_the_record() {
     let f = fixture(clustered(40, 4), vec![1.0; 4]).await;
@@ -860,6 +872,7 @@ async fn logical_total(db: &DbWorker) -> u64 {
 
 /// A maintenance operation must not stop conversations: crossing the cap rolls
 /// its page back, saves only its own failure, and pauses or discards nothing.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn reaching_the_logical_cap_fails_only_the_conversion() {
     let f = fixture(clustered(100, 64), vec![1.0; 64]).await;
@@ -949,6 +962,7 @@ async fn reaching_the_logical_cap_fails_only_the_conversion() {
 
 /// Free disk space bounds a conversion like the logical level does: refused at
 /// start, failed (not paused) mid-run, candidate given back, resumable.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn low_free_disk_refuses_and_fails_only_the_conversion() {
     let f = fixture(clustered(40, 8), vec![1.0; 8]).await;
@@ -1016,6 +1030,7 @@ async fn low_free_disk_refuses_and_fails_only_the_conversion() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn a_failed_run_is_released_when_the_source_stops_being_active() {
     let f = fixture(clustered(40, 8), vec![1.0; 8]).await;
@@ -1058,6 +1073,7 @@ async fn a_failed_run_is_released_when_the_source_stops_being_active() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn sweep_drops_a_job_the_new_space_already_holds_and_survives_cancel_and_reopen() {
     let f = fixture(clustered(3, 4), vec![1.0; 4]).await;
@@ -1118,6 +1134,7 @@ async fn sweep_drops_a_job_the_new_space_already_holds_and_survives_cancel_and_r
     drop(temp);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn resume_during_the_scale_pass_keeps_its_maximum() {
     let mut vectors = clustered(100, 16);
@@ -1147,6 +1164,7 @@ async fn resume_during_the_scale_pass_keeps_its_maximum() {
     drop(temp);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn history_backed_rag_ranks_an_int8_space() {
     let vectors = clustered(20, 8);
@@ -1168,6 +1186,7 @@ async fn history_backed_rag_ranks_an_int8_space() {
 
 /// Past the step budget with a foreground request waiting, a unit rolls back and
 /// is deferred. That interruption is not a failure and must save no error.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_budget_interrupt_saves_no_error_and_the_unit_runs_again() {
     let f = fixture(clustered(10, 4), vec![1.0; 4]).await;
@@ -1209,6 +1228,7 @@ async fn a_budget_interrupt_saves_no_error_and_the_unit_runs_again() {
 }
 
 /// The real path: `Control` dispatches the command and the started workers convert.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn command_dispatch_and_started_workers_convert_without_any_api_call() {
     use crate::protocol::{Command, Request};
@@ -1294,6 +1314,7 @@ async fn command_dispatch_and_started_workers_convert_without_any_api_call() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn shrink_never_removes_a_space_and_remove_does_only_what_it_previews() {
     let f = fixture(clustered(40, 8), vec![1.0; 8]).await;
@@ -1411,6 +1432,7 @@ async fn shrink_never_removes_a_space_and_remove_does_only_what_it_previews() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn low_room_refuses_before_any_change() {
     let f = fixture(clustered(40, 8), vec![1.0; 8]).await;
@@ -1437,6 +1459,7 @@ async fn low_room_refuses_before_any_change() {
 }
 
 /// Paid vectors stay after a rebuild too: only `index remove` deletes them.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn rebuild_activation_and_a_maintenance_pass_keep_the_old_vectors() {
     let f = fixture(clustered(12, 4), vec![1.0; 4]).await;
@@ -1488,6 +1511,7 @@ async fn rebuild_activation_and_a_maintenance_pass_keep_the_old_vectors() {
     f.db.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn revert_switches_back_requeues_what_is_missing_and_removes_nothing() {
     let f = fixture(clustered(10, 4), vec![1.0; 4]).await;
@@ -1605,6 +1629,7 @@ async fn revert_switches_back_requeues_what_is_missing_and_removes_nothing() {
 
 /// A superseded rebuild candidate holds paid vectors: kept, marked partial, never
 /// selectable. One without vectors holds nothing and goes.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn a_second_rebuild_keeps_the_paid_vectors_of_the_replaced_candidate() {
     let f = fixture(clustered(6, 4), vec![1.0; 4]).await;
@@ -1708,6 +1733,7 @@ async fn a_second_rebuild_keeps_the_paid_vectors_of_the_replaced_candidate() {
 
 /// A revert with automatic indexing off or paused queues nothing: pending
 /// admissions would block a later rebuild and spend when the switch is turned on.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn revert_queues_nothing_when_automatic_indexing_is_off_or_paused() {
     for paused in [false, true] {
@@ -1790,6 +1816,7 @@ async fn revert_queues_nothing_when_automatic_indexing_is_off_or_paused() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn a_revert_target_is_protected_and_a_switch_needs_its_target() {
     let f = fixture(clustered(2, 4), vec![1.0; 4]).await;

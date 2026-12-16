@@ -253,5 +253,6 @@ pub(crate) fn json_len(value: &(impl serde::Serialize + ?Sized)) -> serde_json::
     Ok(counter.0)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;

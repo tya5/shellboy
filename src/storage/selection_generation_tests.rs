@@ -29,6 +29,7 @@ fn trigger_names(db: &Connection) -> Vec<String> {
         .unwrap()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn fresh_schema_keeps_migration_40_and_unrelated_thread_conflict_guard_only() {
     let db = fresh();
@@ -53,6 +54,7 @@ fn fresh_schema_keeps_migration_40_and_unrelated_thread_conflict_guard_only() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn migration_47_drops_runtime_generation_with_rollback_and_preserves_history_and_integrity() {
     let mut db = v46_database();

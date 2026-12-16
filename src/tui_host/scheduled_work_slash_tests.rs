@@ -17,6 +17,7 @@ fn assert_dispatch(text: &str, expected: Command) {
 
 macro_rules! routes {
     ($($name:ident: $text:literal => $expected:expr;)*) => {$(
+        #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
         #[test]
         fn $name() { assert_dispatch($text, $expected); }
     )*};
@@ -41,6 +42,7 @@ routes! {
     service_remove: "/service remove --service svc-a" => Command::ServiceRemove(ServiceTarget { service_id: "svc-a".into() });
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn rejects_non_cli_verbs_flags_and_unclosed_quotes() {
     for text in [
@@ -54,6 +56,7 @@ fn rejects_non_cli_verbs_flags_and_unclosed_quotes() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn schedule_add_refuses_the_retired_positional_form() {
     let error = crate::cli::scheduled_work_slash("schedule add --in 10m -- sh -c 'echo hello'")
@@ -62,6 +65,7 @@ fn schedule_add_refuses_the_retired_positional_form() {
     assert!(error.contains("--command '...'"), "{error}");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn schedule_add_leaves_misspelled_options_to_clap() {
     let error =

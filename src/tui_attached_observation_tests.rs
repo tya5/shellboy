@@ -3,6 +3,7 @@ use crate::{protocol::ApiError, shared::content_filter::ContentFilterFacts};
 use shellboy_tui::management_state::ManagementContext;
 use shellboy_tui::{ui_action::UiAction, ui_update::UiUpdate};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     use crate::protocol::{Command, UsageGetArgs};
@@ -92,6 +93,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
     finish_bridge(bridge, &incoming).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_without_content() {
     use crate::protocol::{Command, RunTarget, TurnTarget, UsageGetArgs};
@@ -185,6 +187,7 @@ async fn slow_usage_trigger_and_scope_follow_existing_owner_request_workers_with
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_results() {
     use crate::protocol::{Command, UsageGetArgs};
@@ -315,6 +318,7 @@ mod pinned_tool {
         actions
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn changed_refreshes_a_pinned_tool_outside_the_latest_fifty_nodes_without_reloading_its_body()
      {
@@ -490,6 +494,7 @@ mod pinned_tool {
         finish_bridge(bridge, &incoming).await;
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pinned_history_navigation_keeps_a_required_window_after_a_newer_read() {
         use shellboy_tui::ui::UiState;
@@ -630,6 +635,7 @@ mod pinned_tool {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     use crate::tui_attached_fixture::unbound_fixture;
@@ -931,6 +937,7 @@ mod current_view {
         .await
         .unwrap()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn source_kind_filters_match_existing_recovery_and_usage_projections() {
         const ADOPTED: &str = "00000000-0000-4000-8000-00000000000a";
@@ -1032,6 +1039,7 @@ mod current_view {
         tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,path_admission)VALUES(?1,?1,'{\"kind\":\"external_cli\",\"label\":\"human\"}','t',?1,'r','u',?2,?4,?3)",rusqlite::params![id,if admitted {"applied"}else{"held"},if admitted {"admitted"}else{"unadmitted"},at])?;
         Ok(())
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pending_automatic_title_does_not_claim_selected_path_admission() {
         let root = tempfile::tempdir().unwrap();
@@ -1100,6 +1108,7 @@ mod current_view {
     use shellboy_tui::ui_update::ReceiptStatus;
     use tokio_util::sync::CancellationToken;
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn current_page_pairs_queue_and_paused_facts_while_activity_arrives_independently() {
         let root = tempfile::tempdir().unwrap();
@@ -1238,6 +1247,7 @@ mod current_view {
         finish_bridge(bridge, &incoming).await;
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn attached_footer_receives_persisted_index_pause_and_clear() {
         let root = tempfile::tempdir().unwrap();
@@ -1380,6 +1390,7 @@ mod current_view {
         dispatcher.await.unwrap();
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn ordinary_history_and_receipts_do_not_require_writer_admission() {
         let root = tempfile::tempdir().unwrap();

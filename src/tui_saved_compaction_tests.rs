@@ -3,6 +3,7 @@ use shellboy_tui::history_node::UiNode;
 use shellboy_tui::history_observation::compaction::apply;
 use shellboy_tui::presentation::messages::Message;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

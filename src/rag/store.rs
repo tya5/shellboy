@@ -937,6 +937,7 @@ pub(super) fn inspect(path: &Path, id: &str) -> Result<Value> {
     s.db.query_row("SELECT d.id,d.source_id,d.key,d.active_revision,d.status,d.error,r.provenance FROM documents d LEFT JOIN revisions r ON r.id=d.active_revision WHERE d.id=?1 OR d.key=?1",[id],|r|Ok(json!({"document_id":r.get::<_,String>(0)?,"source_id":r.get::<_,String>(1)?,"key":r.get::<_,String>(2)?,"revision":r.get::<_,Option<String>>(3)?,"state":r.get::<_,String>(4)?,"error":r.get::<_,Option<String>>(5)?,"provenance":r.get::<_,Option<String>>(6)?.and_then(|s|serde_json::from_str::<Value>(&s).ok())}))).optional()?.ok_or_else(||err("not_found","Source or document does not exist"))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod lock_tests {
     use super::*;

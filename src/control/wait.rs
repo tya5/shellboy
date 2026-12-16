@@ -21,6 +21,7 @@ impl<'a> WaitKeys<'a> {
         format!("wait.pending.{}", self.0)
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod metadata_keys_tests {
     use super::WaitKeys;
@@ -234,6 +235,7 @@ struct Observation {
     cursor: Option<String>,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) async fn observe(
     control: Arc<Control>,
@@ -929,6 +931,7 @@ fn sql_error(error: rusqlite::Error) -> ApiError {
     crate::storage::sqlite_api_error(&error, format!("wait database observation failed: {error}"))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::wakes::Key;
@@ -2419,9 +2422,11 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod thread_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod reply_received_tests {
     use super::*;

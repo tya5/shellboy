@@ -110,6 +110,7 @@ pub(crate) fn prepare_activity(raw: &RawActivity) -> shellboy_protocol::activity
 }
 /// Native-state category only: no JSON, presentation formatting or extra reads.
 /// Inflight/retry/tool/ownership refinements do not alter Watch eligibility.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn coarse_activity(raw: &RawActivity) -> shellboy_protocol::activity::ActivityPhase {
     crate::activity::classify(
@@ -148,6 +149,7 @@ pub(crate) struct RawSummary {
 }
 
 /// Saved identities used by the browser metadata tests.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[derive(Clone)]
 #[cfg(test)]
 pub(crate) struct SummaryIdentity {
@@ -458,6 +460,7 @@ fn ids_summary_sql() -> String {
     format!("{sql}WHERE t.deleted_at IS NULL")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

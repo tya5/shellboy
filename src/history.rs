@@ -1139,5 +1139,6 @@ fn storage_error(error: StorageError) -> ApiError {
 
 pub(crate) mod spill_tools;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod received_tests;

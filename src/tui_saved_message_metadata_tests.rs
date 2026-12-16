@@ -72,6 +72,7 @@ mod tests {
             db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at)VALUES(?1,?1,?2,'child',?1,'r','u',?3,?1)",params![id,sender,state]).unwrap();
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn reply_metadata_uses_saved_exact_node_and_refreshes_terminal_state() {
         let db = fixture();
@@ -118,6 +119,7 @@ mod tests {
             Some(shellboy_tui::presentation::ReplyState::Replied)
         );
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn common_tool_metadata_deduplicates_ids() {
         let db = fixture();
@@ -140,6 +142,7 @@ mod tests {
         );
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn mixed_batch_shares_receipt_buckets_without_losing_sender_or_revisit_evidence() {
         let db = fixture();
@@ -237,6 +240,7 @@ mod tests {
         );
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn distinct_user_timestamps_keep_sender_facts() {
         let db = fixture();
@@ -261,6 +265,7 @@ mod tests {
         );
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn recursive_receipt_ranges_separate_targets_stamps_and_each_state_limit() {
         let db = fixture();
@@ -295,6 +300,7 @@ mod tests {
         );
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn equal_stamp_limit_is_checked_before_request_filter_or_sender_copy() {
         let db = fixture();
@@ -326,6 +332,7 @@ mod tests {
         );
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn sender_requires_saved_receipt_and_uses_view_relative_parent_and_self() {
         let db = fixture();
@@ -386,6 +393,7 @@ mod tests {
             InputSource::Unknown
         );
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn revisit_requires_saved_completion_delivery_and_collisions_are_bounded_unknown() {
         let db = fixture();
@@ -413,6 +421,7 @@ mod tests {
         assert!(RECEIPTS_AT_STAMP.contains("AS MATERIALIZED"));
         assert!(!RECEIPTS_AT_STAMP.contains("sender_json"));
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn raw_receipt_evidence_survives_db_exit_and_keeps_59_null_and_label_boundaries() {
         let db = fixture();
@@ -468,6 +477,7 @@ mod tests {
         assert!(nodes.iter().all(|node|node.presentation.read_revision==77 && node.presentation.body_evicted));
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
     fn source_sets_above_128_are_refused_without_silent_truncation() {
         let db = fixture();

@@ -69,6 +69,7 @@ async fn counts(f: &Fixture) -> Vec<i64> {
     .unwrap()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn trim_and_omit_match_actual_projection_and_leave_store_untouched() {
     for action in [ContextEditAction::Trim, ContextEditAction::Omit] {
@@ -115,6 +116,7 @@ async fn trim_and_omit_match_actual_projection_and_leave_store_untouched() {
         f.close().await;
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn maximal_and_no_target_match_actual_projection() {
     for texts in [true, false] {
@@ -149,6 +151,7 @@ async fn maximal_and_no_target_match_actual_projection() {
         f.close().await;
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn spill_matches_real_completed_tool_group_adoption() {
     let f = plain().await;
@@ -186,6 +189,7 @@ async fn spill_matches_real_completed_tool_group_adoption() {
     assert_eq!(predicted["after_characters"], result.after_characters);
     f.close().await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn default_applies_virtual_spill_before_summary_and_does_not_request_model() {
     let f = plain().await;
@@ -229,6 +233,7 @@ async fn default_applies_virtual_spill_before_summary_and_does_not_request_model
     assert_eq!(rendered_sizes(&virtual_spill), rendered_sizes(&actual));
     f.close().await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn preview_can_read_from_a_query_only_connection() {
     let f = plain().await;
@@ -245,6 +250,7 @@ async fn preview_can_read_from_a_query_only_connection() {
     f.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn summary_forecast_does_not_predict_a_refusal_and_makes_no_request_or_adoption() {
     let f = Fixture::new().await;
@@ -272,6 +278,7 @@ async fn summary_forecast_does_not_predict_a_refusal_and_makes_no_request_or_ado
     assert_eq!(counts(&f).await, before);
     f.close().await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn large_context_trim_provenance_does_not_reintroduce_issue112() {
     let f = Fixture::new().await;
@@ -288,6 +295,7 @@ async fn large_context_trim_provenance_does_not_reintroduce_issue112() {
     assert!(p["after_characters"].is_null());
     f.close().await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn protected_current_and_incomplete_groups_forecast_refusal_not_empty_success() {
     let f = plain().await;
@@ -324,6 +332,7 @@ async fn protected_current_and_incomplete_groups_forecast_refusal_not_empty_succ
     assert!(p["predicted_failure"].is_object());
     f.close().await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn live_turn_ancestry_matches_canonical_resolver_after_spill() {
     let f = plain().await;
@@ -342,6 +351,7 @@ async fn live_turn_ancestry_matches_canonical_resolver_after_spill() {
     drop(db);
     f.close().await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn payload_and_turn_coverage_limits_are_unknown_not_false_empty() {
     let f = plain().await;
@@ -362,6 +372,7 @@ async fn payload_and_turn_coverage_limits_are_unknown_not_false_empty() {
     assert!(forecast_config(&f, &args(None, None, None), &config()).is_err());
     f.close().await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn summary_forecast_reports_single_request_limit_and_stopping_errors() {
     let f = Fixture::new().await;
@@ -402,6 +413,7 @@ async fn summary_forecast_reports_single_request_limit_and_stopping_errors() {
     );
     f.close().await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cli_modes_map_to_read_only_preview_and_reject_restore_or_list() {
     let cases = [
@@ -449,6 +461,7 @@ async fn cli_modes_map_to_read_only_preview_and_reject_restore_or_list() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn summary_source_count_matches_real_loopback_execution() {
     use tokio::{
@@ -549,6 +562,7 @@ async fn summary_source_count_matches_real_loopback_execution() {
     f.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn explicit_summary_uses_current_settings_and_keeps_thread_policy_unset() {
     use tokio::{
@@ -628,6 +642,7 @@ async fn explicit_summary_uses_current_settings_and_keeps_thread_policy_unset() 
     f.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn hidden_marker_after_multi_source_tool_groups_uses_group_not_node_ordinal() {
     let f = Fixture::new().await;
@@ -681,6 +696,7 @@ async fn hidden_marker_after_multi_source_tool_groups_uses_group_not_node_ordina
     f.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn structural_no_target_proof_is_bounded_and_never_reads_protected_payload() {
     let f = Fixture::new().await;
@@ -780,6 +796,7 @@ async fn structural_no_target_proof_is_bounded_and_never_reads_protected_payload
     f.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn structural_no_target_proof_handles_long_paths_and_foreign_first_turns() {
     let f = Fixture::new().await;
@@ -834,6 +851,7 @@ async fn structural_no_target_proof_handles_long_paths_and_foreign_first_turns()
     f.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn automatic_candidates_notice_protection_release_without_path_revision_change() {
     let f = Fixture::new().await;
@@ -884,6 +902,7 @@ async fn automatic_candidates_notice_protection_release_without_path_revision_ch
     f.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn dry_run_reflects_output_limit_from_each_level_without_map_forecast() {
     let f = Fixture::new().await;

@@ -14,6 +14,7 @@ fn archive(records: &str) -> String {
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn thread_import_checks_exact_lf_and_digest_before_metadata() {
     let valid = archive("");
@@ -37,6 +38,7 @@ fn thread_import_checks_exact_lf_and_digest_before_metadata() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn thread_import_refuses_unresolved_internal_references() {
     let archive = archive(concat!(
@@ -52,6 +54,7 @@ fn thread_import_refuses_unresolved_internal_references() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn thread_import_matching_epoch_disables_opaque_replay_even_when_kept() {
     let input = serde_json::json!({"reasoning_epoch":0,"output":[{"type":"reasoning","encrypted_content":"secret"},{"type":"provider_opaque","dialect":"anthropic_messages","kind":"thinking","block":{"thinking":"readable","signature":"signed"}},{"type":"message","role":"assistant","content":[]}]});

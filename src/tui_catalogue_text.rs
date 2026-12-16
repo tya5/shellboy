@@ -2337,6 +2337,7 @@ fn field_kind(kind: FieldType, language: UiLanguage) -> &'static str {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod paired_message_tests {
     use super::*;
@@ -2417,6 +2418,7 @@ mod paired_message_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn all_operation_ui_labels_use_width_invariant_symbols_without_changing_cli_labels() {
     use shellboy_tui::text_width::UnicodeWidthStr;
@@ -2435,6 +2437,7 @@ fn all_operation_ui_labels_use_width_invariant_symbols_without_changing_cli_labe
     assert_eq!(operation_for(OpKind::ThreadGet).label(), "会話 · 詳細");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn human_terms_do_not_replace_cli_operation_identity() {
     for (kind, expected_label, wire) in [
@@ -2448,6 +2451,7 @@ fn human_terms_do_not_replace_cli_operation_identity() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn all_guide_navigation_captions_match_actual_display_labels() {
     fn captions(text: &str) -> Vec<&str> {
@@ -2524,10 +2528,12 @@ fn all_guide_navigation_captions_match_actual_display_labels() {
     assert!(quoted >= 20, "the scan must cover the full guide set");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn label(kind: OpKind) -> String {
     catalogue_label(operation_for(kind), UiLanguage::Ja)
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn wire_name(kind: OpKind) -> String {
     operation_for(kind)
@@ -2537,5 +2543,6 @@ fn wire_name(kind: OpKind) -> String {
         .replace('-', "_")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::operation_kind::OpKind;

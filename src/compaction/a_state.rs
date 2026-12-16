@@ -277,6 +277,7 @@ pub(crate) fn cleanup_tx(db: &rusqlite::Connection, thread: &str) -> Result<(), 
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,6 +513,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod transactional_reset_tests {
     use super::*;
@@ -648,6 +650,7 @@ mod transactional_reset_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod scope_identity_tests {
     use super::*;

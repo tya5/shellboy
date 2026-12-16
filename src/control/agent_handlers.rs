@@ -87,14 +87,24 @@ pub(super) struct AgentHandlers {
     check_waiting: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 struct PullCut {
     operation: String,
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Transmits or checks the reservation deadline on the controlled Tokio clock"
+    )]
     reserved: Option<tokio::sync::oneshot::Sender<tokio::time::Instant>>,
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Transmits or checks the reservation deadline on the controlled Tokio clock"
+    )]
     resume: Option<tokio::sync::oneshot::Receiver<tokio::time::Instant>>,
     repeated: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 struct DepartureCut {
     arrived: tokio::sync::oneshot::Sender<()>,
@@ -1646,10 +1656,16 @@ fn exact_handler<'a>(
     Ok(handler)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Transmits or checks the reservation deadline on the controlled Tokio clock"
+    )]
     fn reply_check_grant_and_retirement_use_the_same_deadline() {
         let reserved_at = tokio::time::Instant::now();
         let deadline = reserved_at + std::time::Duration::from_secs(1);

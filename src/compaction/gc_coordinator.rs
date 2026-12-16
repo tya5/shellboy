@@ -335,6 +335,7 @@ impl WriterGcCoordinator {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod lifecycle_event_tests {
     use super::*;

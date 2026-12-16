@@ -11,6 +11,7 @@ pub(crate) struct DescriptionSchema(#[schemars(length(max = 80))] String);
 pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(d).map(|s| s.map(|s| s.chars().take(MAX_CHARS).collect()))
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,6 +67,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod request_tests {
     #[test]

@@ -127,6 +127,7 @@ impl Signals {
     }
     /// Producer tests: marks since the previous call, even if a running
     /// maintenance loop already took them.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn take_seen(&self) -> WorkSet {
         WorkSet(self.seen.swap(0, Ordering::AcqRel))
@@ -216,6 +217,7 @@ pub fn until(due: chrono::DateTime<chrono::Utc>) -> std::time::Duration {
     (due - chrono::Utc::now()).to_std().unwrap_or_default()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

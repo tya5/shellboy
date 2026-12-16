@@ -21,6 +21,7 @@ tokio::task_local! { pub(crate) static READ_CONTEXT:ReadContext; }
 pub(crate) fn read_context() -> ReadContext {
     READ_CONTEXT.try_with(|value| *value).unwrap_or_default()
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) async fn with_test_elapsed<T>(
     elapsed: std::time::Duration,
@@ -618,6 +619,7 @@ pub fn read(db: &Connection, scope: &Scope) -> Result<Value, ApiError> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;
 

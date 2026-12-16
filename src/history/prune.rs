@@ -448,5 +448,6 @@ fn held_by_other_live_thread(
     Ok(false)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;

@@ -696,6 +696,7 @@ pub(super) fn provider_error(raw: &Value) -> ModelError {
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod usage_tests {
     use super::*;

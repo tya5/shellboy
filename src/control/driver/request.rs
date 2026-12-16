@@ -558,6 +558,7 @@ impl Snapshot {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod instruction_header_tests {
     use super::*;
@@ -586,6 +587,7 @@ mod instruction_header_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod extra_instruction_request_tests {
     use super::*;

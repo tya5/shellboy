@@ -30,6 +30,7 @@ fn args() -> ShellListArgs {
         cursor: None,
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn status_shell_labels_match_shell_list() {
     let c = db();
@@ -154,6 +155,7 @@ fn comp_args() -> CompactListArgs {
         limit: 50,
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn normalized_shell_keys_preserve_offsets_nanos_leaps_and_unknowns() {
     watchdog(|| {
@@ -194,6 +196,7 @@ fn normalized_shell_keys_preserve_offsets_nanos_leaps_and_unknowns() {
         }
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn shell_filters_pages_watermark_and_snippets_are_bounded() {
     watchdog(|| {
@@ -287,6 +290,7 @@ fn operation(c: &Connection, id: &str, action: &str, at: &str, result: Value) {
     )
     .unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn compaction_sources_merge_without_merging_restore_into_its_omission() {
     watchdog(|| {
@@ -370,6 +374,7 @@ fn compaction_sources_merge_without_merging_restore_into_its_omission() {
         assert_eq!(prepare_compactions(period_raw).unwrap(), p);
     });
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn spill_coverage_admission_keeps_integer_semantics() {
     let c = db();
@@ -413,6 +418,7 @@ fn spill_coverage_admission_keeps_integer_semantics() {
         );
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn command_redaction_covers_credentials_controls_and_unicode_bounds() {
     watchdog(|| {
@@ -466,6 +472,7 @@ pub(crate) fn watchdog(f: impl FnOnce() + Send + 'static) {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn readonly_commands_complete_while_writer_is_held_without_provider_or_receipt_writes() {
     crate::test_watchdog::watchdog("readonly readback with writer held",async {
@@ -493,6 +500,7 @@ async fn readonly_commands_complete_while_writer_is_held_without_provider_or_rec
  }).await.expect("readonly lane fixture watchdog");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn shell_list_common_description_is_bounded_sanitized_and_does_not_replace_command() {
     watchdog(|| {
@@ -519,6 +527,7 @@ fn shell_list_common_description_is_bounded_sanitized_and_does_not_replace_comma
     });
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn service_execution_without_saved_command_decodes_as_a_typed_list_row() {
     watchdog(|| {
@@ -545,6 +554,7 @@ fn service_execution_without_saved_command_decodes_as_a_typed_list_row() {
     });
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn automatic_metrics_reason_falls_back_to_failure_without_a_replacement() {
     let c = db();
@@ -567,6 +577,7 @@ fn automatic_metrics_reason_falls_back_to_failure_without_a_replacement() {
 fn attempt_at(c: &Connection, id: &str, turn: &str, at: &str, usage: Option<Value>) {
     c.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,usage_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id=?2),?1,?2,0,0,'p','m',0,'completed','{}',?3,?4)",params![id,turn,usage.map(|u|u.to_string()),at]).unwrap();
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn compaction_links_first_request_after_adoption_without_storage_or_estimates() {
     watchdog(|| {
@@ -653,6 +664,7 @@ fn compaction_links_first_request_after_adoption_without_storage_or_estimates() 
     });
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn forked_thread_does_not_attribute_its_first_request_to_inherited_summaries() {
     watchdog(|| {
@@ -710,6 +722,7 @@ fn forked_thread_does_not_attribute_its_first_request_to_inherited_summaries() {
     });
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn active_shell_public_pages_ignore_newer_terminal_history() {
     use crate::{config::Config, control::db::Store, protocol::*, storage::DbWorker};
@@ -772,6 +785,7 @@ async fn active_shell_public_pages_ignore_newer_terminal_history() {
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn active_shell_cursor_keeps_watermark_live_state_and_time_filters() {
     let c = db();

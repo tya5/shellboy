@@ -53,6 +53,7 @@ fn field<'a>(node: &'a UiNode, key: &str) -> Option<&'a str> {
         .map(|field| field.value.as_str())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn history_usage_is_bound_to_exact_adopted_attempt_and_keeps_saved_json_unchanged() {
     let root = tempfile::tempdir().unwrap();
@@ -253,6 +254,7 @@ fn render_details(ui: &mut UiState<crate::tui_terminal::Native>, nodes: Vec<UiNo
 
 /// #186: F6 shows the adopted request's measured bytes by source beside the
 /// provider-reported tokens, in both languages; unknown is never zero.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn details_show_request_bytes_beside_reported_tokens_in_both_languages() {
     use crate::model::wire_bytes::{Label, measure};

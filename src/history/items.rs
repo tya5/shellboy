@@ -291,6 +291,7 @@ pub fn projection_bytes(items: &[HistoryItem]) -> usize {
         .sum()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,6 +349,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod readable_reasoning_tests {
     use super::*;
@@ -515,6 +517,7 @@ mod readable_reasoning_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod structural_tool_tests {
     use super::*;

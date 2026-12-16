@@ -3,6 +3,7 @@ use crate::protocol::*;
 use shellboy_protocol::history_reply::HistoryRecallResult;
 use shellboy_tui::input_recall::recall;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

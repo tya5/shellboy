@@ -501,6 +501,7 @@ unsafe fn guard(child: i32, life: i32, status: i32, limit: i32) -> ! {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

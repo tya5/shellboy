@@ -357,6 +357,7 @@ pub(crate) fn status_sql(alias: &str) -> String {
 pub(crate) const SAVE_SQL: &str =
     "UPDATE automatic_compaction SET failure_json=?3 WHERE attempt_id=?1 AND token=?2";
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,6 +446,7 @@ pub(super) fn model_cause(error: &crate::model::ModelError, status: Option<u16>)
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod outcome_contract_tests {
     use super::*;
@@ -652,6 +654,7 @@ mod outcome_contract_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod retention_contract_tests {
     use super::*;
@@ -686,6 +689,7 @@ mod retention_contract_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod schema_contract_tests {
     #[test]

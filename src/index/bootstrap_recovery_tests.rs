@@ -42,6 +42,7 @@ fn seed(db: &mut Connection, count: usize, work: &Work) {
     tx.commit().unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn bootstrap_seek_is_bounded_on_read_only_connection_at_all_cursor_boundaries() {
     let mut db = recovery_db();
@@ -88,6 +89,7 @@ fn bootstrap_seek_is_bounded_on_read_only_connection_at_all_cursor_boundaries() 
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn bootstrap_pages_advance_the_cursor_to_completion() {
     let mut db = recovery_db();
@@ -129,6 +131,7 @@ fn bootstrap_pages_advance_the_cursor_to_completion() {
     assert_eq!(cursor.as_deref(), Some("index.bootstrap.000127"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn bootstrap_exact_byte_budget_defers_the_next_record_without_loss() {
     let mut db = recovery_db();
@@ -156,6 +159,7 @@ fn bootstrap_exact_byte_budget_defers_the_next_record_without_loss() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn bootstrap_oversized_record_gets_its_own_count_and_byte_bounded_page() {
     for count in [1, 128] {
@@ -198,6 +202,7 @@ fn bootstrap_oversized_record_gets_its_own_count_and_byte_bounded_page() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn bootstrap_decode_failure_rolls_back_only_the_current_page() {
     let mut db = recovery_db();

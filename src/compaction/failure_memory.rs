@@ -96,6 +96,7 @@ pub(super) fn provider_turn_key(
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

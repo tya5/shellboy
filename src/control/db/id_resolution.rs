@@ -112,6 +112,7 @@ fn prefix_upper_bound(prefix: &str) -> Option<String> {
     None
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

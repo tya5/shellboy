@@ -1,6 +1,7 @@
 use super::*;
 use crate::protocol::{ApiError, ErrorCode};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn unrelated_domain_errors_keep_their_code_hint_and_details() {
     let error = ApiError::new(ErrorCode::InvalidArgument, "synthetic argument error")
@@ -15,6 +16,7 @@ fn unrelated_domain_errors_keep_their_code_hint_and_details() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn sqlite_errors_are_not_relabelled_as_history_faults() {
     let failure = Failure::from(crate::storage::StorageError::Sqlite(

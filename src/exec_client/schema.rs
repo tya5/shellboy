@@ -29,6 +29,7 @@ impl Schema {
         }
         errors
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn check(&self, value: &Value) -> Vec<String> {
         self.check_raw(&value.to_string())
@@ -399,6 +400,7 @@ fn lengths(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

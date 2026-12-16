@@ -90,6 +90,7 @@ async fn finish(f: Fixture, server: tokio::task::JoinHandle<()>) {
     f.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn one_request_summary_preserves_latest_state_and_adopts_exact_selected_sources() {
     let root = tempfile::tempdir().unwrap();
@@ -139,6 +140,7 @@ async fn one_request_summary_preserves_latest_state_and_adopts_exact_selected_so
     finish(f, server).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn oversized_but_shrinking_summary_is_adopted_once_and_records_the_exceeded_limit() {
     let root = tempfile::tempdir().unwrap();
@@ -172,6 +174,7 @@ async fn oversized_but_shrinking_summary_is_adopted_once_and_records_the_exceede
     finish(f, server).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn nonshrinking_failure_is_suppressed_until_the_selection_changes() {
     let root = tempfile::tempdir().unwrap();
@@ -209,6 +212,7 @@ async fn nonshrinking_failure_is_suppressed_until_the_selection_changes() {
     finish(f, server).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn bounded_summary_override_and_unicode_character_count_and_nonshrinking_rejection() {
     let root = tempfile::tempdir().unwrap();
@@ -236,6 +240,7 @@ async fn bounded_summary_override_and_unicode_character_count_and_nonshrinking_r
     finish(f, server).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn explicit_range_is_sent_as_one_summary_request() {
     let root = tempfile::tempdir().unwrap();

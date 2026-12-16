@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "model/output_limit_tests.rs"]
 mod output_limit_tests;
@@ -1181,6 +1182,7 @@ impl ResponseStream {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod shell_argument_policy_tests {
     use super::*;
@@ -1254,6 +1256,7 @@ mod shell_argument_policy_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod embedding_failure_tests {
     use super::*;
@@ -1297,6 +1300,7 @@ mod embedding_failure_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod s1b_stream_error_tests {
     use super::*;

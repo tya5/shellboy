@@ -2955,6 +2955,7 @@ pub(crate) const EXPERIMENTAL: &[OperationId] = &[
     OperationId::ContextRemove,
 ];
 impl OperationId {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) const ALL: &'static [Self] = &[
         Self::Status,

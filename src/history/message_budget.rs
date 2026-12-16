@@ -205,6 +205,7 @@ fn valid(value: &Value, relation: &MessageProvenance) -> bool {
         .is_none_or(|id| !relation.expect_reply && !id.trim().is_empty() && id.len() <= 256)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

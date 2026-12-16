@@ -119,6 +119,7 @@ pub(super) async fn close(control: Arc<Control>, owner: DataOwner) {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn outstanding_now_receipt_applies_at_the_normal_driver_boundary() {
     use crate::protocol::{Deliver, WaitArgs, WaitCondition};
@@ -231,6 +232,7 @@ async fn outstanding_now_receipt_applies_at_the_normal_driver_boundary() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn human_acceptance_between_next_and_prepare_refreshes_source_before_http() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -395,6 +397,7 @@ async fn human_acceptance_between_next_and_prepare_refreshes_source_before_http(
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn permanent_adoption_error_is_typed_recovers_and_leaves_no_partial_attempt() {
     let (root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -472,6 +475,7 @@ async fn permanent_adoption_error_is_typed_recovers_and_leaves_no_partial_attemp
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn client_initialization_failure_recovers_once_instead_of_rekicking_preparation() {
     let (root, mut owner, old_control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -548,6 +552,7 @@ async fn client_initialization_failure_recovers_once_instead_of_rekicking_prepar
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn held_source_is_deferred_but_malformed_or_unexplained_source_still_fails() {
     let (root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -627,6 +632,7 @@ async fn held_source_is_deferred_but_malformed_or_unexplained_source_still_fails
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn adoption_selection_conflict_rolls_back_without_entering_recovery() {
     let (root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -712,6 +718,7 @@ async fn adoption_selection_conflict_rolls_back_without_entering_recovery() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -1032,6 +1039,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn obsolete_recovery_leaves_history_unchanged_and_keeps_attempt_audit() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -1162,6 +1170,7 @@ async fn obsolete_recovery_leaves_history_unchanged_and_keeps_attempt_audit() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn saved_tool_result_notifies_its_selected_history_only_after_commit() {
     for rollback in [false, true] {
@@ -1281,6 +1290,7 @@ async fn saved_tool_result_notifies_its_selected_history_only_after_commit() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn already_admitted_tool_calls_cannot_create_an_execution_or_spawn_again() {
     for saved in ["running", "completed"] {
@@ -1440,6 +1450,7 @@ async fn already_admitted_tool_calls_cannot_create_an_execution_or_spawn_again()
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn suppressed_turn_start_is_a_conflict_and_keeps_the_saved_request_ready() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -1500,6 +1511,7 @@ async fn suppressed_turn_start_is_a_conflict_and_keeps_the_saved_request_ready()
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(any(unix, windows))]
 #[tokio::test]
 async fn interrupted_reserved_call_finishes_its_pair_without_native_creation() {
@@ -1574,6 +1586,7 @@ async fn interrupted_reserved_call_finishes_its_pair_without_native_creation() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn interrupted_unfinished_group_waits_for_pairs_instead_of_rechecking() {
     for state in ["running", "recovery_wait"] {
@@ -1690,6 +1703,7 @@ async fn interrupted_unfinished_group_waits_for_pairs_instead_of_rechecking() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(unix)]
 #[tokio::test]
 async fn a_run_shell_refused_for_descriptor_headroom_is_a_typed_tool_error_and_saved_failed() {
@@ -1735,6 +1749,7 @@ async fn a_run_shell_refused_for_descriptor_headroom_is_a_typed_tool_error_and_s
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(unix)]
 #[tokio::test]
 async fn a_reported_running_shell_can_be_backgrounded_immediately() {
@@ -1991,6 +2006,7 @@ async fn a_reported_running_shell_can_be_backgrounded_immediately() {
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn successful_attempt_admission_notifies_after_preparing_browser_read_without_headers() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -2064,6 +2080,7 @@ async fn successful_attempt_admission_notifies_after_preparing_browser_read_with
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn stop_accepted_after_driver_exit_choice_is_settled_at_retirement() {
     crate::test_watchdog::watchdog("stop/driver retirement ownership handoff", async {
@@ -2107,6 +2124,7 @@ async fn stop_accepted_after_driver_exit_choice_is_settled_at_retirement() {
     }).await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn stopping_keeps_queued_input_held_with_the_recorded_reason() {
     for explicit in [true, false] {
@@ -2155,6 +2173,7 @@ async fn stopping_keeps_queued_input_held_with_the_recorded_reason() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn concurrent_stop_completion_does_not_start_model_work() {
     crate::test_watchdog::watchdog("serialized absent-driver stop handoff", async {
@@ -2175,6 +2194,7 @@ async fn concurrent_stop_completion_does_not_start_model_work() {
 
 /// #186: the admitted attempt records the measured bytes of exactly the body
 /// sent, by source, and `usage get --attempt` reads them back.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn admitted_attempt_records_the_exact_sent_body_bytes_by_source() {
     use crate::shared::wire_bytes::Category;
@@ -2278,6 +2298,7 @@ async fn admitted_attempt_records_the_exact_sent_body_bytes_by_source() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cancelled_reply_notice_reaches_next_admission_without_changing_current_path() {
     let (_root, owner, control, first) = fixture("http://127.0.0.1:9/v1").await;
@@ -2376,6 +2397,7 @@ async fn cancelled_reply_notice_reaches_next_admission_without_changing_current_
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(unix)]
 #[tokio::test]
 async fn unknown_arguments_are_ignored_with_a_warning_and_other_calls_continue() {
@@ -2454,6 +2476,7 @@ async fn unknown_arguments_are_ignored_with_a_warning_and_other_calls_continue()
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn an_active_run_keeps_its_request_settings_after_reload() {
     let (root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -2500,6 +2523,7 @@ async fn an_active_run_keeps_its_request_settings_after_reload() {
     drop(root);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn extra_instructions_raw_json_and_saved_raw_snapshot_never_become_internal_bundles() {
     for body in [
@@ -2706,6 +2730,7 @@ async fn seed_completed_outgoing_attachment(
     (destination, node, operation, origin)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovery_rewind_stops_exact_waiting_run_and_preserves_held_input_body_and_receipt() {
     let (root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -2996,6 +3021,7 @@ async fn recovery_rewind_stops_exact_waiting_run_and_preserves_held_input_body_a
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovery_rewind_refuses_retained_driver_without_cancelling_or_mutating() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -3043,6 +3069,7 @@ async fn recovery_rewind_refuses_retained_driver_without_cancelling_or_mutating(
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovery_rewind_group_boundary_failure_rolls_back_stop_path_branch_and_receipt() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -3168,6 +3195,7 @@ async fn recovery_rewind_group_boundary_failure_rolls_back_stop_path_branch_and_
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovery_rewind_terminal_reply_creates_run_after_path_rewrite() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -3289,6 +3317,7 @@ async fn recovery_rewind_terminal_reply_creates_run_after_path_rewrite() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
     use crate::protocol::{EventsWaitArgs, PaintedReply};
@@ -3464,6 +3493,7 @@ async fn stopped_http_reply_returning_late_publishes_one_keyed_retirement() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn received_attempt_is_not_adopted_after_interrupt_and_run_carries_next_turn() {
     received_attempt_fence(false).await;
@@ -3600,6 +3630,7 @@ async fn received_attempt_fence(truncated: bool) {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn extra_instruction_warning_survives_snapshot_replay() {
     use crate::protocol::{LayerArgs, StatusArgs};
@@ -3698,16 +3729,19 @@ async fn extra_instruction_warning_survives_snapshot_replay() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn selected_reply_keeps_reserved_id_across_producer_close_and_adoption() {
     selected_reply_adoption_cut(false, false).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn selected_reply_output_limit_keeps_the_reserved_id() {
     selected_reply_adoption_cut(true, false).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn selected_reply_proof_ceiling_preserves_saved_membership() {
     selected_reply_adoption_cut(false, true).await;
@@ -3915,6 +3949,7 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn selected_reply_replacement_fences_late_adoption() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
@@ -4078,6 +4113,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
     close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn selected_reply_stop_saves_the_painted_reply_without_a_live_successor() {
     let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;

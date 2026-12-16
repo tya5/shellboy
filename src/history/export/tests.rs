@@ -1,5 +1,6 @@
 use super::*;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn export_cursor_keeps_saved_order_after_adoption_and_collection() {
     let db = Connection::open_in_memory().unwrap();
@@ -40,6 +41,7 @@ fn export_cursor_keeps_saved_order_after_adoption_and_collection() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn export_selected_tombstone_marks_external_and_missing_edges() {
     let db = Connection::open_in_memory().unwrap();

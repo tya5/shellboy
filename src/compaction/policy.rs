@@ -191,6 +191,7 @@ pub(super) fn safe_prefix(s: &Snapshot) -> usize {
         .unwrap_or(s.groups.len())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

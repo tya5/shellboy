@@ -351,6 +351,7 @@ pub(crate) fn execute(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn command(
     db: &Connection,
@@ -418,6 +419,7 @@ fn admit(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

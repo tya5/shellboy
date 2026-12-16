@@ -163,6 +163,7 @@ async fn run_observed(
     .await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) async fn run_prepared(
     prepared: owner_session::Prepared,
@@ -588,6 +589,7 @@ fn spawn_owner(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
@@ -632,6 +634,7 @@ mod lifecycle_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod attach_deadline_tests {
     use super::{ATTACH_READY_TIMEOUT, wait_for_owner};
@@ -684,6 +687,7 @@ mod attach_deadline_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod detached_tests {
     use std::process::Stdio;
@@ -731,6 +735,7 @@ mod detached_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod storage_failure_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -767,6 +772,7 @@ mod storage_failure_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 #[path = "serve_termination_tests.rs"]
 mod termination_tests;

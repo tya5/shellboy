@@ -1259,6 +1259,7 @@ pub fn auto_at_tokens_for(thread: Option<u64>, connection: Option<&Connection>) 
         .unwrap_or(DEFAULT_AUTO_AT_TOKENS)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod spill_policy_tests {
     use super::SpillPolicy;
@@ -1282,6 +1283,7 @@ mod spill_policy_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod palette_tests {
     use super::Config;

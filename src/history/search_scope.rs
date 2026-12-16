@@ -34,6 +34,7 @@ pub(crate) fn contains(db: &Connection, thread: &str, node: &str) -> rusqlite::R
         .query_row(params![thread, node], |row| row.get(0))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

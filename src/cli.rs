@@ -3694,6 +3694,7 @@ fn draft_list_kind_parser() -> impl clap::builder::TypedValueParser<Value = wire
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod typed_ask_cli_tests {
     use super::*;

@@ -12,6 +12,7 @@ pub(super) struct EmbeddingIdentity {
     pub(super) requested_dimensions: Option<usize>,
 }
 impl EmbeddingIdentity {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn configured(config: &Config, key: String) -> Self {
         configured_profile(config).unwrap().adoption(key, None)
@@ -56,6 +57,7 @@ impl ConfiguredProfile {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn configured_profile(config: &Config) -> Option<ConfiguredProfile> {
     let name = config.embedding.connection.as_deref()?;
@@ -67,11 +69,13 @@ fn configured_profile(config: &Config) -> Option<ConfiguredProfile> {
     ))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn endpoint_family_key(config: &Config) -> Option<String> {
     configured_profile(config).map(|profile| profile.family)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn profile_key(config: &Config) -> Option<String> {
     configured_profile(config).map(|profile| profile.key)
@@ -760,6 +764,7 @@ fn read_next_delay(
             .unwrap_or(Duration::from_millis(1))
     }))
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1175,6 +1180,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod retained_bytes_tests {
     use super::*;

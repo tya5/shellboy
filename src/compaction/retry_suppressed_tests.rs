@@ -2,6 +2,7 @@
 use super::discard;
 use serde_json::{Value, json};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn retry_suppressed_is_preparation_only_and_has_no_provider_facts() {
     let permitted = json!({
@@ -44,6 +45,7 @@ fn retry_suppressed_is_preparation_only_and_has_no_provider_facts() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn retry_suppressed_schema_is_closed_and_exposes_no_memory_identity() {
     let schema =

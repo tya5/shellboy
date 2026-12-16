@@ -114,5 +114,6 @@ fn new_output(path: &Path) -> io::Result<AtomicFile> {
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;

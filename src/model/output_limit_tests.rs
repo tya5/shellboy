@@ -6,6 +6,7 @@ fn sse(event: Value) -> Vec<u8> {
     format!("data: {event}\n\n").into_bytes()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn exact_output_limit_reasons_are_typed_and_keep_partial_text_for_each_dialect() {
     let mut responses = dialect::Stream::new(Api::Responses);
@@ -110,6 +111,7 @@ fn exact_output_limit_reasons_are_typed_and_keep_partial_text_for_each_dialect()
     assert_eq!(messages.finish(false).unwrap_err().kind, "output_limit");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn unrelated_incomplete_reasons_and_transport_eof_are_not_output_limit() {
     let responses_content_filter =
@@ -174,6 +176,7 @@ fn unrelated_incomplete_reasons_and_transport_eof_are_not_output_limit() {
     assert_eq!(interrupted.finish(false).unwrap_err().kind, "incomplete");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn json_output_limit_preserves_exact_reason_and_does_not_enable_messages_json() {
     let raw = dialect::decode_json(

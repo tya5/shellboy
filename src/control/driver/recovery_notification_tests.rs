@@ -32,6 +32,7 @@ pub(super) fn assert_reason_and_event(
     reason
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovery_attention_is_committed_once_per_transition_and_silent_for_stale_or_stopped_turns()
 {
@@ -122,6 +123,7 @@ async fn recovery_attention_is_committed_once_per_transition_and_silent_for_stal
     preparation_tests::close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn preparation_recovery_also_publishes_only_the_new_transition() {
     let (_root, owner, control, accepted) =
@@ -157,6 +159,7 @@ async fn preparation_recovery_also_publishes_only_the_new_transition() {
     preparation_tests::close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn frontend_delivers_background_and_child_recovery_without_selecting_them() {
     let (root, owner, control, accepted) =
@@ -242,6 +245,7 @@ async fn frontend_delivers_background_and_child_recovery_without_selecting_them(
     serving.await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn recovery_timestamp_is_atomic_fenced_and_preserves_details() {
     let (_root, owner, control, accepted) =
@@ -364,6 +368,7 @@ async fn recovery_timestamp_is_atomic_fenced_and_preserves_details() {
         .unwrap();
     preparation_tests::close(control, owner).await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn terminal_provider_failure_through_retry_persists_one_transition_time() {
     let (_root, owner, control, accepted) =
@@ -454,6 +459,7 @@ async fn terminal_provider_failure_through_retry_persists_one_transition_time() 
     assert_eq!(attempt["state"], "incomplete");
     preparation_tests::close(control, owner).await;
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn capacity_failure_through_drive_persists_one_transition_time() {
     let (root, mut owner, old_control, accepted) =
@@ -484,6 +490,7 @@ async fn capacity_failure_through_drive_persists_one_transition_time() {
     preparation_tests::close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn low_disk_holds_the_turn_and_explicit_retry_resumes_after_space_returns() {
     let (root, owner, control, accepted) =
@@ -532,6 +539,7 @@ async fn low_disk_holds_the_turn_and_explicit_retry_resumes_after_space_returns(
     drop(root);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn existing_turn_preparation_failure_persists_one_transition_time() {
     let (_root, owner, control, accepted) =
@@ -601,6 +609,7 @@ fn reset_time() -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::from_timestamp(2_000_000_000, 0).unwrap()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn usage_limit_retry_does_not_resume_a_stopping_run() {
     use crate::control::usage_limit_retry::drive;
@@ -627,6 +636,7 @@ async fn usage_limit_retry_does_not_resume_a_stopping_run() {
     preparation_tests::close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn human_message_consumes_the_saved_usage_limit_reset() {
     use crate::control::usage_limit_retry::drive;
@@ -709,6 +719,7 @@ async fn human_message_consumes_the_saved_usage_limit_reset() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn owner_usage_limit_evaluation_respects_opt_out_after_reset() {
     use crate::control::usage_limit_retry::drive;
@@ -729,6 +740,7 @@ async fn owner_usage_limit_evaluation_respects_opt_out_after_reset() {
     preparation_tests::close(control, owner).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn only_a_new_usage_limit_reset_can_admit_the_turn_again() {
     use crate::control::usage_limit_retry::drive;

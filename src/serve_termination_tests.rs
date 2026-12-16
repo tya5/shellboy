@@ -29,6 +29,7 @@ fn detach_serve_stdout(original: OwnedFd) {
     assert_eq!(unsafe { libc::dup2(original.as_raw_fd(), 1) }, 1);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated Unix serve signal fixture"]
 async fn owner_child() {
@@ -157,26 +158,31 @@ async fn assert_force(signal: libc::c_int, second_signal: Option<libc::c_int>) {
     .unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn repeated_term_forces_and_skips_stopped() {
     assert_force(libc::SIGTERM, Some(libc::SIGTERM)).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn repeated_interrupt_forces_and_skips_stopped() {
     assert_force(libc::SIGINT, Some(libc::SIGINT)).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn term_after_interrupt_forces_and_skips_stopped() {
     assert_force(libc::SIGINT, Some(libc::SIGTERM)).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn hup_budget_expiry_forces_and_skips_stopped() {
     assert_force(libc::SIGHUP, None).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn hup_completes_without_force_and_emits_stopped() {
     crate::test_watchdog::watchdog("Unix serve completes real HUP without force", async {

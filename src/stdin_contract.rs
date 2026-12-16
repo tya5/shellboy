@@ -3,6 +3,7 @@ use crate::protocol::*;
 use serde_json::{Value, json};
 use shellboy_protocol::shell_reply::ShellDetails;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn public_shell_status_records_allow_additive_fields() {
     let schema: Value =
@@ -15,6 +16,7 @@ fn public_shell_status_records_allow_additive_fields() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn new_shell_record_defaults_missing_stdin_facts_to_unknown() {
     let details: ShellDetails = serde_json::from_value(
@@ -25,6 +27,7 @@ fn new_shell_record_defaults_missing_stdin_facts_to_unknown() {
     assert_eq!(details.stdin_last_write_at, None);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn merged_typed_list_preserves_nullable_stdin_facts_and_pre283_missing_fields() {
     let original = json!({"execution_id":"s","run_id":"r","thread_id":"t","started_at":null,"ended_at":null,"state":"running","exit_code":null,"command_excerpt":null,"command_characters":0,"command_excerpt_redacted":false,"command_excerpt_truncated":false,"started_at_known":false,"future_extension":true});

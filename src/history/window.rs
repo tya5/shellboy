@@ -478,6 +478,7 @@ const ITEM_PAYLOAD_SQL: &str = "SELECT payload_json,length(payload_json) FROM no
 #[doc(hidden)]
 pub const STATEMENTS_FOR_TESTS: [&str; 4] = [TOTAL_SQL, NODE_SQL, ORDINAL_SQL, WINDOW_SQL];
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod items_source_guard_tests {
     use super::*;

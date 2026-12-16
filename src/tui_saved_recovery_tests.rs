@@ -3,6 +3,7 @@ use crate::{history::window_facts::recovery::*, protocol::ErrorCode};
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::history_observation::recovery::apply_window;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,9 +263,11 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod batch_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[tokio::test]
 async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessing_the_stage() {

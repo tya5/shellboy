@@ -341,6 +341,7 @@ fn same_claim(db: &Connection, claimed: &Claimed) -> Result<bool, StorageError> 
     Ok(false)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod admission_tests {
     use super::*;

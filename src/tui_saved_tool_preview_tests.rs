@@ -1,20 +1,26 @@
 //! Display-only tails. Original node text/items and CLI raw reads remain immutable.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::control::{
     Control,
     output::preview::{PreviewLimits, preview_tail},
 };
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::protocol::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::history_node::UiNode;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::presentation::{BlockKind, OutputStream, PresentationBlock, PresentationField};
 use shellboy_tui::received_projection::seal_node;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use shellboy_tui::selected_preview::{PreviewPage, normalize_page};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) async fn execution_preview(
     control: &Control,
@@ -64,6 +70,7 @@ pub(super) async fn execution_preview(
     .await?
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) async fn preview(
     control: &Control,
@@ -85,6 +92,7 @@ pub(super) async fn preview(
 
 /// Existing paused-tool refresh shares the same finite raw-preview work without
 /// reloading message bodies or unrelated recovery/usage metadata.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) async fn enrich_previews(
     control: &Control,
@@ -96,6 +104,7 @@ pub(super) async fn enrich_previews(
 
 /// Facts and source projection belong to the same admitted read transaction.
 /// Reuse that exact correlation without another DB-worker source lookup.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) async fn enrich_previews_observed(
     control: &Control,
@@ -106,6 +115,7 @@ pub(super) async fn enrich_previews_observed(
     enrich_previews_inner(control, nodes, width, Some(facts)).await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 async fn enrich_previews_inner(
     control: &Control,
@@ -165,6 +175,7 @@ async fn enrich_previews_inner(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn observed_execution(
     facts: &crate::history::window_facts::tools::ToolFacts,
@@ -193,6 +204,7 @@ fn observed_execution(
     source.execution_id.clone().ok_or_else(unavailable)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn apply_preview(
     p: &mut shellboy_tui::presentation::NodePresentation,
@@ -313,6 +325,7 @@ fn apply_preview(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

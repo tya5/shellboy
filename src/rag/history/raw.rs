@@ -270,6 +270,7 @@ pub(super) fn keyword(db: &Connection, witness: &Value, query: &str) -> Result<O
     Ok(best)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

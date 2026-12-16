@@ -5,6 +5,7 @@
 
 pub(super) const INVALID: &str = "x'ffffffffffffffffffffffff'";
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     // Since, ended-after and the cursor position are Rust keys; the page seek

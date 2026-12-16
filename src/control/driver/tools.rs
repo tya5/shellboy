@@ -261,6 +261,7 @@ fn cancelled_after(call_id: &str, result: &Value) -> Value {
     cancelled_call(reason, message, Some(prerequisite))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod cancellation_tests {
     use super::*;

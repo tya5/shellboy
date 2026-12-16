@@ -9,6 +9,7 @@ pub(super) struct SearchGuard {
     #[cfg(test)]
     refresh_gate: Option<Arc<RefreshGate>>,
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 struct RefreshGate {
     ready: Mutex<Option<tokio::sync::oneshot::Sender<usize>>>,
@@ -300,6 +301,7 @@ fn refresh_hits(
     Ok(hits)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

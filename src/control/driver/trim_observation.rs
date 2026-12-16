@@ -8,6 +8,7 @@ impl DriverTrimObservation {
         Self(value)
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn persist_applied(
         &self,
@@ -47,6 +48,7 @@ impl DriverTrimObservation {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

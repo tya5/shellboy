@@ -1,6 +1,7 @@
 //! Exercise the actual history handler and exact final Response, not just the ledger helper.
 use super::*;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn notification_provenance_survives_history_reads_and_replay() {
     let root = tempfile::tempdir().unwrap();
@@ -87,6 +88,7 @@ async fn notification_provenance_survives_history_reads_and_replay() {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn history_read_returns_summary_parts_and_text_cursor() {
     let root = tempfile::tempdir().unwrap();

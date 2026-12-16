@@ -541,6 +541,7 @@ impl EmbeddingAdoption {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod metadata_tests {
     use super::*;

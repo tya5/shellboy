@@ -40,6 +40,7 @@ pub fn block_for<'a>(item: &'a Value, dialect: &str) -> Option<&'a Value> {
         .flatten()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

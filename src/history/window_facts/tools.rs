@@ -4,6 +4,7 @@ use crate::{
     storage::StorageError,
 };
 use rusqlite::Connection;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use rusqlite::OptionalExtension;
 
@@ -14,6 +15,7 @@ pub(crate) use shellboy_protocol::history_reply::HistoryWindowToolCall as CallSo
 
 // The node's saved group uses the existing (group_id, call_id) primary key.
 // Only old nodes without a group field need the unambiguous result-relation fallback.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) const SOURCE_SQL: &str = concat!(
     r"
@@ -56,6 +58,7 @@ WHERE c.group_id=COALESCE(
                    AND json_extract(n.payload_json,'$.group_id')=c.group_id))"
 );
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) const PRIOR_REASON_SQL: &str = r"
 SELECT CASE WHEN json_valid(json_extract(n.payload_json,'$.item.output'))
@@ -80,6 +83,7 @@ impl ToolFacts {
             notices: self.notices,
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn sources(&self) -> &[CallSource] {
         &self.sources
@@ -115,6 +119,7 @@ impl ToolFacts {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn read_tx_reference(
     db: &Connection,

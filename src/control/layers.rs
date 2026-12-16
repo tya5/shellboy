@@ -819,6 +819,7 @@ fn encode(value: impl serde::Serialize) -> Result<Value, ApiError> {
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod layer_read_tests {
     use super::*;

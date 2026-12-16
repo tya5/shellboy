@@ -4,6 +4,7 @@ use super::{
     ModelError, ModelResponse,
     http::{AttemptFailure, RateAdmission, ResponseFacts, ResponseReceived},
 };
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::control::state::AttemptTransition;
 use crate::protocol::{ApiError, ErrorCode};
@@ -87,6 +88,7 @@ fn failure_body(attempt: &str, failure: &AttemptFailure) -> Value {
     json!({"attempt_id":attempt,"error":error,"partial_text":failure.partial_text,"partial_reasoning":failure.partial_reasoning,"completed_items":failure.completed_items,"raw_response":failure.raw_response})
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) async fn persist_received_attempt(
     database: &DbWorker,
@@ -945,6 +947,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn fail_attempt(
     db: &SqlConnection,
@@ -1056,6 +1059,7 @@ fn normalized_failure(error: &Value) -> (Value, Option<crate::usage::StandardUsa
     (error, usage)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) fn incomplete_attempt(
     db: &SqlConnection,
@@ -1067,6 +1071,7 @@ pub(crate) fn incomplete_attempt(
     Ok(AttemptTransition::Applied)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod ownership_tests {
     use super::*;

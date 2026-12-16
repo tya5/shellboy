@@ -69,6 +69,7 @@ impl AtomicFile {
         self.file.as_mut().expect("temporary file is open")
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn path(&self) -> &Path {
         &self.temporary

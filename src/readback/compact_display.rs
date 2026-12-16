@@ -24,6 +24,7 @@ pub(crate) fn last_compaction(db: &Connection, thread: &str) -> Result<Value, Ap
     Ok(json!({"bounded_candidate":candidate,"coverage":page["coverage"]}))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +166,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod outcome_tests {
     use super::*;

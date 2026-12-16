@@ -240,6 +240,7 @@ impl Lease {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,6 +372,11 @@ mod tests {
         assert!(second._permit.is_none());
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Uses paused Tokio time and fixed feedback offsets to check the provider rate gate"
+    )]
     async fn concurrent_429_feedback_preserves_latest_deadline_and_one_backoff_wave() {
         let gate = RateGate::new(60_000);
         let generation = gate.generation();
@@ -395,6 +401,11 @@ mod tests {
         assert!(state.until.unwrap() >= started + Duration::from_secs(17));
     }
     #[tokio::test(start_paused = true)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Uses paused Tokio time and fixed feedback offsets to check the provider rate gate"
+    )]
     async fn concurrent_429s_do_not_multiply_backoff_in_one_generation() {
         let gate = RateGate::new(60_000);
         let generation = gate.generation();
@@ -408,6 +419,11 @@ mod tests {
         );
     }
     #[tokio::test(start_paused = true)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Uses paused Tokio time and fixed feedback offsets to check the provider rate gate"
+    )]
     async fn stale_feedback_does_not_hide_a_newer_throttle_wave() {
         let gate = RateGate::new(60_000);
         let old = gate.generation();
@@ -465,6 +481,11 @@ mod tests {
         assert!(gate.feedback.lock().unwrap().beyond_clock);
     }
     #[tokio::test(start_paused = true)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Uses paused Tokio time and fixed feedback offsets to check the provider rate gate"
+    )]
     async fn long_provider_wait_defers_without_truncation() {
         let gate = RateGate::new(60_000);
         gate.throttle(Some(Duration::from_secs(601)), gate.generation());

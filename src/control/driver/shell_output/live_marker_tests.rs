@@ -10,11 +10,13 @@ use shellboy_protocol::event_reply::EventsWaitResult;
 use shellboy_protocol::event_reply::EventsWaitStatus;
 use std::{collections::BTreeMap, sync::Arc};
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn actual_output_commit_reports_only_its_execution_to_output_waiters() {
     marker_case(false).await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rolled_back_output_batch_reports_no_output_entry() {
     marker_case(true).await;
@@ -195,6 +197,7 @@ async fn marker_case(rollback: bool) {
     owner.shutdown().await.unwrap();
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn service_endpoint_retires_even_when_output_cannot_be_saved() {
     for obstructed in [false, true] {

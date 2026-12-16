@@ -48,6 +48,7 @@ impl frontend::ClipboardBackend for FixtureClipboard {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_body() {
     use crate::{protocol::*, shared::draft::UiAttachment};
@@ -389,6 +390,7 @@ impl ClipboardBackend for FailedClipboard {
         Box::pin(async { unreachable!("copy not requested") })
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn submitted_image_failure_is_reported_once_while_unsubmitted_failure_keeps_draft_notice() {
     let (root, owner, control, server) = crate::tui_attached_fixture::fixture().await;

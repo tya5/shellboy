@@ -29,6 +29,7 @@ impl ForegroundSlot {
         })
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn release_matching(&self, execution: Option<&str>) -> Option<(String, bool)> {
         let target = self.release_target(execution)?;
@@ -44,6 +45,7 @@ impl ForegroundSlot {
             .filter(|(id, sender)| id == execution && !sender.is_closed())
             .map(|_| apply())
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn waiting_execution(&self) -> Option<String> {
         self.current
@@ -89,6 +91,7 @@ impl ForegroundReceiver {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

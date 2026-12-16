@@ -237,6 +237,7 @@ fn read_file(path: &Path) -> Result<ServiceEndpoint, ApiError> {
     Ok(endpoint)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

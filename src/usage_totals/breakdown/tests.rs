@@ -43,6 +43,7 @@ fn args(group: &str) -> UsageGetArgs {
         ..Default::default()
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn exact_statistics_periods_states_unknowns_and_read_only_counts() {
     let db = fixture();
@@ -130,6 +131,7 @@ fn exact_statistics_periods_states_unknowns_and_read_only_counts() {
         value["elapsed_ms"]
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn malformed_legacy_usage_zero_and_independent_numeric_validation() {
     let db = fixture();
@@ -183,6 +185,7 @@ fn malformed_legacy_usage_zero_and_independent_numeric_validation() {
         6
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn offsets_hour_day_buckets_subseconds_and_tie_identity() {
     let db = fixture();
@@ -225,6 +228,7 @@ fn offsets_hour_day_buckets_subseconds_and_tie_identity() {
     a.timezone = None;
     assert!(read(&db, &a, "f").is_ok());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn group_cursor_bounds_scope_owner_filters_and_watermark() {
     let db = fixture();
@@ -282,6 +286,7 @@ fn group_cursor_bounds_scope_owner_filters_and_watermark() {
     scoped.turn_id = Some("t1".into());
     assert_eq!(read(&db, &scoped, "f").unwrap()["items"][0]["key"], "t1");
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn recent_period_skips_old_attempts_and_summaries_without_losing_wider_period_totals() {
     let db = fixture();
@@ -368,6 +373,7 @@ fn walk_totals(db: &Connection, mut args: UsageGetArgs) -> (u64, u64) {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn legacy_rowid_cursor_requires_restarting_grouped_usage() {
     let db = fixture();
@@ -389,6 +395,7 @@ fn legacy_rowid_cursor_requires_restarting_grouped_usage() {
     assert_eq!(read(&db, &a, "fixture").unwrap()["more"], false);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn rejects_invalid_grouping_parameters() {
     for (key, value) in [
@@ -406,6 +413,7 @@ fn rejects_invalid_grouping_parameters() {
     a.group_by = None;
     assert!(validate(&a).is_err());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn descendants_overflow_and_unreported_input_are_not_inferred() {
     let db = fixture();
@@ -452,6 +460,7 @@ fn descendants_overflow_and_unreported_input_are_not_inferred() {
     assert_eq!(g["cache"]["ratio"], 1.0);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn unusable_saved_times_do_not_contribute_to_period_groups() {
     let db = fixture();
@@ -492,6 +501,7 @@ fn unusable_saved_times_do_not_contribute_to_period_groups() {
     assert!(v["items"].as_array().unwrap().is_empty());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn fractional_boundaries_are_exact_for_grouped_usage() {
     let db = fixture();
@@ -521,6 +531,7 @@ fn fractional_boundaries_are_exact_for_grouped_usage() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn grouped_arguments_serialize_group_and_timezone() {
     let value = serde_json::to_value(args("thread")).unwrap();
@@ -528,6 +539,7 @@ fn grouped_arguments_serialize_group_and_timezone() {
     assert_eq!(value["timezone"], "UTC");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn grouped_text_wire_roundtrip_preserves_absent_null_empty_and_cursor_values() {
     let absent: UsageGetArgs = serde_json::from_value(json!({})).unwrap();
@@ -595,6 +607,7 @@ fn insert_summary(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn compaction_usage_uses_first_request_time_half_open_buckets_and_unknowns() {
     let db = fixture();
@@ -653,6 +666,7 @@ fn compaction_usage_uses_first_request_time_half_open_buckets_and_unknowns() {
     assert_eq!(value["malformed_compaction_records"], 0);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn compaction_without_requests_stays_unknown() {
     let empty = fixture();
@@ -670,6 +684,7 @@ fn compaction_without_requests_stays_unknown() {
     assert_eq!(result["items"][0]["total"]["input_tokens"]["known_sum"], 7);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn grouped_connection_rates_follow_candidate_window() {
     let db = fixture();
@@ -695,6 +710,7 @@ fn grouped_connection_rates_follow_candidate_window() {
     assert_eq!(rates["wait_unknown"], 1);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn model_groups_use_existing_bounded_attempt_scan_and_do_not_invent_summary_usage() {
     let db = fixture();
@@ -754,6 +770,7 @@ fn model_groups_use_existing_bounded_attempt_scan_and_do_not_invent_summary_usag
     assert_eq!(second["more"], false);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn model_group_by_validates() {
     let mut a = args("model");
@@ -762,6 +779,7 @@ fn model_group_by_validates() {
     assert_eq!(validate(&a).unwrap_err().code, ErrorCode::InvalidArgument);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn bounded_shell_exit_groups_preserve_unknown_and_scope_to_thread() {
     let db = fixture();
@@ -790,6 +808,7 @@ fn bounded_shell_exit_groups_preserve_unknown_and_scope_to_thread() {
     assert_eq!(value["outside_period_count"], 1);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn shell_exit_group_cursor_pages_groups_and_keeps_scope_bound() {
     let db = fixture();

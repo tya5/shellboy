@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 mod handler_relay;
 pub use handler_relay::relay_handler_stdio;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) use handler_relay::relay_line;
 #[cfg(unix)]
@@ -26,6 +27,7 @@ mod server;
 pub use server::LocalServer;
 #[cfg(unix)]
 pub(crate) use server::MAX_CONNECTIONS;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) use server::tests::Fixture as TestServer;
 pub(crate) use server::{AdmissionRefusals, MAX_WAIT_WORK, is_independent_read, is_wait};
@@ -1131,6 +1133,7 @@ fn handshake_timeout() -> ApiError {
         .hint("Check that the owner is responsive and retry the connection; do not infer a protocol version change from this timeout")
         .details(serde_json::json!({"phase":"handshake","request_may_have_been_applied":false}))
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 async fn call_stream<S: AsyncRead + AsyncWrite + Unpin>(
     stream: S,
@@ -1177,6 +1180,7 @@ async fn exchange_hello<S: AsyncRead + AsyncWrite + Unpin>(
     Ok(welcome)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 async fn call_stream_requiring_capability<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
@@ -1322,6 +1326,7 @@ impl Client {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod frame_delivery_tests {
     use super::*;
@@ -2713,6 +2718,11 @@ mod frame_delivery_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Checks exact frame expiry on the paused Tokio clock, not wall-clock latency"
+    )]
     async fn reply_delivery_releases_stalled_connections_at_deadline() {
         for read_reply in [false, true] {
             let (mut client, stream) = tokio::io::duplex(4096);
@@ -2899,6 +2909,7 @@ mod frame_delivery_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod typed_ask_wire_tests {
     use super::*;

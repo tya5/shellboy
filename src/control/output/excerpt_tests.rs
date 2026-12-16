@@ -18,6 +18,7 @@ async fn retained_output(
     (dir, ShellOutputReader::new(db, "instance"))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn bounded_excerpt_continues_using_stored_encoding() {
     let text = format!("START{}END", "日本語".repeat(2000));
@@ -57,6 +58,7 @@ async fn bounded_excerpt_continues_using_stored_encoding() {
     assert!(!read.decode_errors);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn expired_excerpt_never_returns_remaining_raw_output_or_a_pointer() {
     let (_dir, reader) = retained_output(

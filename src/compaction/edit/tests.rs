@@ -114,6 +114,7 @@ impl Fixture {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn middle_omission_restore_preserves_later_nodes_and_attachment_exclusion() {
     let fixture = Fixture::new().await;
@@ -194,6 +195,7 @@ async fn middle_omission_restore_preserves_later_nodes_and_attachment_exclusion(
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn automatic_trim_keeps_current_request_between_omitted_ranges() {
     let fixture = Fixture::new().await;
@@ -253,6 +255,7 @@ async fn automatic_trim_keeps_current_request_between_omitted_ranges() {
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn maximum_omission_adopts_available_reduction_and_attachment_exclusion() {
     let fixture = Fixture::new().await;
@@ -286,6 +289,7 @@ async fn maximum_omission_adopts_available_reduction_and_attachment_exclusion() 
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn automatic_maximum_omits_old_tool_group_and_keeps_latest_complete_tool_group() {
     let fixture = Fixture::new().await;
@@ -306,6 +310,7 @@ async fn automatic_maximum_omits_old_tool_group_and_keeps_latest_complete_tool_g
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn cancelled_stale_selection_and_stopping_run_reject_without_replacements() {
     let fixture = Fixture::new().await;
@@ -363,6 +368,7 @@ async fn cancelled_stale_selection_and_stopping_run_reject_without_replacements(
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn estimates_use_replay_unicode_and_same_model_usage_with_current_fixed_overhead() {
     let fixture = Fixture::new().await;
@@ -403,6 +409,7 @@ async fn estimates_use_replay_unicode_and_same_model_usage_with_current_fixed_ov
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn missing_or_deleted_context_targets_are_domain_errors_not_storage_failures() {
     let fixture = Fixture::new().await;
@@ -424,6 +431,7 @@ async fn missing_or_deleted_context_targets_are_domain_errors_not_storage_failur
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn activation_measures_failed_request_not_later_appended_input() {
     let fixture = Fixture::new().await;
@@ -453,6 +461,7 @@ async fn activation_measures_failed_request_not_later_appended_input() {
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn maximum_plan_does_not_stop_after_the_first_old_tool_group() {
     let fixture = Fixture::new().await;
@@ -485,6 +494,7 @@ async fn maximum_plan_does_not_stop_after_the_first_old_tool_group() {
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn default_restore_undoes_newest_selected_edit_even_when_earlier_on_path() {
     let fixture = Fixture::new().await;
@@ -542,6 +552,7 @@ async fn default_restore_undoes_newest_selected_edit_even_when_earlier_on_path()
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn marker_explicitly_reports_current_turn_work_after_the_retained_request() {
     let fixture = Fixture::new().await;
@@ -599,6 +610,7 @@ async fn marker_explicitly_reports_current_turn_work_after_the_retained_request(
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn middle_omission_attachment_notice_and_warning_only_describe_new_exclusions() {
     for attachment_state in [None, Some("active"), Some("excluded")] {
@@ -650,6 +662,7 @@ async fn middle_omission_attachment_notice_and_warning_only_describe_new_exclusi
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn restore_from_first_omitted_source_targets_that_marker_instead_of_the_latest_edit() {
     let fixture = Fixture::new().await;
@@ -696,6 +709,7 @@ async fn restore_from_first_omitted_source_targets_that_marker_instead_of_the_la
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn ambiguous_first_source_restore_requires_an_explicit_marker_id_without_editing_the_path() {
     let fixture = Fixture::new().await;
@@ -740,6 +754,7 @@ async fn ambiguous_first_source_restore_requires_an_explicit_marker_id_without_e
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn changed_attachment_selection_aborts_without_a_false_exclusion_notice_or_path_change() {
     let fixture = Fixture::new().await;
@@ -762,6 +777,7 @@ async fn changed_attachment_selection_aborts_without_a_false_exclusion_notice_or
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn maximum_trim_adopts_a_small_safe_reduction_even_when_retained_suffix_exceeds_half() {
     let fixture = Fixture::new().await;
@@ -795,6 +811,7 @@ async fn maximum_trim_adopts_a_small_safe_reduction_even_when_retained_suffix_ex
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn no_unprotected_groups_leave_history_unchanged() {
     let fixture = Fixture::new().await;
@@ -812,6 +829,7 @@ async fn no_unprotected_groups_leave_history_unchanged() {
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn latest_complete_tool_group_survives_even_with_a_later_assistant_group() {
     let fixture = Fixture::new().await;
@@ -832,6 +850,7 @@ async fn latest_complete_tool_group_survives_even_with_a_later_assistant_group()
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn pending_protection_and_incomplete_groups_are_never_automatic_omission_candidates() {
     let fixture = Fixture::new().await;
@@ -853,6 +872,7 @@ async fn pending_protection_and_incomplete_groups_are_never_automatic_omission_c
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn legacy_large_usage_feeds_context_and_baseline_without_rewriting_rows() {
     let fixture = Fixture::new().await;
@@ -920,6 +940,7 @@ async fn legacy_large_usage_feeds_context_and_baseline_without_rewriting_rows() 
     fixture.close().await;
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn compact_notice_preserves_original_references_for_explicit_and_maximal_omission() {
     crate::test_watchdog::watchdog("src/compaction/edit/tests.rs: compact_notice_preserves_original_references_for_explicit_and_maximal_omission", async {
