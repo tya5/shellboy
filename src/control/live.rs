@@ -45,6 +45,8 @@ pub(super) struct LiveRegistry {
     shells: Mutex<HashMap<String, LiveShell>>,
     #[cfg(all(test, unix))]
     pub(super) test_registration: Mutex<()>,
+    #[cfg(all(test, unix))]
+    shell_published: std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>,
 }
 impl LiveRegistry {
     /// Hold driver and shell publication closed across a recovery rewind commit.
@@ -362,7 +364,29 @@ impl LiveRegistry {
     pub(super) async fn register_shell(&self, execution: String, shell: LiveShell) {
         #[cfg(all(test, unix))]
         let _registration = self.test_registration.lock().await;
+        #[cfg(all(test, unix))]
+        let published = execution.clone();
         self.shells.lock().await.insert(execution, shell);
+        #[cfg(all(test, unix))]
+        if let Some(observer) = self.shell_published.lock().unwrap().remove(&published) {
+            let _ = observer.send(());
+        }
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn observe_shell_published(
+        &self,
+        execution: &str,
+    ) -> tokio::sync::oneshot::Receiver<()> {
+        let (publish, observed) = tokio::sync::oneshot::channel();
+        assert!(
+            self.shell_published
+                .lock()
+                .unwrap()
+                .insert(execution.to_owned(), publish)
+                .is_none()
+        );
+        observed
     }
 
     pub(super) async fn remove_shell(&self, execution: &str) {
