@@ -798,6 +798,14 @@ impl Control {
         request: Request,
         disconnected: CancellationToken,
     ) -> Response<Value> {
+        // Direct callers do not pass through the IPC envelope gate. Reject
+        // before admission and before receipt-free response sizing can mask it.
+        if let Err(mut error) = crate::protocol::validate_operation_id_length(&request.operation_id)
+        {
+            error.details.as_mut().expect("operation ID limit details")["request_may_have_been_applied"] =
+                Value::Bool(false);
+            return Response::failure(String::new(), error);
+        }
         let control = self.clone();
         let operation = request.operation_id.clone();
         let usage_context = crate::usage_totals::read_context();
