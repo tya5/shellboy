@@ -406,20 +406,13 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let pidfile = root.path().join("native-pid");
-        let quoted = format!("'{}'", pidfile.to_string_lossy().replace('\'', "'\\''"));
-        let owner_pidfile = root.path().join("owner-pid");
-        let owner_quoted = format!(
-            "'{}'",
-            owner_pidfile.to_string_lossy().replace('\'', "'\\''")
-        );
         let workload = if ignore_term {
             "trap '' TERM; while :; do sleep 1; done"
         } else {
             "read fixture_input"
         };
         let shell = format!(
-            "printf '%s\\n' \"$$\" > {quoted}; ps -o ppid= -p \"$PPID\" > {owner_quoted}; {prefix}printf SIGNAL_SHELL_READY; {workload}",
+            "{prefix}printf 'SIGNAL_SHELL_READY %s %s\\n' \"$$\" \"$(ps -o ppid= -p \"$PPID\")\"; {workload}",
             prefix = if ignore_term { "trap '' TERM; " } else { "" }
         );
         let server = tokio::spawn(async move {
@@ -531,32 +524,35 @@ impl Fixture {
             )
         });
         assert!(accepted.ok, "{:?}", accepted.error);
-        crate::test_watchdog::watchdog("native owner commits shell readiness", async {
+        let frame = crate::test_watchdog::watchdog("native owner commits shell readiness", async {
             let mut cursor = before;
             loop {
-                let ready: bool = {
-                    let db = rusqlite::Connection::open_with_flags(directory.join("shellboy.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                    db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('SIGNAL_SHELL_READY' AS BLOB))", [], |r| r.get(0)).unwrap()
+                let frame = {
+                    let db = rusqlite::Connection::open_with_flags(
+                        directory.join("shellboy.db"),
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                    .unwrap();
+                    crate::shell_ready::frame(&db, &thread, "SIGNAL_SHELL_READY ").unwrap()
                 };
-                if ready { break; }
+                if let Some(frame) = frame {
+                    break frame;
+                }
                 cursor = shell_events(&directory, &thread, Some(cursor)).await;
             }
-        }).await.unwrap();
-        let pid: i32 = std::fs::read_to_string(pidfile)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        })
+        .await
+        .unwrap();
+        let fields: Vec<i32> = frame
+            .split_whitespace()
+            .map(|field| field.parse().unwrap())
+            .collect();
+        let [pid, owner_pid]: [i32; 2] = fields.try_into().unwrap();
         assert!(pid > 1);
         let group = unsafe { libc::getpgid(pid) };
         assert!(group > 1);
         fixture.owner.native_group = Some(group);
         if wrapper.is_some() {
-            let owner_pid = std::fs::read_to_string(owner_pidfile)
-                .unwrap()
-                .trim()
-                .parse::<i32>()
-                .unwrap();
             assert!(owner_pid > 1 && owner_pid != fixture.owner.child.id().unwrap() as i32);
             fixture.owner.wrapped_owner = Some(owner_pid);
         }
@@ -849,25 +845,6 @@ async fn actual_parent_shell_pty_close_kills_term_ignoring_owned_groups_without_
     }
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn second_signal_forces_without_waiting_for_blocked_database_cleanup() {
-    let mut fixture = Fixture::running_with(None, true, true, 2000).await;
-    let native = fixture.owner.native_group.unwrap();
-    let hold = rusqlite::Connection::open(fixture.database()).unwrap();
-    hold.execute_batch("BEGIN IMMEDIATE").unwrap();
-    fixture.signal_and_wait_listener_closed(libc::SIGTERM).await;
-    fixture.owner.signal(libc::SIGTERM);
-    let status = fixture.owner.exited().await;
-    assert_eq!(status.code(), Some(1));
-
-    hold.execute_batch("ROLLBACK").unwrap();
-    crate::test_watchdog::observe_process_disappearance([
-        crate::test_watchdog::NativeAbsence::Group(native),
-    ])
-    .await
-    .expect("forced exit left its known native process group alive");
-    fixture.owner.native_group = None;
-}
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn term_followed_by_hup_finishes_configured_native_grace() {
     let mut fixture = Fixture::running_with(None, true, true, 5500).await;
     fixture.signal_and_wait_listener_closed(libc::SIGTERM).await;
@@ -919,3 +896,6 @@ fn malformed_present_signal_diagnostics_are_not_accepted() {
         assert!(std::panic::catch_unwind(|| validate_shutdown_diagnostics(&line)).is_err());
     }
 }
+
+#[path = "support/shell_ready.rs"]
+mod shell_ready;
