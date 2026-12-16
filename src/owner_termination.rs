@@ -562,6 +562,7 @@ mod tests {
             .kill_on_drop(true)
             .spawn()
             .unwrap();
+        let mut grace_input = child.stdin.take().unwrap();
         let mut frames = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
         crate::test_watchdog::watchdog("isolated native signal disposition", async {
             assert_eq!(
@@ -574,7 +575,7 @@ mod tests {
                     frames.next_line().await.unwrap().as_deref(),
                     Some("signal-hup-accepted")
                 );
-                child.stdin.take().unwrap().write_all(&[1]).await.unwrap();
+                grace_input.write_all(&[1]).await.unwrap();
             }
             if signal == libc::SIGTERM {
                 assert_eq!(
@@ -584,7 +585,7 @@ mod tests {
                 if repeat {
                     assert_eq!(unsafe { libc::kill(child.id().unwrap() as i32, signal) }, 0);
                 } else {
-                    child.stdin.take().unwrap().write_all(&[1]).await.unwrap();
+                    grace_input.write_all(&[1]).await.unwrap();
                 }
                 let expected = if repeat {
                     "signal-force-explicit"
