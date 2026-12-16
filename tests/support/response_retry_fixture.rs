@@ -575,3 +575,12 @@ pub(super) fn fixture_request_log_lines(f: &Fixture) -> usize {
         .lines()
         .count()
 }
+
+pub(super) fn terminal_sse(prefix: &str, event: &str, headers: &str) -> Reply {
+    Reply::http(
+        200,
+        "text/event-stream",
+        &format!("{prefix}data: {event}\n\n"),
+        headers,
+    )
+}

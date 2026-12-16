@@ -45,6 +45,7 @@ pub fn wait_for_condition<T>(
 }
 
 #[cfg(unix)]
+#[allow(dead_code)] // The library also includes these shared test helpers.
 #[derive(Clone, Copy)]
 pub enum NativeAbsence {
     Process(i32),
@@ -53,6 +54,7 @@ pub enum NativeAbsence {
 
 /// #701: kernel exit notification is not proof of native absence.
 #[cfg(unix)]
+#[allow(dead_code)]
 #[track_caller]
 pub fn observe_process_disappearance(
     targets: impl IntoIterator<Item = NativeAbsence>,

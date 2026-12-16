@@ -252,6 +252,8 @@ pub struct Control {
     storage_failure: OnceLock<Option<i32>>,
     admission: Arc<request_admission::RequestAdmission>,
     waits: wait::WaitRegistry,
+    #[cfg(test)]
+    summary_observers: compact::SummaryObservers,
     runtime_operations: Mutex<HashMap<String, RuntimeOperation>>,
     /// One `config.set` at a time; held until its file work has truly ended.
     config_write: Arc<Mutex<()>>,
@@ -567,6 +569,8 @@ impl Control {
             storage_failure: OnceLock::new(),
             admission: request_admission::RequestAdmission::new(changed),
             waits,
+            #[cfg(test)]
+            summary_observers: compact::SummaryObservers::default(),
             runtime_operations: Mutex::new(HashMap::new()),
             config_write: Arc::new(Mutex::new(())),
             definition_id_key: crate::config_edit::DefinitionIdKey::new(),
