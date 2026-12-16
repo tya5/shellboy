@@ -30,11 +30,21 @@ fn working_instructions(body: &Value) -> Option<(String, &str)> {
         "instructions must have one developer message"
     );
     messages.first().map(|text| {
-        let (header, original) = text.split_once('\n').expect("one header LF before original body");
-        assert!(!header.chars().any(|ch| ch.is_control() || matches!(ch,'\u{2028}'|'\u{2029}')));
-        let quoted = header.strip_prefix("Working instructions from ").unwrap()
-            .strip_suffix(" (user-editable; Shellboy loads the file at the start of each new Turn, so the text below is current for this Turn and its retries):").unwrap();
-        (serde_json::from_str(quoted).expect("header path is a JSON string"), original)
+        let (header, original) = text
+            .split_once('\n')
+            .expect("one header LF before original body");
+        assert!(
+            !header
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+        );
+        let metadata = header.strip_prefix("Working instructions from ").unwrap();
+        let source = serde_json::Deserializer::from_str(metadata)
+            .into_iter::<String>()
+            .next()
+            .expect("header has a source path")
+            .expect("header path is a JSON string");
+        (source, original)
     })
 }
 fn assert_working_instructions(body: &Value, path: &std::path::Path, original: &str) {
