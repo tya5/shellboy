@@ -114,8 +114,14 @@ impl ApiError {
     }
 
     pub(crate) fn scope_storage_operation(mut self) -> Self {
-        self.storage_operation_scoped =
+        self.storage_operation_scoped |=
             crate::storage::is_operation_scoped_sqlite(self.sqlite_primary_code());
+        self
+    }
+
+    /// Reading an authoritative terminal receipt is not a new failed write.
+    pub(crate) fn with_settled_receipt(mut self) -> Self {
+        self.storage_operation_scoped = true;
         self
     }
 

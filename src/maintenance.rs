@@ -166,6 +166,11 @@ impl Signals {
         if runs.is_empty() {
             return;
         }
+        self.restore_ended_runs(runs);
+        self.mark(Work::EndedRuns);
+    }
+    /// Retain the unfinished IDs without synthesizing a retry mark.
+    pub(crate) fn restore_ended_runs(&self, runs: Vec<String>) {
         let overflow = {
             let mut queue = self.ended_runs.lock().expect("ended runs");
             for run in runs.into_iter().rev() {
@@ -177,7 +182,6 @@ impl Signals {
             queue.truncate(ENDED_RUNS_CAPACITY);
             overflow
         };
-        self.mark(Work::EndedRuns);
         if overflow {
             self.mark(Work::EventBacklog);
         }
