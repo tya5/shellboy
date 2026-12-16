@@ -252,6 +252,21 @@ pub fn schema_json() -> String {
     let request = serde_json::json!({"oneOf": request_options});
     definitions.insert("Request".into(), request);
     add_root!("Response", Response<Value>);
+    let response = definitions.get_mut("Response").expect("response schema");
+    response["properties"]["operation_id"]["minLength"] = 1.into();
+    response["if"] = serde_json::json!({"not":{"required":["operation_id"]}});
+    response["then"] = serde_json::json!({
+        "required":["error"], "not":{"required":["result"]},
+        "properties":{
+            "ok":{"const":false},
+            "error":{"type":"object","required":["code","details"],"properties":{
+                "code":{"const":"invalid_argument"},
+                "details":{"type":"object","required":["field","limit_bytes"],"properties":{
+                    "field":{"const":"operation_id"},"limit_bytes":{"const":MAX_OPAQUE_TOKEN_BYTES}
+                }}
+            }}
+        }
+    });
     definitions.insert("Command".into(), command_schema_value);
     add_root!("Error", ApiError);
     add_root!("Origin", Origin);

@@ -419,10 +419,26 @@ impl Validate for Request {
     }
 }
 
+fn deserialize_response_operation_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let id = String::deserialize(deserializer)?;
+    if id.trim().is_empty() {
+        return Err(serde::de::Error::custom(
+            "response operation_id must be nonempty when present",
+        ));
+    }
+    Ok(id)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Response<T> {
     pub protocol_version: u32,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "deserialize_response_operation_id"
+    )]
     pub operation_id: String,
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -449,6 +465,17 @@ impl<T> Response<T> {
             error: Some(error.with_recovery_hint()),
         }
     }
+    pub(crate) fn is_no_echo_rejection(&self) -> bool {
+        !self.ok
+            && self.operation_id.is_empty()
+            && self.error.as_ref().is_some_and(|error| {
+                error.code == ErrorCode::InvalidArgument
+                    && error.details.as_ref().is_some_and(|details| {
+                        details["field"] == "operation_id"
+                            && details["limit_bytes"] == MAX_OPAQUE_TOKEN_BYTES
+                    })
+            })
+    }
     pub fn validate(&self) -> Result<(), ApiError> {
         if self.protocol_version != PROTOCOL_VERSION {
             return Err(ApiError::protocol_mismatch(
@@ -457,16 +484,7 @@ impl<T> Response<T> {
                 true,
             ));
         }
-        let over_limit = !self.ok
-            && self.operation_id.is_empty()
-            && self.error.as_ref().is_some_and(|error| {
-                error.code == ErrorCode::InvalidArgument
-                    && error.details.as_ref().is_some_and(|details| {
-                        details["field"] == "operation_id"
-                            && details["limit_bytes"] == MAX_OPAQUE_TOKEN_BYTES
-                    })
-            });
-        if !over_limit {
+        if !self.is_no_echo_rejection() {
             nonempty(&self.operation_id, "operation_id")?;
         }
         if (self.ok && self.result.is_some() && self.error.is_none())

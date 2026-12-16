@@ -301,8 +301,8 @@ requestの書込み開始後にI/O失敗、途中切断、または不正な応�
 
 For a complete request with a usable operation ID, the connection task owns the final frame. Owner-side failures carry `details.stage` and `details.reason`; a clean peer EOF before the final frame cancels observation without replying, while an extra byte or read error produces a typed failure. After writing the final frame, keep the stream open until peer EOF, including during owner shutdown; flushing alone does not prove delivery. A fatal listener error stops accepting and reports the failure without itself dropping accepted connections. Already accepted mutations remain owned by Control. On owner shutdown, stop accepting, drain Control, then cut off final delivery. Control owns the result, including interrupted observations; the transport does not race it against stop. At cutoff, poll only a pending final write once. If it completes, wait for peer EOF as usual; otherwise abandon it without writing a second frame. Completed delivery is never cut off and there is no timer. Headless enters ordered shutdown on a fatal listener failure; TUI reports degraded IPC and remains interactive until Quit.
 
-frame長が適正なJSON requestをdecode後に検証で拒否した場合は、元IDのerror応答を返して閉じる。
-未知のcommand、未知のtop-level/args項目、型違い・必須欠落（例: 新しいclientが古いownerへ送る追加項目 `human`）も、非空 `operation_id` を持つ適正なJSONなら同様に元IDの `invalid_argument` を返して閉じる（#244 A1）。`message` は未知のcommand/項目名（制御文字を `?` に置換し64文字まで）を示し、値は含めない。`details` は `reason`（`unknown_command` / `unknown_field` / `unknown_request_field` / `invalid_shape`）、該当する `command` と `name`、`request_may_have_been_applied=false` を持つ。decodeは副作用・dispatch・admission・receipt作成より前に完結し、拒否時は何も実行しない。応答を受けたclientは不確実な変更として扱わず、receiptの照会も案内しない。`operation_id` を取り出せないframeは従来どおり応答なしで閉じる。requestは厳格（`deny_unknown_fields`）のままで、変わるのは失敗の返し方だけであり、PROTOCOL_VERSIONは変えない。
+frame長が適正なJSON requestをdecode後に検証で拒否した場合は、ID長超過を除き、元IDのerror応答を返して閉じる。
+未知のcommand、未知のtop-level/args項目、型違い・必須欠落（例: 新しいclientが古いownerへ送る追加項目 `human`）も、上限内の非空 `operation_id` を持つ適正なJSONなら同様に元IDの `invalid_argument` を返して閉じる（#244 A1）。`message` は未知のcommand/項目名（制御文字を `?` に置換し64文字まで）を示し、値は含めない。`details` は `reason`（`unknown_command` / `unknown_field` / `unknown_request_field` / `invalid_shape`）、該当する `command` と `name`、`request_may_have_been_applied=false` を持つ。decodeは副作用・dispatch・admission・receipt作成より前に完結し、拒否時は何も実行しない。応答を受けたclientは不確実な変更として扱わず、receiptの照会も案内しない。`operation_id` を取り出せないframeは従来どおり応答なしで閉じる。requestは厳格（`deny_unknown_fields`）のままで、変わるのは失敗の返し方だけであり、PROTOCOL_VERSIONは変えない。
 wire版・8MiB上限・既存error codeは変更しない。
 
 
@@ -310,7 +310,7 @@ wire版・8MiB上限・既存error codeは変更しない。
 
 原CLI契約どおり、handshake前のローカル検証/接続失敗は、operation IDを持つ場合だけ表示する。
 不在時に空文字や仮のowner IDを生成しない。ローカルerror JSONから `operation_id` を省略し、
-ownerからのResponse型は引き続き非空ID必須とする。明示 `--operation-id` または通信失敗の
+ownerからのResponse型はID長超過の型付き拒否を除き、非空ID必須とする。明示 `--operation-id` または通信失敗の
 `details.operation_id` が既知の場合は従来どおり表示し、再照会可能な実IDを保持する。
 
 
