@@ -77,6 +77,8 @@ struct Shared {
     state: AtomicU32,
     #[cfg(all(test, unix))]
     accepted: OnceLock<tokio::sync::mpsc::UnboundedSender<Source>>,
+    #[cfg(all(test, unix))]
+    force_decision: OnceLock<fn(bool)>,
     forced: AtomicBool,
     logged: AtomicU8,
     notify: Notify,
@@ -96,6 +98,8 @@ impl Shared {
             state: AtomicU32::new(0),
             #[cfg(all(test, unix))]
             accepted: OnceLock::new(),
+            #[cfg(all(test, unix))]
+            force_decision: OnceLock::new(),
             forced: AtomicBool::new(false),
             logged: AtomicU8::new(0),
             notify: Notify::new(),
@@ -204,6 +208,10 @@ impl Shared {
                 "signal-force-{}",
                 if deadline { "deadline" } else { "explicit" }
             );
+        }
+        #[cfg(all(test, unix))]
+        if let Some(decision) = self.force_decision.get() {
+            decision(deadline);
         }
         self.flush();
         self.record(
@@ -501,6 +509,7 @@ mod tests {
         let observer = Termination::install(runtime.handle()).unwrap();
         let (send, mut accepted) = tokio::sync::mpsc::unbounded_channel();
         assert!(observer.shared.accepted.set(send).is_ok());
+        assert!(observer.shared.force_decision.set(force_frame).is_ok());
         eprintln!("signal-observer-ready");
         runtime.block_on(async {
             match accepted.recv().await.unwrap() {
@@ -513,14 +522,17 @@ mod tests {
                     assert!(!observer.forced());
                     observer.complete();
                 }
-                Source::Term => std::future::pending().await,
+                Source::Term => {
+                    eprintln!("signal-term-accepted");
+                    std::future::pending().await
+                }
                 _ => panic!("unexpected native signal"),
             }
         });
     }
 
     #[cfg(unix)]
-    async fn signal_disposition(signal: libc::c_int) -> std::process::ExitStatus {
+    async fn signal_disposition(signal: libc::c_int, repeat: bool) -> std::process::ExitStatus {
         use std::process::Stdio;
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
         let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
@@ -550,6 +562,21 @@ mod tests {
                 );
                 child.stdin.take().unwrap().write_all(&[1]).await.unwrap();
             }
+            if signal == libc::SIGTERM {
+                assert_eq!(
+                    frames.next_line().await.unwrap().as_deref(),
+                    Some("signal-term-accepted")
+                );
+                if repeat {
+                    assert_eq!(unsafe { libc::kill(child.id().unwrap() as i32, signal) }, 0);
+                }
+                let expected = if repeat {
+                    "signal-force-explicit"
+                } else {
+                    "signal-force-deadline"
+                };
+                assert_eq!(frames.next_line().await.unwrap().as_deref(), Some(expected));
+            }
             child.wait().await.unwrap()
         })
         .await
@@ -559,13 +586,25 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn accepted_hup_allows_graceful_completion() {
-        assert!(signal_disposition(libc::SIGHUP).await.success());
+        assert!(signal_disposition(libc::SIGHUP, false).await.success());
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn one_signal_deadline_is_enforced_even_when_the_main_thread_is_stalled() {
-        assert_eq!(signal_disposition(libc::SIGTERM).await.code(), Some(1));
+        assert_eq!(
+            signal_disposition(libc::SIGTERM, false).await.code(),
+            Some(1)
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn repeated_term_chooses_explicit_force() {
+        assert_eq!(
+            signal_disposition(libc::SIGTERM, true).await.code(),
+            Some(1)
+        );
     }
 
     #[test]
@@ -595,4 +634,14 @@ mod tests {
         state.signal(Source::Term);
         assert_ne!(state.state.load(Ordering::Acquire) & EXPLICIT_FORCE, 0);
     }
+}
+
+#[cfg(all(test, unix))]
+#[path = "tui_native_force_tests.rs"]
+mod native_force;
+
+#[cfg(all(test, unix))]
+fn force_frame(deadline: bool) {
+    let decision = if deadline { "deadline" } else { "explicit" };
+    eprintln!("signal-force-{decision}");
 }

@@ -272,18 +272,52 @@ async fn child_thread(control: &Arc<Control>, parent: &str) -> String {
         .unwrap()
         .to_owned()
 }
-async fn process_started(path: &std::path::Path) -> i32 {
-    crate::test_watchdog::wait_for_condition("process writes its PID", async || {
-        tokio::fs::read_to_string(path)
-            .await
-            .ok()?
-            .trim()
-            .parse()
-            .ok()
+async fn output_cursor(control: &Arc<Control>, thread: &str, after: Option<String>) -> String {
+    let timeout_ms = if after.is_some() { 30_000 } else { 0 };
+    let result = command(
+        control,
+        Command::EventsWait(EventsWaitArgs {
+            change_cursor: after,
+            thread_ids: vec![thread.into()],
+            execution_thread_id: Some(thread.into()),
+            timeout_ms,
+            include_output: true,
+            include_text: false,
+            include_reasoning_activity: false,
+            history_thread_ids: Vec::new(),
+            history_display: false,
+            named_request_recipient: None,
+            named_request_fence: None,
+        }),
+    )
+    .await;
+    if timeout_ms != 0 {
+        assert_eq!(result["status"], "changed", "{result}");
+    }
+    result["change_cursor"].as_str().unwrap().to_owned()
+}
+async fn process_started(control: &Arc<Control>, mut cursor: String, thread: &str) -> i32 {
+    crate::test_watchdog::watchdog("shell commits a complete PID frame", async {
+        loop {
+            let target = thread.to_owned();
+            let frame = control
+                .store
+                .database
+                .call(move |db| Ok(shell_ready::frame(db, &target, "HIERARCHY_READY ")?))
+                .await
+                .unwrap();
+            if let Some(frame) = frame {
+                let pid: i32 = frame.parse().unwrap();
+                assert!(pid > 1);
+                break pid;
+            }
+            cursor = output_cursor(control, thread, Some(cursor)).await;
+        }
     })
     .await
     .unwrap()
 }
+const PID_COMMAND: &str = "printf 'HIERARCHY_READY %s\\n' \"$$\"; exec sleep 60";
 fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
@@ -292,7 +326,7 @@ fn alive(pid: i32) -> bool {
 async fn stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_independent() {
     let _fixture = FIXTURE.lock().await;
     let (url, mut requests, server) = proxy().await;
-    let (directory, owner, control) = runtime(&url).await;
+    let (_directory, owner, control) = runtime(&url).await;
     let (send, receive) = mpsc::channel(32);
     let local = shellboy::ipc::LocalServer::bind(&owner, send)
         .await
@@ -305,43 +339,48 @@ async fn stopping_parent_reaps_only_its_shell_leaving_child_and_grandchild_runs_
     let independent = start(&control).await;
     let independent_first = incoming(&mut requests).await;
     let executable = env!("CARGO_BIN_EXE_shellboy").replace('\'', "'\\''");
-    let path = |name: &str| directory.path().join(format!("{name}.pid"));
-    let sleep = |name: &str| format!("printf '%s' $$ > '{}'; exec sleep 60", path(name).display());
+    let mut readiness = Vec::new();
+    for thread in [
+        &parent.thread_id,
+        &child,
+        &grandchild,
+        &independent.thread_id,
+    ] {
+        readiness.push((thread, output_cursor(&control, thread, None).await));
+    }
     independent_first
         .reply
-        .send(tool(&sleep("independent"), true))
+        .send(tool(PID_COMMAND, true))
         .ok()
         .unwrap();
     first
         .reply
         .send(tool(
             &format!(
-                "'{executable}' message send --thread '{child}' --text 'owned child'; {}",
-                sleep("parent")
+                "'{executable}' message send --thread '{child}' --text 'owned child'; {PID_COMMAND}"
             ),
             true,
         ))
         .ok()
         .unwrap();
     let mut held = std::collections::HashMap::new();
+    let (mut child_started, mut grandchild_started) = (false, false);
     while held.len() < 4 {
         let request = incoming(&mut requests).await;
         let thread = request_thread(&request.body);
-        if thread == child && !held.contains_key(&child) && !path("child").exists() {
-            request.reply.send(tool(&format!("'{executable}' message send --thread '{grandchild}' --text 'owned grandchild'; {}",sleep("child")),true)).ok().unwrap();
-        } else if thread == grandchild && !path("grandchild").exists() {
-            request
-                .reply
-                .send(tool(&sleep("grandchild"), true))
-                .ok()
-                .unwrap();
+        if thread == child && !child_started {
+            child_started = true;
+            request.reply.send(tool(&format!("'{executable}' message send --thread '{grandchild}' --text 'owned grandchild'; {PID_COMMAND}"), true)).ok().unwrap();
+        } else if thread == grandchild && !grandchild_started {
+            grandchild_started = true;
+            request.reply.send(tool(PID_COMMAND, true)).ok().unwrap();
         } else {
             assert!(held.insert(thread, request).is_none());
         }
     }
     let mut pids = Vec::new();
-    for name in ["parent", "child", "grandchild", "independent"] {
-        pids.push(process_started(&path(name)).await);
+    for (thread, cursor) in readiness {
+        pids.push(process_started(&control, cursor, thread).await);
     }
     let child_query = child.clone();
     let grand_query = grandchild.clone();
@@ -631,13 +670,12 @@ async fn model_cli_may_write_to_and_stop_an_independent_live_run() {
     let serving = tokio::spawn(control.clone().serve(receive));
     let independent = start(&control).await;
     let first = incoming(&mut requests).await;
-    let pidfile = directory.path().join("independent.pid");
+    let cursor = output_cursor(&control, &independent.thread_id, None).await;
     // This case tests cross-run permissions, not the default-closed stdin
     // contract. Keep this one target interactive so the actual write can run.
-    let target_command = format!("printf '%s' $$ > '{}'; exec sleep 60", pidfile.display());
-    first.reply.send(Reply::json(json!({"id":uuid::Uuid::new_v4().to_string(),"status":"completed","output":[{"type":"function_call","id":uuid::Uuid::new_v4().to_string(),"call_id":uuid::Uuid::new_v4().to_string(),"name":"shell","arguments":json!({"command":target_command,"background":true,"stdin_open":true}).to_string()}]}))).ok().unwrap();
+    first.reply.send(Reply::json(json!({"id":uuid::Uuid::new_v4().to_string(),"status":"completed","output":[{"type":"function_call","id":uuid::Uuid::new_v4().to_string(),"call_id":uuid::Uuid::new_v4().to_string(),"name":"shell","arguments":json!({"command":PID_COMMAND,"background":true,"stdin_open":true}).to_string()}]}))).ok().unwrap();
     let independent_held = incoming(&mut requests).await;
-    let pid = process_started(&pidfile).await;
+    let pid = process_started(&control, cursor, &independent.thread_id).await;
     let target_run = independent.run_id.clone().unwrap();
     let query_run = target_run.clone();
     let execution: String = control
@@ -813,3 +851,6 @@ async fn real_parent_cli_holds_ordinary_recovery_message_and_retries_child_and_g
     serving.abort();
     close(control, owner, server).await;
 }
+
+#[path = "support/shell_ready.rs"]
+mod shell_ready;

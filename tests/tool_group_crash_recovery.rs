@@ -480,10 +480,7 @@ impl Drop for KilledOwner {
 async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pairs() {
     use std::os::unix::process::CommandExt;
     let root = tempfile::tempdir().unwrap();
-    let pidfile = root.path().join("native-shell-pid");
-    let quoted = format!("'{}'", pidfile.to_string_lossy().replace('\'', "'\\''"));
-    let command =
-        format!("printf '%s\n' \"$$\" > {quoted} && printf CRASH_READY && read fixture_line");
+    let command = "printf 'CRASH_READY %s\n' \"$$\" && read fixture_line";
     let tool = json!({"id":"crash-tool","status":"completed","output":[{"type":"function_call","call_id":"call-crash","name":"shell","arguments":json!({"command":command,"stdin_open":true}).to_string()}]});
     let mut proxy = Proxy::new(Some(tool)).await;
     config(root.path(), &proxy.url);
@@ -573,22 +570,25 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
     .unwrap();
     assert!(response.ok, "{:?}", response.error);
     let _initial = proxy.next().await;
-    test_watchdog::watchdog("crash fixture's shell output commits", async {
+    let pid: i32 = test_watchdog::watchdog("crash fixture's shell output commits", async {
         let mut cursor = before_shell;
         loop {
-            let ready: bool = {
-                let db = rusqlite::Connection::open_with_flags(directory.join("shellboy.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                db.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN output_chunk o ON o.execution_id=s.id WHERE s.state='running' AND o.bytes=CAST('CRASH_READY' AS BLOB))", [], |r| r.get(0)).unwrap()
+            let frame = {
+                let db = rusqlite::Connection::open_with_flags(
+                    directory.join("shellboy.db"),
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .unwrap();
+                crate::shell_ready::frame(&db, &thread, "CRASH_READY ").unwrap()
             };
-            if ready { break; }
+            if let Some(frame) = frame {
+                break frame.parse().unwrap();
+            }
             cursor = events(Some(cursor)).await;
         }
-    }).await.unwrap();
-    let pid: i32 = std::fs::read_to_string(pidfile)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
+    })
+    .await
+    .unwrap();
     assert!(pid > 1);
     let group = unsafe { libc::getpgid(pid) };
     assert!(group > 1 && group != killed.child.id() as i32);
@@ -1074,3 +1074,7 @@ async fn forced_shutdown_boundaries_preserve_facts_and_recover_without_duplicate
         owner.shutdown().await.unwrap();
     }
 }
+
+#[cfg(unix)]
+#[path = "support/shell_ready.rs"]
+mod shell_ready;
