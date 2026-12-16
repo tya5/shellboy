@@ -6,6 +6,7 @@ use crate::ui_action::UiAction;
 use crossterm::event::KeyEvent;
 use serde_json::Value;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests;
 

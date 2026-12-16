@@ -473,6 +473,7 @@ fn section_label(section: &str) -> &str {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

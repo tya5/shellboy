@@ -1196,6 +1196,7 @@ pub(super) fn explicit_index_targets(args: &IndexArgs) -> bool {
     args.scope.is_some() || !args.thread_ids.is_empty() || !args.source_ids.is_empty()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod preview_notice_tests {
     use super::*;
@@ -1385,6 +1386,7 @@ mod preview_notice_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod initial_management_screen_tests {
     use super::*;

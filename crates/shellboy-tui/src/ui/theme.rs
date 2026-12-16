@@ -208,6 +208,7 @@ impl Palette {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod palette_tests {
     use super::*;

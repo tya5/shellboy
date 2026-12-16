@@ -9,6 +9,7 @@ use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
 mod autosave;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) mod test_host;
 mod update_batch;
@@ -28,6 +29,7 @@ use shellboy_protocol::{
 
 pub mod activity;
 use crate::bell;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod bell_mount;
 // Windows uses native console events; retain the Unix decoder for portable tests.
@@ -41,6 +43,7 @@ mod composer;
 mod details;
 pub mod live_work;
 use crate::watch;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod draft_mount;
 use shellboy_protocol::draft::{
@@ -51,6 +54,7 @@ mod history_interaction;
 use crate::history_items;
 use crate::history_items::ItemKey;
 pub(crate) mod i18n {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) use crate::i18n::assert_invariant_ui_symbols;
     pub(crate) use crate::i18n::{Message, local};
@@ -60,10 +64,12 @@ pub(crate) mod i18n {
 mod awaiting_human;
 mod branches;
 mod held_input;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod input;
 mod typed_ask;
 use crate::key_hints;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod key_hint_tests;
 mod lifecycle;
@@ -72,8 +78,10 @@ mod message_queue;
 mod models;
 #[allow(dead_code)]
 mod rewind;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod scroll_characterization_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod send_tests;
 pub use management::ManagementPopup;
@@ -82,17 +90,21 @@ mod operations;
 
 mod overlay;
 use crate::popup;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 use crate::test_deadline as deadline;
 mod popup_motion;
 mod presentation;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod program_status_tests;
 mod redraw;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 #[path = "terminal_guard_tests.rs"]
 mod terminal_guard_tests;
 pub(crate) use crate::text_width;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(all(test, unix))]
 mod text_width_pty_tests;
 use crate::terminal_session::{
@@ -129,6 +141,7 @@ use std::{
 
 use crate::history_node::UiNode;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::context_bar::ContextUsage;
 use crate::management_state::ManagementContext;
@@ -169,6 +182,7 @@ pub struct ManagementView {
     pub text: String,
     pub scroll: u16,
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::ThreadDeletionReply;
 
@@ -301,7 +315,13 @@ struct HistoryLayoutCache {
     unit_builds: usize,
 }
 impl HistoryLayoutCache {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn evict(&mut self, budget: usize) {
         let boundary = Instant::now();
         while self.storage.bytes() > budget && self.storage.evict_oldest(boundary) {}
@@ -6184,6 +6204,7 @@ pub fn run_in_session<H: Host>(
     })
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod layout_cache_tests {
     #[test]
@@ -6798,6 +6819,11 @@ mod layout_cache_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn attachment_unavailable_notice_is_localized_and_not_repeated_for_same_attempt() {
         for (language, expected) in [
             (shellboy_protocol::startup::UiLanguage::Ja, "形式未対応"),
@@ -6910,6 +6936,11 @@ mod layout_cache_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn revisit_footer_shows_saved_continuation_and_clears_with_new_snapshot() {
         use ratatui::{Terminal, backend::TestBackend};
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
@@ -6945,6 +6976,11 @@ mod layout_cache_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn retry_footer_renders_saved_counts_and_clears_them_after_success() {
         use crate::ui::text_width::UnicodeWidthStr;
         use ratatui::{Terminal, backend::TestBackend};
@@ -7014,6 +7050,11 @@ mod layout_cache_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn receive_gap_updates_are_scoped_and_preserve_history_layout() {
         let at = Instant::now();
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
@@ -7076,6 +7117,11 @@ mod layout_cache_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn activity_clock_preserves_history_and_rejects_stale_updates() {
         use shellboy_protocol::activity::ActivityPhase as Phase;
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
@@ -7157,6 +7203,11 @@ mod layout_cache_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn observation_loss_freezes_only_the_matching_view_without_reversing_a_displayed_second() {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
@@ -7375,6 +7426,11 @@ mod layout_cache_tests {
         assert!(!rendered.contains("unique deleted history"));
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn assert_uncached_equivalent(ui: &mut UiState<TestHost>, width: u16, height: u16) {
         let frame = Instant::now();
         let layout = ui.history_layout(width, height);
@@ -7906,11 +7962,17 @@ mod layout_cache_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod recovery_context_tests {
     use super::test_host::{Facts, TestHost};
     use super::*;
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn past_management_reference_does_not_change_current_recovery_or_normal_operation_context() {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/tmp"));
         ui.select_thread("current-thread".into());
@@ -7965,6 +8027,7 @@ mod recovery_context_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tool_refresh_tests {
     use super::test_host::{Facts, TestHost, TraceLog};
@@ -8142,6 +8205,11 @@ mod tool_refresh_tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn recovery_composer_waits_for_installed_history_and_keeps_the_draft() {
         let cwd = std::env::current_dir().expect("absolute startup directory");
         let mut ui = UiState::<TestHost>::new(&Facts::default(), cwd);
@@ -8982,6 +9050,11 @@ mod tool_refresh_tests {
         assert!(ui.take_deferred_actions().is_empty());
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies timestamps for view state, display samples, or explicitly placed cache entries"
+    )]
     fn context_usage_changes_only_with_an_adopted_snapshot_and_never_on_the_clock() {
         let mut ui = paused();
         let with = |ui: &UiState<TestHost>, input| UiUpdate::SelectedHeader {
@@ -9251,11 +9324,14 @@ mod tool_refresh_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod management_tests;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod reader_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod thread_view_boundary_tests {
     use super::test_host::{Facts, TestHost};
@@ -9371,6 +9447,7 @@ mod thread_view_boundary_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stale_rebase_retry_tests {
     use super::test_host::{Facts, TestHost};
@@ -9521,6 +9598,7 @@ mod stale_rebase_retry_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod paused_tool_preview_tests {
     use super::*;
@@ -9634,6 +9712,7 @@ mod paused_tool_preview_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod band_extent_tests {
     use super::test_host::{Facts, TestHost};
@@ -9781,6 +9860,7 @@ mod band_extent_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod initial_management_language_tests {
     use super::test_host::{Facts, TestHost};
@@ -9854,6 +9934,7 @@ mod initial_management_language_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod command_diagnostics_screen_tests {
     use super::test_host::TestHost;

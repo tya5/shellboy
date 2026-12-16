@@ -52,6 +52,7 @@ pub(super) async fn run<H: Host>(
     Ok(Outcome::Applied(result.deleted_thread_ids))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -332,6 +332,7 @@ pub async fn recv_with_admission<C>(
     receiver.recv_with_admission(admit).await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod output_admission_tests {
     use super::*;

@@ -140,6 +140,7 @@ pub fn plain_preview(text: &str, width: usize) -> String {
     preview
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod code_copy_tests {
     use super::source_code_block;

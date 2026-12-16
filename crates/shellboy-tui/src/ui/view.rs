@@ -4,6 +4,7 @@ use crate::host::Host;
 use crate::queue_model::PendingMessages;
 use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use crate::{context_bar::ContextUsage, selection::ToolObservation};
@@ -1908,6 +1909,7 @@ impl<H: Host> ThreadView<H> {
             })
             .map(|node| node.node_id.clone())
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn discard_cached_history(&mut self) {
         self.nodes = Vec::new();
@@ -2084,6 +2086,7 @@ impl<H: Host> ThreadView<H> {
     pub fn nodes(&self) -> &Vec<UiNode> {
         &self.nodes
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn nodes_mut_for_test(&mut self) -> &mut Vec<UiNode> {
         self.mark_source_changed();
@@ -2159,6 +2162,7 @@ impl<H: Host> ThreadView<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod owner_tests {
     use super::*;
@@ -2269,6 +2273,7 @@ impl<H: Host> ThreadView<H> {
 }
 
 impl<H: Host> ThreadView<H> {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn provisional_sources(&self) -> Vec<UiNode> {
         self.nodes
@@ -2295,6 +2300,7 @@ impl<H: Host> ThreadView<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stream_refresh_tests {
     use super::*;
@@ -2329,6 +2335,7 @@ mod stream_refresh_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod identical_projection_tests {
     use super::*;
@@ -2397,6 +2404,7 @@ mod identical_projection_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod completion_notice_tests {
     use super::*;
@@ -2842,6 +2850,7 @@ impl<H: Host> ThreadView<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod received_tests {
     use super::*;
@@ -3260,6 +3269,7 @@ fn node_storage_bytes(node: &UiNode) -> usize {
     node.metadata_bytes() - std::mem::size_of::<UiNode>() + node.cached_bytes()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod body_accounting_tests {
     use super::*;
@@ -3348,6 +3358,7 @@ mod body_accounting_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod retention_regressions {
     use super::*;
@@ -3638,6 +3649,7 @@ mod retention_regressions {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod received_window_retention_tests {
     use super::*;
@@ -3811,11 +3823,17 @@ mod received_window_retention_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod footer85_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies ordered send snapshots to the synchronous display projection"
+    )]
     fn send_stage_age_does_not_use_older_reflection_and_duplicate_ack_does_not_reset() {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         let draft = ui.view().draft.clone();

@@ -21,6 +21,7 @@ use crate::{
     key_vocabulary::{Action, readonly_key},
 };
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +294,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod owner_tests {
     use super::super::{
@@ -384,6 +386,7 @@ mod owner_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod readonly_tests {
     use super::*;
@@ -403,6 +406,7 @@ mod readonly_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod selection_tests {
     use super::*;

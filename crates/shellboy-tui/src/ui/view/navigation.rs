@@ -84,10 +84,12 @@ impl Navigation {
     pub(in crate::ui) fn is_rebasing(&self) -> bool {
         self.intent.rebasing()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(in crate::ui) fn seed_pending(&mut self, pending: isize) {
         self.on_event(NavEvent::Read(ReadEvent::SeedPending(pending)));
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(in crate::ui) fn seed_rebasing(&mut self, rebasing: bool) {
         self.on_event(NavEvent::Read(ReadEvent::SeedRebasing(rebasing)));
@@ -128,10 +130,12 @@ impl Navigation {
             ReadEvent::DeliveryObserved
         }));
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(in crate::ui) fn set_request(&mut self, ticket: Option<ReadTicket>) {
         self.on_event(NavEvent::Read(ReadEvent::SeedTicket(ticket)));
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(in crate::ui) fn take_request(&mut self) -> Option<ReadTicket> {
         self.on_event(NavEvent::Read(ReadEvent::TakeOwned)).ticket
@@ -685,6 +689,7 @@ impl FollowMode {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -210,6 +210,7 @@ where
     selected_preview::live_output(owner, &ticket.thread, &ticket.execution).await
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +230,11 @@ mod tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies a monotonic observation sample for fixed saved-output times and explicit admission offsets"
+    )]
     fn output_age_comes_from_the_saved_time_and_snapshots_keep_other_executions() {
         let mut view = Observation::default();
         view.observe("t".into(), 1, 1, vec!["a".into(), "b".into()], None)
@@ -274,6 +280,11 @@ mod tests {
         );
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies a monotonic observation sample for fixed saved-output times and explicit admission offsets"
+    )]
     fn scope_rate_limit_markers_and_cancellation_do_not_leak_into_another_execution() {
         let mut view = Observation::default();
         let now = tokio::time::Instant::now();

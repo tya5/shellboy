@@ -6,6 +6,7 @@ use crate::region::{RegionHit, RegionLayout};
 use crate::ui::text_width::{UnicodeWidthStr, glyphs};
 use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use ratatui::style::Modifier;
 use shellboy_protocol::sender::SenderKind;
@@ -418,6 +419,7 @@ impl<H: Host> UiState<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,6 +673,11 @@ mod tests {
         assert!(HeldRow::Saved(&huge).excerpt().chars().count() <= 513);
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the observed timestamp for the live/held input focus fixture"
+    )]
     fn cycle_crosses_live_then_held_and_popup_has_input_ownership() {
         use crate::live_work_model::{LiveWorkRow, LiveWorkSnapshot, LiveWorkTarget};
         let mut ui = ui();

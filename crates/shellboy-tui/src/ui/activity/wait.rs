@@ -27,6 +27,7 @@ pub fn label_localized(
     .into()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

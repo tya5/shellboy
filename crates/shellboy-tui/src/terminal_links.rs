@@ -288,6 +288,7 @@ impl<W: Write> Write for HyperlinkBackend<W> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod marker_tests {
     use super::*;
@@ -330,6 +331,7 @@ mod marker_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod closed_output_tests {
     use super::*;

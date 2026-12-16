@@ -17,6 +17,7 @@ pub(super) async fn load<H: crate::host::Host>(
     Ok(tool_preview(page, language))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod cancelled_reader_tests {
     use crate::history_items::{ItemKey, ItemState};

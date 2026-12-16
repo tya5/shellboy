@@ -45,6 +45,7 @@ fn thread_order(panel: &BranchPanel) -> Vec<&str> {
         .collect()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn tree_lists_each_thread_then_its_points_in_path_order_with_branches_under_them() {
     let panel = panel(UiLanguage::En, &sample());
@@ -77,6 +78,7 @@ fn tree_lists_each_thread_then_its_points_in_path_order_with_branches_under_them
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn wide_english_render_uses_tree_glyphs_and_puts_time_and_size_on_the_row() {
     let text = with_glyphs(|| render(&panel(UiLanguage::En, &sample()), 100, 24));
@@ -97,6 +99,7 @@ fn wide_english_render_uses_tree_glyphs_and_puts_time_and_size_on_the_row() {
     assert!(text.contains("Enter Open") && text.contains("F Fork") && text.contains("P Prune"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn wide_japanese_render_is_localized() {
     let text = with_glyphs(|| render(&panel(UiLanguage::Ja, &sample()), 100, 24));
@@ -111,6 +114,7 @@ fn wide_japanese_render_is_localized() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn narrow_render_drops_time_and_size_from_rows_and_keeps_them_in_the_detail_area() {
     for language in [UiLanguage::En, UiLanguage::Ja] {
@@ -139,6 +143,7 @@ fn narrow_render_drops_time_and_size_from_rows_and_keeps_them_in_the_detail_area
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn very_narrow_width_still_draws_without_panicking_or_overflowing() {
     for width in [20u16, 24, 30] {
@@ -156,6 +161,7 @@ fn very_narrow_width_still_draws_without_panicking_or_overflowing() {
     let _ = render(&panel(UiLanguage::En, &sample()), 8, 3);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn ascii_fallback_uses_the_existing_plain_tree_pieces() {
     let text = render(&panel(UiLanguage::En, &sample()), 100, 24);
@@ -166,6 +172,7 @@ fn ascii_fallback_uses_the_existing_plain_tree_pieces() {
     assert!(!text.contains('├') && !text.contains('└') && !text.contains('│'));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn deep_trees_trim_outer_levels_instead_of_overflowing() {
     let mut items = vec![item("t0", None, "current", None, "root", 5)];
@@ -192,6 +199,7 @@ fn deep_trees_trim_outer_levels_instead_of_overflowing() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn many_branches_scroll_so_the_selection_stays_visible() {
     let mut items = vec![item("r", None, "current", None, "root", 100)];
@@ -216,6 +224,7 @@ fn many_branches_scroll_so_the_selection_stays_visible() {
     assert!(!last.contains("request 001"), "{last}");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn pruned_originals_and_running_show_as_state_words_without_new_glyphs() {
     let mut value = sample();
@@ -232,6 +241,7 @@ fn pruned_originals_and_running_show_as_state_words_without_new_glyphs() {
     assert!(ja.contains("実行中"), "{ja}");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn selection_skips_point_rows_and_keys_dispatch_the_documented_operations() {
     let mut panel = panel(UiLanguage::En, &sample());
@@ -270,6 +280,7 @@ fn selection_skips_point_rows_and_keys_dispatch_the_documented_operations() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn a_next_page_appends_and_keeps_the_selection() {
     let mut first = sample();
@@ -301,6 +312,7 @@ fn a_next_page_appends_and_keeps_the_selection() {
     assert!(!render(&panel, 100, 24).contains("Showing"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn limits_and_failures_are_stated() {
     let mut value = sample();
@@ -315,6 +327,7 @@ fn limits_and_failures_are_stated() {
     assert!(render(&empty, 60, 12).contains("No branches"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn a_failed_next_page_keeps_the_loaded_rows_and_names_the_error() {
     let mut first = sample();
@@ -341,6 +354,7 @@ fn a_failed_next_page_keeps_the_loaded_rows_and_names_the_error() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn marker_and_panel_share_the_state_words() {
     use crate::presentation::branch_marker::BranchState;

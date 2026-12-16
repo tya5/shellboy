@@ -1,0 +1,23 @@
+disallowed-methods = [
+    { path = "std::net::TcpStream::set_read_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::net::TcpStream::set_write_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::net::UdpSocket::set_read_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::net::UdpSocket::set_write_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::os::unix::net::UnixStream::set_read_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::os::unix::net::UnixStream::set_write_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::sync::Condvar::wait_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::sync::Condvar::wait_timeout_while", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::sync::mpsc::Receiver::recv_deadline", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::sync::mpsc::Receiver::recv_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::thread::park_timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::time::Instant::elapsed", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "std::time::Instant::now", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "tokio::time::Instant::elapsed", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "tokio::time::Instant::now", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "tokio::time::timeout", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+    { path = "tokio::time::timeout_at", reason = "Use a committed event, a controlled clock, or the shared hang watchdog in tests" },
+]
+disallowed-types = [
+    "std::time::Instant",
+    "tokio::time::Instant",
+]

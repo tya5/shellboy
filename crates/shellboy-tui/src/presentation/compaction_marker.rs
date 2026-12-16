@@ -2,6 +2,7 @@
 //! a `compact list` event. Display only; nothing is estimated, an absent or
 //! unreported value is named as unknown.
 use crate::text_width::glyphs;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use serde_json::Value;
 use shellboy_protocol::compaction_marker::{After, Amount, MarkerFacts, Outcome};
@@ -128,6 +129,7 @@ fn not_adopted(facts: &MarkerFacts, language: UiLanguage) -> String {
     format!("{head}{colon}{reason}{sep}{input}{sep}{next}")
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

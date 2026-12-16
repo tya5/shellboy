@@ -284,6 +284,7 @@ impl Publisher {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod publisher_tests {
     use super::*;

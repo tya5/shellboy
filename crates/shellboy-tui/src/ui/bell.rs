@@ -36,10 +36,16 @@ impl Bell {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the render sample to a synchronous terminal bell fixture"
+    )]
     fn terminal_backend_receives_exactly_one_bel_and_no_cursor_commands() {
         use crate::terminal_links::{HyperlinkBackend, LinkSnapshot};
         use std::{cell::RefCell, rc::Rc};

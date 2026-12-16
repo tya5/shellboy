@@ -1215,6 +1215,7 @@ impl Guide {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1260,6 +1261,7 @@ pub fn help_for(language: UiLanguage) -> &'static str {
         UiLanguage::En => HELP_EN,
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod help_copy_tests {
     use shellboy_protocol::startup::UiLanguage;

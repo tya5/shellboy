@@ -1,8 +1,10 @@
 //! Explicit repaint requests share the ordinary UI frame budget.
 use super::*;
 use crate::terminal_links::{LinkSnapshot, SharedLinkSnapshot};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_action::UiAction;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use ratatui::backend::Backend;
@@ -120,6 +122,7 @@ pub(super) fn draw_terminal<B: Backend, H: Host>(
     Ok(())
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,5 +362,6 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod clean_tests;

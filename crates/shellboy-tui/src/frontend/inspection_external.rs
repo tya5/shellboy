@@ -28,14 +28,17 @@ pub struct ExternalObservation {
     metadata_bytes: usize,
 }
 impl ExternalObservation {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn result(&self) -> Option<&Arc<Value>> {
         self.result.as_ref()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn captured_identity(&self) -> Option<&RequestWitness> {
         self.captured_identity.as_ref()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn metadata_bytes(&self) -> usize {
         self.metadata_bytes
@@ -224,6 +227,7 @@ pub fn capture_value(value: &Value) -> Option<Arc<Value>> {
     Some(Arc::new(value.clone()))
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

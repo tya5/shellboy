@@ -71,6 +71,7 @@ pub struct MotionDemand {
     pub blink: Option<Instant>,
 }
 impl MotionDemand {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub fn still(footer: ActivityPhase) -> Self {
         Self {
@@ -108,7 +109,12 @@ impl Animation {
             demand: None,
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Passes a supplied frame timestamp to the animation fixture"
+    )]
     pub fn tick(
         &mut self,
         now: Instant,
@@ -191,7 +197,12 @@ impl Animation {
     pub fn footer_moves(&self) -> bool {
         self.demand.is_some()
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Passes a supplied frame timestamp to the animation fixture"
+    )]
     pub fn spans(&self, phase: ActivityPhase, base: Style, now: Instant) -> Vec<Span<'static>> {
         self.spans_localized(phase, base, now, UiLanguage::Ja)
     }
@@ -245,12 +256,22 @@ impl Animation {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Only the origin for supplied animation frames; each test drives the clock by explicit offsets"
+    )]
+    fn animation_origin() -> Instant {
+        Instant::now()
+    }
     #[test]
     fn phase_display_is_bilingual_without_changing_phase_or_motion() {
-        let now = Instant::now();
+        let now = animation_origin();
         let animation = Animation::new(now);
         for phase in [
             ActivityPhase::Idle,
@@ -288,7 +309,7 @@ mod tests {
     }
     #[test]
     fn animation_is_bounded_and_stops_without_changing_text() {
-        let now = Instant::now();
+        let now = animation_origin();
         let mut animation = Animation::new(now);
         assert!(!animation.tick(now, ActivityPhase::Idle, true, 30));
         assert!(animation.tick(now, ActivityPhase::AwaitingModel, true, 30));
@@ -330,7 +351,7 @@ mod tests {
     }
     #[test]
     fn one_clock_serves_spinner_and_blink_and_switches_to_quiet_seconds() {
-        let now = Instant::now();
+        let now = animation_origin();
         let origin = now - Duration::from_millis(300);
         let mut animation = Animation::new(now);
         let spinner = MotionDemand {

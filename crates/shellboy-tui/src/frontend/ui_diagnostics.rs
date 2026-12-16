@@ -12,6 +12,7 @@ pub enum CopyScope {
     CodeBlock { index: usize },
 }
 use std::fmt::Display;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub fn cli_stopped(language: UiLanguage, error: impl Display) -> String {
     match language {
@@ -232,6 +233,7 @@ pub fn preview_notice(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +308,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod review_tests {
     use super::*;

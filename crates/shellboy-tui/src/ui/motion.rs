@@ -4,6 +4,7 @@
 use super::view::ThreadView;
 use crate::history_items::RowSource;
 use crate::presentation::rows::RowKind;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::rows::{SPINNER_FRAMES, spinner_frame};
 use ratatui::text::Line;
@@ -103,6 +104,7 @@ pub(super) fn paint_spinner<H: crate::host::Host>(
     false
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::super::*;
@@ -383,6 +385,11 @@ mod tests {
         );
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the motion origin and frame samples to the synchronous renderer"
+    )]
     fn running_ui(config: &Facts, background: bool) -> UiState<TestHost> {
         let mut ui = UiState::<TestHost>::new(config, std::env::temp_dir());
         ui.select_thread("t".into());
@@ -399,6 +406,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the motion origin and frame samples to the synchronous renderer"
+    )]
     fn spinner_shares_the_footer_clock_and_adds_no_frames() {
         let config = Facts::default();
         let now = Instant::now();
@@ -431,6 +443,11 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies the motion origin and frame samples to the synchronous renderer"
+    )]
     fn motion_off_freezes_every_region_on_static_marks() {
         let config = Facts {
             motion: shellboy_protocol::startup::MotionMode::Off,

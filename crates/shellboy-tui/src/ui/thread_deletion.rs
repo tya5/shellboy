@@ -504,6 +504,7 @@ fn targets_deleted<C>(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod observation_tests {
     use super::*;
@@ -596,6 +597,7 @@ mod observation_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod marker_entry_tests {
     use super::*;
@@ -617,6 +619,7 @@ mod marker_entry_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod language_rendering_tests {
     use super::*;

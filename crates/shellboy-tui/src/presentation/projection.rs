@@ -447,6 +447,7 @@ fn fallback_window(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod language_audit_tests {
     use super::*;

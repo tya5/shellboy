@@ -3,6 +3,7 @@ use super::*;
 use crate::draft_autosave::Signature;
 use crate::ui_action::UiAction;
 use crate::ui_update::UiUpdate;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use std::collections::HashSet;
 pub(super) struct Request<C> {
@@ -129,6 +130,7 @@ impl<H: Host> UiState<H> {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +178,11 @@ mod tests {
         assert_eq!(ui.view().draft.text, "active input");
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Drives an explicit frame to apply dirty draft accounting; no wait or real-time bound"
+    )]
     fn dirty_ids_are_finite_fair_and_unchanged_signatures_do_not_copy_again() {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         for i in 0..25 {

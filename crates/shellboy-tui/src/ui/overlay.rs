@@ -3,6 +3,7 @@ use super::i18n::local;
 use super::*;
 use crate::key_matches::unbound;
 use crate::ui_action::UiAction;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -746,6 +747,7 @@ pub(super) fn confirmation_text<H: Host>(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1530,6 +1532,7 @@ mod tests {
         assert!(!ui.dirty, "blocked wheel must not redraw the popup");
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod confirmation_language_tests {
     use super::*;

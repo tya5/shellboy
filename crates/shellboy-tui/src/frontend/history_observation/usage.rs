@@ -94,6 +94,7 @@ pub fn apply_window(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn cached_usage_never_turns_missing_or_invalid_counts_into_zero() {

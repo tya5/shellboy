@@ -146,6 +146,7 @@ pub fn prepared_owned(mut lines: Vec<Line<'_>>) -> Paragraph<'_> {
     }
     Paragraph::new(lines).wrap(Wrap { trim: false })
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

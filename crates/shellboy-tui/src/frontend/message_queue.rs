@@ -344,6 +344,7 @@ fn cancelled_summary(outcome: MessageCancelOutcome, count: usize) -> String {
         MessageCancelOutcome::Forbidden => format!("{count} {noun} forbidden"),
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

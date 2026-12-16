@@ -130,6 +130,7 @@ pub fn row_columns(
     (label, gap, right)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +314,7 @@ pub enum RegionHit {
     Blank,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod state_tests {
     use super::*;

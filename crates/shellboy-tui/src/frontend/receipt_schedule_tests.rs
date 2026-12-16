@@ -51,6 +51,7 @@ fn receipt_startup() -> Seed {
         batch: Batch::new(receipts),
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn reserved_batch_continuation_keeps_fifo_and_worker_permit_until_ui_resumes() {
     let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
@@ -113,6 +114,7 @@ async fn reserved_batch_continuation_keeps_fifo_and_worker_permit_until_ui_resum
     assert!(pending.is_empty());
     assert_eq!(revisions, (0..BATCH_LIMIT as u64).collect::<Vec<_>>());
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn disconnect_releases_the_bounded_batch_and_outbox() {
     let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(1);
@@ -133,6 +135,7 @@ fn disconnect_releases_the_bounded_batch_and_outbox() {
     assert!(!batch.active());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn shutdown_finishes_a_seeded_receipt_batch_with_capacity() {
     let (tx, rx) = std::sync::mpsc::sync_channel::<TestUpdate>(BATCH_LIMIT);
@@ -151,6 +154,7 @@ async fn shutdown_finishes_a_seeded_receipt_batch_with_capacity() {
     assert_eq!(rx.try_iter().count(), BATCH_LIMIT);
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(start_paused = true)]
 async fn priority_quit_and_one_force_do_not_require_a_seeded_receipt_batch_to_finish() {
     use crate::ui_action::UiAction;

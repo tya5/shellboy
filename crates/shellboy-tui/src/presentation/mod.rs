@@ -11,6 +11,7 @@ use crate::markdown_links;
 pub mod messages;
 mod projection;
 pub use crate::rows;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod row_tests;
 pub use crate::markdown::markdown_code_blocks;
@@ -492,6 +493,7 @@ fn tool_reason(value: &str) -> String {
         ToolReasonKind::Unknown => sanitize_plain(&short(value, 256), 0).0,
     }
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[test]
 fn saved_background_and_unexecuted_tool_reasons_remain_distinct_in_japanese() {
@@ -1236,6 +1238,7 @@ pub fn project_stream_window(
     p
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod stream_projection_tests {
     use super::*;
@@ -1393,6 +1396,7 @@ mod stream_projection_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod copy_caption_tests {
     use super::*;

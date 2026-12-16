@@ -1,3 +1,8 @@
+#![allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "#703 production root; tests opt in to the timing restrictions"
+)]
 //! Terminal client for the Shellboy binary.
 pub mod action_channel;
 pub mod activity_model;
@@ -154,6 +159,7 @@ pub mod welcome;
 /// Reactive UI and terminal loop for the binary composition.
 pub mod ui;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "../../../tests/support/deadline.rs"]
 mod test_deadline;

@@ -106,6 +106,7 @@ fn digits(count: u64) -> String {
     out
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

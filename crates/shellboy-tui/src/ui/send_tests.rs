@@ -157,6 +157,11 @@ fn footer_at(ui: &UiState<TestHost>, width: u16) -> String {
     }
     text
 }
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
+)]
 fn preparing(ui: &mut UiState<TestHost>) {
     ui.apply(UiUpdate::Activity {
         thread_id: "t".into(),
@@ -173,7 +178,13 @@ fn preparing(ui: &mut UiState<TestHost>) {
     });
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
+)]
 fn capacity_wait_keeps_the_existing_accepting_status() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let (_, revision, _) = send(&mut ui, "waiting for receipt capacity");
@@ -188,7 +199,13 @@ fn capacity_wait_keeps_the_existing_accepting_status() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
+)]
 fn enter_draws_and_animates_before_frontend_then_hands_off_only_after_matching_history() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let (id, rev, _) = send(&mut ui, "first request");
@@ -240,6 +257,7 @@ fn enter_draws_and_animates_before_frontend_then_hands_off_only_after_matching_h
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn fast_completion_and_history_before_source_do_not_drop_the_message_binding() {
     let mut ui = ui();
@@ -264,6 +282,7 @@ fn fast_completion_and_history_before_source_do_not_drop_the_message_binding() {
     assert!(!footer(&ui).contains("保存済み・取得中"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn sends_keep_separate_revisions_and_failed_admission_stops_motion_without_clearing_input() {
     let mut ui = ui();
@@ -299,6 +318,7 @@ fn sends_keep_separate_revisions_and_failed_admission_stops_motion_without_clear
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn switching_threads_does_not_show_another_threads_pending_send() {
     let mut ui = ui();
@@ -310,6 +330,7 @@ fn switching_threads_does_not_show_another_threads_pending_send() {
     assert!(!footer(&ui).contains("表示待ち"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn older_completed_sends_outside_the_history_window_do_not_leave_stale_progress() {
     let mut ui = ui();
@@ -337,6 +358,7 @@ fn older_completed_sends_outside_the_history_window_do_not_leave_stale_progress(
     assert!(ui.view().sending().is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn completed_send_with_a_bound_source_outside_the_history_window_is_no_longer_busy() {
     let mut ui = ui();
@@ -348,7 +370,13 @@ fn completed_send_with_a_bound_source_outside_the_history_window_is_no_longer_bu
     assert!(ui.view().sending().is_none());
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
+)]
 fn recovery_stays_static_when_a_new_send_is_pending() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     let _ = send(&mut ui, "resume request");
@@ -369,6 +397,7 @@ fn recovery_stays_static_when_a_new_send_is_pending() {
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn terminal_admission_is_not_answered_or_cancelled_and_keeps_late_source_binding() {
     let mut ui = ui();
@@ -387,7 +416,13 @@ fn terminal_admission_is_not_answered_or_cancelled_and_keeps_late_source_binding
     assert!(!ui.view().pending.contains_key(&rev));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
+)]
 fn send_progress_does_not_become_a_stale_operation_notice() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     ui.insert("synthetic request", false);
@@ -426,6 +461,7 @@ fn send_progress_does_not_become_a_stale_operation_notice() {
     );
     assert!(!footer(&ui).contains("送信要求を受け付け中"));
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn history_failure_remains_visible_in_quiet_footer() {
     let mut ui = ui();
@@ -449,7 +485,13 @@ fn history_failure_remains_visible_in_quiet_footer() {
     });
     assert!(footer(&ui).contains("synthetic history read failed"));
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot and animation frame times during synchronous UI action reduction"
+)]
 fn unknown_activity_is_not_displayed_as_known_idle() {
     let mut ui = ui_in(shellboy_protocol::startup::UiLanguage::Ja);
     ui.select_thread("t".into());
@@ -470,6 +512,7 @@ fn unknown_activity_is_not_displayed_as_known_idle() {
     assert!(!footer(&ui).contains("状態を確認中"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn noop_delete_of_next_input_during_send_preserves_revision_after_commit() {
     for (key, at_start) in [(KeyCode::Delete, false), (KeyCode::Backspace, true)] {
@@ -489,6 +532,7 @@ fn noop_delete_of_next_input_during_send_preserves_revision_after_commit() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn effective_delete_during_send_preserves_user_edit_after_commit() {
     let mut ui = ui();
@@ -503,6 +547,7 @@ fn effective_delete_during_send_preserves_user_edit_after_commit() {
     assert_eq!(ui.view().draft.text, "next inpu");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn submitting_owns_a_frozen_copy_and_composer_accepts_only_the_next_input() {
     for language in [
@@ -532,6 +577,7 @@ fn submitting_owns_a_frozen_copy_and_composer_accepts_only_the_next_input() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn failed_submissions_restore_only_an_unchanged_composer_including_attachment_metadata() {
     for edited in [false, true] {
@@ -579,6 +625,7 @@ fn failed_submissions_restore_only_an_unchanged_composer_including_attachment_me
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn durable_commit_after_observed_failure_clears_only_untouched_automatic_restore() {
     for edited in [false, true] {
@@ -602,6 +649,7 @@ fn durable_commit_after_observed_failure_clears_only_untouched_automatic_restore
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn edited_send_uses_the_same_local_handoff_and_failure_restore() {
     let mut ui = ui();
@@ -628,6 +676,7 @@ fn edited_send_uses_the_same_local_handoff_and_failure_restore() {
     assert_eq!(ui.view().draft.edit, Some(target));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn autosave_and_thread_switch_own_next_draft_not_the_pending_request() {
     let mut ui = ui();
@@ -661,6 +710,7 @@ fn autosave_and_thread_switch_own_next_draft_not_the_pending_request() {
     ));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn refused_edit_restores_only_untouched_draft() {
     for edited in [false, true] {
@@ -725,6 +775,7 @@ fn reply_action(ui: &mut UiState<TestHost>, text: &str) -> CommandSubmission {
     ));
     submission
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn reply_submit_is_text_only_preserves_slash_text_and_restores_failed_draft() {
     let mut ui = ui();
@@ -758,6 +809,7 @@ fn typed_question_body(
     })).unwrap()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     use shellboy_protocol::command_args::TypedMessageReply;
@@ -896,6 +948,7 @@ fn typed_ask_from_replies_keeps_draft_and_restores_form_after_core_rejection() {
     assert_eq!(ui.view().draft.text, "separate draft");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn typed_ask_focused_reader_scrolls_and_returns_to_the_same_draft() {
     use shellboy_protocol::command_args::TypedMessageReply;
@@ -977,6 +1030,7 @@ fn typed_ask_focused_reader_scrolls_and_returns_to_the_same_draft() {
     assert_eq!(answer["tier"], "b");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn typed_ask_declines_tombstone_and_shows_uncertain_receipt_without_replaying() {
     use shellboy_protocol::{command_args::TypedMessageReply, states::ErrorCode};
@@ -1072,6 +1126,7 @@ fn typed_ask_declines_tombstone_and_shows_uncertain_receipt_without_replaying() 
     );
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn composer_lost_reply_exposes_receipt_action_and_id_at_eighty_columns() {
     let mut ui = ui();
@@ -1116,6 +1171,7 @@ fn composer_lost_reply_exposes_receipt_action_and_id_at_eighty_columns() {
     assert_eq!(ui.view().draft.text, "keep this draft");
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn reply_ack_does_not_clear_a_newer_target_or_draft() {
     let mut ui = ui();
@@ -1128,6 +1184,7 @@ fn reply_ack_does_not_clear_a_newer_target_or_draft() {
     assert_eq!(ui.view().draft.text, "new draft");
     assert_eq!(ui.view().composer.reply.as_ref().unwrap().message_id, "new");
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn reply_mode_is_per_view_and_escape_preserves_draft() {
     let mut ui = ui();
@@ -1142,6 +1199,7 @@ fn reply_mode_is_per_view_and_escape_preserves_draft() {
     assert!(ui.view().composer.reply.is_none());
     assert_eq!(ui.view().draft.text, "draft");
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
     for language in [
@@ -1194,6 +1252,7 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn reply_local_handoff_keeps_new_input_without_a_db_ack_for_success_or_failure() {
     for language in [

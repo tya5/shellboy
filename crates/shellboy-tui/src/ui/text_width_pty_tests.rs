@@ -13,6 +13,7 @@ use std::{
 };
 const FIXTURE: &str = "SHELLBOY_CAPABILITY_INPUT_FIXTURE";
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn probe_fixture() {
     if std::env::var_os(FIXTURE).is_none() {
@@ -157,6 +158,7 @@ fn run_fixture(replies: &[u8]) -> String {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn first_frame_and_input_do_not_wait_for_any_capability_reply() {
     let output = run_fixture(b"");
@@ -165,6 +167,7 @@ fn first_frame_and_input_do_not_wait_for_any_capability_reply() {
         "{output}"
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn keyboard_reply_without_da_and_late_width_preserve_input() {
     let output = run_fixture(b"\x1b[?1u\x1b[11;2R\x1b[11;3R");
@@ -173,6 +176,7 @@ fn keyboard_reply_without_da_and_late_width_preserve_input() {
         "{output}"
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn wide_inconsistent_and_paste_observations_are_distinct() {
     for (reply, expected) in [

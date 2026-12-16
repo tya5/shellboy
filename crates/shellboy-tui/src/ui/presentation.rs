@@ -2,12 +2,14 @@
 use super::theme;
 use super::{ThreadView, UiNode, rendered_node_text};
 use crate::history_items::{ItemKey, ItemRegion, RowSource};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::line_layout::borrowed;
 use crate::line_layout::{hanging_wrap, indented_wrap};
 use crate::presentation::messages::{Message, Text, row_label};
 use crate::presentation::rows::{RowGroup, RowKind, blank_between};
 use crate::presentation::{BlockKind, OutputStream, PresentationKind};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_action::UiAction;
 use ratatui::{
@@ -1221,6 +1223,7 @@ fn interruption_group(nodes: &[UiNode]) -> Option<usize> {
         })
         .then_some(details)
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(super) fn history<H: crate::host::Host>(
     view: &ThreadView<H>,
@@ -2972,6 +2975,7 @@ pub(super) fn link_regions(
     crate::terminal_links::collect_regions(&buffer, area, targets, |cell| cell.fg)
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn japanese_config() -> crate::ui::test_host::Facts {
     crate::ui::test_host::Facts {
@@ -2980,6 +2984,7 @@ fn japanese_config() -> crate::ui::test_host::Facts {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn marker_event(kind: &str, state: &str, summary: bool) -> serde_json::Value {
     let mut event = serde_json::json!({"kind":kind,"state":state,
@@ -2992,6 +2997,7 @@ fn marker_event(kind: &str, state: &str, summary: bool) -> serde_json::Value {
     }
     event
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn marker_summary_node(event: &serde_json::Value) -> UiNode {
     let payload = serde_json::json!({"text":"要約の本文","source_node_ids":["one","two"]});
@@ -3011,6 +3017,7 @@ fn marker_summary_node(event: &serde_json::Value) -> UiNode {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     #[test]
@@ -5254,6 +5261,7 @@ mod tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod conversation_item_tests {
     #[test]
@@ -5995,6 +6003,11 @@ mod conversation_item_tests {
         }
     }
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies snapshot and frame times for synchronous rendering and localization"
+    )]
     fn live_time_paints_from_saved_base_without_changing_layout_or_sources() {
         let now = std::time::Instant::now();
         let mut live = tool("live", "running");
@@ -6632,6 +6645,7 @@ mod conversation_item_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod code_caption_anchor_tests {
     use super::*;
@@ -6664,6 +6678,7 @@ mod code_caption_anchor_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "presentation/i18n_tests.rs"]
 mod i18n_tests;

@@ -1,5 +1,6 @@
 //! Existing autosave queue, per-Thread coalescing and worker lifetime.
 use super::*;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
@@ -224,6 +225,7 @@ where
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

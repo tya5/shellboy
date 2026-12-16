@@ -26,6 +26,7 @@ fn is_shift_enter_binding(binding: &str) -> bool {
     )
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod keyboard_enhancement_tests {
     use super::available_newline_keys;
@@ -261,6 +262,7 @@ pub fn visible(display: &Display, width: u16, start: usize, height: u16) -> Vec<
     lines
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -15,6 +15,7 @@ const KEYBOARD_SUPPORT_FIXTURE: &str = "SHELLBOY_TERMINAL_KEYBOARD_SUPPORT_FIXTU
 const RESTORE: &[u8] = b"\x1b[?1049l";
 const DIAGNOSTIC: &[u8] = b"PRIOR_HOOK_DIAGNOSTIC";
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn terminal_panic_fixture() {
     let Ok(mode) = std::env::var(FIXTURE) else {
@@ -141,9 +142,7 @@ fn run_fixture(mode: &str, keyboard_support: bool) -> (std::process::ExitStatus,
             child.wait().unwrap();
             panic!("fixture watchdog: {}", String::from_utf8_lossy(&output));
         }
-        let remaining = deadline
-            .at()
-            .saturating_duration_since(std::time::Instant::now());
+        let remaining = deadline.remaining();
         let millis = i32::try_from(remaining.as_millis()).unwrap().max(1);
         let mut fd = libc::pollfd {
             fd: master.as_raw_fd(),
@@ -173,6 +172,7 @@ fn at(bytes: &[u8], needle: &[u8]) -> usize {
             )
         })
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn owner_panic_restores_real_terminal_before_delegating_the_diagnostic() {
     let (status, output) = run_fixture("owner", true);
@@ -193,6 +193,7 @@ fn owner_panic_restores_real_terminal_before_delegating_the_diagnostic() {
         1
     );
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn unsupported_terminal_skips_keyboard_enhancement_commands() {
     let (status, output) = run_fixture("worker", false);
@@ -212,6 +213,7 @@ fn unsupported_terminal_skips_keyboard_enhancement_commands() {
     assert!(at(&output, RESTORE) < at(&output, b"SESSION_CLOSED"));
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn worker_panic_keeps_terminal_active_and_normal_drop_restores_once() {
     let (status, output) = run_fixture("worker", true);

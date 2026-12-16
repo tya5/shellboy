@@ -188,9 +188,19 @@ impl Observer {
 pub struct Completion<E, F> {
     pub update: Option<UiUpdate<E, F>>,
 }
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Only seeds a lineage schedule whose boundaries are driven by explicit period offsets"
+    )]
+    fn lineage_test_origin() -> Instant {
+        Instant::now()
+    }
     fn snapshot(root: &str) -> DescendantCount {
         DescendantCount {
             root: root.into(),
@@ -214,14 +224,14 @@ mod tests {
     fn hidden_scopes_do_no_work_and_scope_change_retires_inflight_without_resetting_deadline() {
         let mut observer = Observer::default();
         observer.changed("unrelated");
-        assert!(observer.deadline(Instant::now()).is_none());
-        let now = Instant::now();
+        let now = lineage_test_origin();
+        assert!(observer.deadline(now).is_none());
         observer.observe(1, vec!["root".into()]).unwrap();
         let first = observer.take(now).unwrap();
         assert!(observer.take(now).is_none());
         observer.observe(2, vec![]).unwrap();
         assert!(first.stop.is_cancelled());
-        assert!(observer.deadline(Instant::now()).is_none());
+        assert!(observer.deadline(now).is_none());
         assert!(
             observer
                 .complete::<&str, ()>(&first, Some(1), Ok(prepared(snapshot("root"))))
@@ -235,7 +245,7 @@ mod tests {
     }
     #[test]
     fn notifications_during_a_read_survive_without_republishing_unchanged_counts() {
-        let now = Instant::now();
+        let now = lineage_test_origin();
         let mut observer = Observer::default();
         observer.observe(1, vec!["root".into()]).unwrap();
         let first = observer.take(now).unwrap();
@@ -244,17 +254,17 @@ mod tests {
             .complete::<&str, ()>(&first, Some(1), Ok(prepared(snapshot("root"))))
             .unwrap();
         assert!(initial.update.is_some());
-        assert!(observer.deadline(Instant::now()).is_some());
+        assert!(observer.deadline(now).is_some());
         let second = observer.take(now + PERIOD).unwrap();
         let next = observer
             .complete::<&str, ()>(&second, Some(2), Ok(prepared(snapshot("root"))))
             .unwrap();
         assert!(next.update.is_none());
-        assert!(observer.deadline(Instant::now()).is_none());
+        assert!(observer.deadline(now).is_none());
     }
     #[test]
     fn overflow_and_failed_reads_use_one_bounded_resynchronization_without_faking_zero() {
-        let now = Instant::now();
+        let now = lineage_test_origin();
         let mut observer = Observer::default();
         observer.observe(1, vec!["root".into()]).unwrap();
         let initial = observer.take(now).unwrap();

@@ -78,6 +78,7 @@ pub fn ended_text(
         .to_string()
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;
