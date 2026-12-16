@@ -1059,9 +1059,13 @@ mod tests {
     }
     #[test]
     fn response_bound_includes_the_envelope_and_escaped_operation_id() {
-        let outcome = Ok(json!({"body":"x".repeat(MAX_FRAME_BYTES-100)}));
+        use crate::protocol::MAX_OPAQUE_TOKEN_BYTES;
+        let outcome = Ok(json!({"body":"x".repeat(MAX_FRAME_BYTES - 2048)}));
+        let plain = "i".repeat(MAX_OPAQUE_TOKEN_BYTES);
+        let escaped = "\u{1f}".repeat(MAX_OPAQUE_TOKEN_BYTES);
+        assert!(encode(&plain, &outcome).is_ok());
         assert_eq!(
-            encode(&"\\".repeat(100), &outcome).unwrap_err().code,
+            encode(&escaped, &outcome).unwrap_err().code,
             ErrorCode::InputLimit
         );
         assert!(encode("current:small", &Ok(json!({"ok":true}))).is_ok());

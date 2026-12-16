@@ -461,29 +461,46 @@ async fn concurrent_identical_catalog_observations_and_later_same_id_fetch_fresh
 }
 
 #[tokio::test]
-async fn receipt_free_observation_checks_the_complete_transport_envelope() {
+async fn receipt_free_observation_enforces_the_shared_operation_id_limit() {
     let root = tempfile::tempdir().unwrap();
     let (url, mut rx, server) = proxy().await;
     let owner = owner(root.path(), &url).await;
     let control = Control::new(&owner, root.path().into());
+
     let req = Request::new("i".repeat(MAX_FRAME_BYTES - 4096), list(None, None));
-    assert!(
-        serde_json::to_vec(&req).unwrap().len() < MAX_FRAME_BYTES,
-        "the request itself must fit the wire frame"
-    );
+    assert!(serde_json::to_vec(&req).unwrap().len() < MAX_FRAME_BYTES);
+    let response =
+        crate::test_watchdog::watchdog("reject oversized ID before the provider", async {
+            tokio::select! {
+                biased;
+                _ = rx.recv() => panic!("oversized operation ID reached the provider"),
+                response = control.request(req) => response,
+            }
+        })
+        .await
+        .unwrap();
+    response.validate().unwrap();
+    assert!(response.operation_id.is_empty());
+    let error = response.error.unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    let details = error.details.unwrap();
+    assert_eq!(details["field"], "operation_id");
+    assert_eq!(details["limit_bytes"], 1024);
+    assert_eq!(details["request_may_have_been_applied"], false);
+
+    let id = "i".repeat(1024);
+    let req = Request::new(id.clone(), list(None, None));
     let worker = control.clone();
     let call = tokio::spawn(async move { worker.request(req).await });
-    let models = (0..128)
-        .map(|i| json!({"id": format!("model-{i:03}-{}", "x".repeat(64))}))
-        .collect::<Vec<_>>();
     incoming(&mut rx)
         .await
         .reply
-        .send((200, json!({"data":models})))
+        .send((200, json!({"data":[{"id":"catalog-model"}]})))
         .unwrap();
     let response = call.await.unwrap();
-    assert_eq!(response.error.as_ref().unwrap().code, ErrorCode::InputLimit);
-    assert!(serde_json::to_vec(&response).unwrap().len() <= MAX_FRAME_BYTES);
+    response.validate().unwrap();
+    assert_eq!(response.operation_id, id);
+    assert_eq!(response.result.unwrap()["models"], json!(["catalog-model"]));
     assert_eq!(
         owner
             .db
