@@ -524,6 +524,7 @@ async fn thread_settings_inherit_agents_and_model_switch_never_restores_old_epoc
         execute(
             &store,
             Command::ThreadSet(Box::new(ThreadSetArgs {
+                agent_session_reset: false,
                 auto_compact_at: None,
                 auto_compact_target_percent: None,
                 summary_max_chars: None,
