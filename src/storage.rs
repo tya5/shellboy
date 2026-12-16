@@ -1194,6 +1194,7 @@ impl DbWorker {
 
     /// Test fixtures only: the writer never fires its quiet deadline on its own,
     /// so idle-checkpoint maintenance writes happen only when a test asks.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(any(test, feature = "quiet-test-support"))]
     #[doc(hidden)]
     pub async fn open_with_manual_quiet(path: impl AsRef<Path>) -> Result<Self, StorageError> {
@@ -1207,6 +1208,11 @@ impl DbWorker {
         .await
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Returns the writer's existing deadline as fixture data"
+    )]
     #[cfg(test)]
     async fn quiet_test(&self, fire: bool) -> Option<Instant> {
         let lane = self
