@@ -1,5 +1,11 @@
 # Development status
 
+## Recent main landings (#694, #695, #699)
+
+- **Saved-title refresh witness (#694):** The attached-TUI regression test now waits on committed Thread settlement while replacement History is held, proving the updated title appears without extending deadlines or adding retries.
+- **Proactive response fault witness (#695):** The test now waits until the first provider request proves driver registration before exercising the EOF case, preserving exact saved-attempt and POST-count checks without sleeps or longer timeouts.
+- **Core v0.28.0 preparation (#699):** Main now contains the approved release cut's version, release notes, and acceptance record for IPC 123, DB schema 102, and CLI contract 1. This is release preparation, not publication or host acceptance.
+
 ## Recent main landings since #667
 
 - **Provider and delegated execution (#661, #663, #665):** Reply reconciliation keeps canonical provider items while projecting compatible text for display; delegated handlers are isolated by connection and Thread. Agent Turns can start Run-owned background shells through the CLI with an accurate agent preamble.
