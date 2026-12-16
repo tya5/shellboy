@@ -3,6 +3,43 @@ use super::*;
 use crate::{compaction::CompactionKeys, storage::StorageError};
 use rusqlite::{OptionalExtension, Transaction, params};
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct SummaryObservers {
+    admitted: SummaryBoundary,
+    settled: SummaryBoundary,
+}
+
+#[cfg(test)]
+type SummaryBoundary = std::sync::Mutex<HashMap<String, tokio::sync::oneshot::Sender<()>>>;
+
+#[cfg(test)]
+impl SummaryObservers {
+    pub(super) fn observe(
+        &self,
+        operation: String,
+        settled: bool,
+    ) -> tokio::sync::oneshot::Receiver<()> {
+        let boundary = if settled {
+            &self.settled
+        } else {
+            &self.admitted
+        };
+        let (send, receive) = tokio::sync::oneshot::channel();
+        assert!(boundary.lock().unwrap().insert(operation, send).is_none());
+        receive
+    }
+
+    fn publish(boundary: &SummaryBoundary, operations: &[String]) {
+        let mut boundary = boundary.lock().unwrap();
+        for operation in operations {
+            if let Some(observer) = boundary.remove(operation) {
+                let _ = observer.send(());
+            }
+        }
+    }
+}
+
 struct CompactBatch {
     operations: Vec<String>,
     edit: Option<ContextEditArgs>,
@@ -170,6 +207,8 @@ impl Control {
                     break;
                 }
             };
+            #[cfg(test)]
+            SummaryObservers::publish(&self.summary_observers.admitted, &operations);
             self.changed(thread);
             let result = if guard.is_none() {
                 Err(ApiError::new(
@@ -194,6 +233,8 @@ impl Control {
                 Ok(value) => json!({"result":value}),
                 Err(error) => json!({"error":error}),
             };
+            #[cfg(test)]
+            let observed_operations = operations.clone();
             let saved_thread = thread.to_owned();
             let saved = self.store.database.call(move |db| {
                 let tx = db.transaction()?;
@@ -213,6 +254,8 @@ impl Control {
                 .await;
                 break;
             }
+            #[cfg(test)]
+            SummaryObservers::publish(&self.summary_observers.settled, &observed_operations);
             drop(guard);
             self.changed(thread);
             // A cancelled queue still consumes all pending intents as failed.

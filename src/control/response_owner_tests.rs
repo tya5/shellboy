@@ -3,7 +3,7 @@ use crate::protocol::*;
 #[path = "../../tests/support/response_retry_fixture.rs"]
 #[allow(dead_code)] // The same fixture supports the wider integration suite.
 mod fixture;
-use fixture::{Fixture, Reply, fixture_request_log_lines, request};
+use fixture::{Fixture, Reply, fixture_request_log_lines, request, terminal_sse};
 
 #[tokio::test]
 async fn stalled_permanent_error_body_is_not_retried() {
@@ -131,6 +131,210 @@ async fn concurrent_threads_record_independent_429_observations() {
             row["rate_limit"]["retry_after_present"],
             retry_after_present
         );
+    }
+    fixture.no_more_requests().await;
+    fixture.close().await;
+}
+
+fn summary_edit(fixture: &Fixture) -> ContextEditArgs {
+    ContextEditArgs {
+        thread_id: Some(fixture.accepted.thread_id.clone()),
+        action: ContextEditAction::Summary,
+        from_node_id: Some("old-large-context".into()),
+        to_node_id: Some("old-answer".into()),
+        max_chars: None,
+    }
+}
+
+async fn submit_summary(
+    fixture: &Fixture,
+    edit: ContextEditArgs,
+    settled: bool,
+) -> (String, tokio::sync::oneshot::Receiver<()>) {
+    let operation = fixture.control.store.operation_epoch.mint();
+    let observed = fixture
+        .control
+        .summary_observers
+        .observe(operation.clone(), settled);
+    let reply = crate::test_watchdog::watchdog(
+        "manual Summary queues",
+        fixture
+            .control
+            .request(Request::new(operation.clone(), Command::ContextEdit(edit))),
+    )
+    .await
+    .unwrap();
+    assert!(reply.ok, "{:?}", reply.error);
+    assert_eq!(reply.result.unwrap()["operation_id"], operation);
+    (operation, observed)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() {
+    let mut fixture =
+        Fixture::with_history(0, 10, 5_000, true, Some(1_000), "synthetic summary wait").await;
+    fixture
+        .incoming()
+        .await
+        .reply
+        .send(Reply::error(429, "Retry-After: 30\r\n"))
+        .ok()
+        .unwrap();
+    assert_eq!(fixture.settled().await, "recovery_wait");
+    let edit = ContextEditArgs {
+        thread_id: Some(fixture.accepted.thread_id.clone()),
+        action: ContextEditAction::Summary,
+        from_node_id: Some("old-large-context".into()),
+        to_node_id: Some("old-answer".into()),
+        max_chars: None,
+    };
+    let (operation, admitted) = submit_summary(&fixture, edit, false).await;
+    assert!(!operation.is_empty());
+    crate::test_watchdog::watchdog("manual Summary takes committed batch", admitted)
+        .await
+        .unwrap()
+        .unwrap();
+    let thread = fixture.accepted.thread_id.clone();
+    let counted: i64 = fixture
+        .control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT count(*) FROM model_attempt WHERE kind='summary' AND thread_id=?1",
+                [thread],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        counted, 0,
+        "waiting must not consume a summary request slot"
+    );
+    let changed = request(
+        &fixture.control,
+        Command::ThreadSet(Box::new(ThreadSetArgs {
+            thread_id: Some(fixture.accepted.thread_id.clone()),
+            model: Some("changed-model".into()),
+            ..Default::default()
+        })),
+    );
+    crate::test_watchdog::watchdog(
+        "manual summary waits for connection cooldown and shutdown cancels it",
+        changed,
+    )
+    .await
+    .expect("Thread boundary remains available during admission wait");
+    fixture.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn output_limit_does_not_adopt_a_summary() {
+    let mut fixture =
+        Fixture::with_history(0, 10, 5_000, false, Some(1_000), "summary limit").await;
+    fixture
+        .incoming()
+        .await
+        .reply
+        .send(Reply::success())
+        .ok()
+        .unwrap();
+    assert_eq!(fixture.settled().await, "completed");
+    let (operation_id, settled) = submit_summary(&fixture, summary_edit(&fixture), true).await;
+    let cut = r#"{"type":"response.incomplete","response":{"id":"cut-summary","status":"incomplete","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"cut summary"}]}],"incomplete_details":{"reason":"max_output_tokens"}}}"#;
+    fixture
+        .incoming()
+        .await
+        .reply
+        .send(terminal_sse("", cut, ""))
+        .ok()
+        .unwrap();
+    crate::test_watchdog::watchdog("cut Summary commits its failure", settled)
+        .await
+        .unwrap()
+        .unwrap();
+    let result = request(
+        &fixture.control,
+        Command::OperationGet(OperationTarget { operation_id }),
+    )
+    .await;
+    let downstream = &result["downstream"];
+    assert_eq!(downstream["state"], "failed");
+    assert!(downstream["outcome"]["error"].is_object(), "{downstream}");
+    // The cut summary was not adopted: the selected range is still on the path.
+    let thread = fixture.accepted.thread_id.clone();
+    fixture.control.store.database.call(move |db| {
+        let kept: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM thread_path WHERE thread_id=?1 AND node_id='old-large-context')",
+            [thread],
+            |r| r.get(0),
+        )?;
+        assert!(kept);
+        Ok(())
+    }).await.unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn conversation_and_summary_commit_each_transient_retry_before_dispatch() {
+    let mut fixture =
+        Fixture::with_history(1, 10, 5_000, false, Some(1_000), "shared request policy").await;
+    for kind in ["conversation", "summary"] {
+        let operation = if kind == "summary" {
+            Some(submit_summary(&fixture, summary_edit(&fixture), true).await)
+        } else {
+            None
+        };
+        let mut previous = None;
+        let mut first_body = None;
+        for ordinal in 1..=2 {
+            let incoming = fixture.incoming().await;
+            if let Some(first) = &first_body {
+                assert_eq!(
+                    first, &incoming.body,
+                    "{kind} transient retry must resend the same input"
+                );
+            } else {
+                first_body = Some(incoming.body.clone());
+            }
+            let thread = fixture.accepted.thread_id.clone();
+            let ids = fixture.control.store.database.call(move |db| {
+                Ok(db.prepare("SELECT id FROM model_attempt WHERE thread_id=?1 AND kind=?2 ORDER BY rowid")?
+                    .query_map(rusqlite::params![thread,kind], |row| row.get::<_,String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?)
+            }).await.unwrap();
+            assert_eq!(
+                ids.len(),
+                ordinal,
+                "{kind} dispatch {ordinal} requires a committed attempt"
+            );
+            assert_ne!(previous, ids.last().cloned());
+            previous = ids.last().cloned();
+            incoming
+                .reply
+                .send(if ordinal == 1 {
+                    Reply::error(500, "")
+                } else {
+                    Reply::success()
+                })
+                .ok()
+                .unwrap();
+        }
+        if let Some((operation_id, settled)) = operation {
+            crate::test_watchdog::watchdog("retried Summary commits its outcome", settled)
+                .await
+                .unwrap()
+                .unwrap();
+            let status = request(
+                &fixture.control,
+                Command::OperationGet(OperationTarget { operation_id }),
+            )
+            .await;
+            assert_eq!(status["downstream"]["state"], "completed", "{status}");
+        } else {
+            assert_eq!(fixture.settled().await, "completed");
+        }
     }
     fixture.no_more_requests().await;
     fixture.close().await;

@@ -877,7 +877,7 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
                 }
             }
         }
-        let body=serde_json::json!({"id":"draft-save-failure-response","status":"completed","output":[{"type":"function_call","id":"draft-save-failure-item","call_id":"draft-save-failure-call","name":"shell","arguments":serde_json::json!({"command":"printf '%s' \"$$\"; exec sleep 60","background":false}).to_string()}]}).to_string();
+        let body=serde_json::json!({"id":"draft-save-failure-response","status":"completed","output":[{"type":"function_call","id":"draft-save-failure-item","call_id":"draft-save-failure-call","name":"shell","arguments":serde_json::json!({"command":"printf '%s\\n' \"$$\"; exec sleep 60","background":false}).to_string()}]}).to_string();
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -943,33 +943,24 @@ async fn draft_database_save_failure_stops_admission_and_owned_shell_but_retains
     let thread = accepted["thread_id"].as_str().unwrap().to_owned();
     output_args.thread_ids = vec![thread.clone()];
     output_args.timeout_ms = DEFAULT_WAIT_TIMEOUT_MS;
-    let execution = crate::test_watchdog::watchdog("exact shell publishes saved output", async {
+    let (execution, pid) = crate::test_watchdog::watchdog("exact shell publishes saved output", async {
         loop {
             let response = call_events(output_args.clone()).await;
-            let page: shellboy_protocol::event_reply::EventsWaitResult =
-                serde_json::from_value(response.result.unwrap()).unwrap();
-            assert_ne!(
-                page.status,
-                shellboy_protocol::event_reply::EventsWaitStatus::Timeout
-            );
-            if let Some(saved) = page
-                .output
-                .into_iter()
-                .flatten()
-                .find(|entry| entry.thread_id == thread)
-            {
-                break saved.execution_id;
+            let page: shellboy_protocol::event_reply::EventsWaitResult = serde_json::from_value(response.result.unwrap()).unwrap();
+            assert_eq!(page.status, shellboy_protocol::event_reply::EventsWaitStatus::Changed);
+            if let Some(saved) = page.output.into_iter().flatten().find(|entry| entry.thread_id == thread) {
+                let id = saved.execution_id.clone();
+                let stdout = owner.db.call(move |db| {
+                    let mut query = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?;
+                    let chunks = query.query_map([id], |row| row.get::<_, Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(chunks.concat())
+                }).await.unwrap();
+                if let Some(line) = stdout.strip_suffix(b"\n") {
+                    break (saved.execution_id, std::str::from_utf8(line).unwrap().parse::<i32>().unwrap());
+                }
             }
             output_args.change_cursor = Some(page.change_cursor);
         }
-    })
-    .await
-    .unwrap();
-    let id = execution.clone();
-    let pid = owner.db.call(move |db| {
-        let mut query = db.prepare("SELECT bytes FROM output_chunk WHERE execution_id=?1 AND stream='stdout' ORDER BY sequence")?;
-        let chunks = query.query_map([id], |row| row.get::<_, Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(String::from_utf8(chunks.concat()).unwrap().parse::<i32>().unwrap())
     }).await.unwrap();
     owner.db.call(|db|{db.execute_batch("CREATE TRIGGER fixture_draft_save_failure BEFORE INSERT ON draft BEGIN SELECT RAISE(ABORT,'fixture draft source save failure'); END;")?;Ok(())}).await.unwrap();
     let mut ui =

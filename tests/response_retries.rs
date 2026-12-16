@@ -4,6 +4,7 @@ extern crate shellboy;
 mod fixture;
 use fixture::{
     Fixture, FixtureSettings, Reply, changed, fixture_request_log_lines, proxy, request,
+    terminal_sse,
 };
 use serde_json::{Value, json};
 use shellboy::{
@@ -1457,88 +1458,6 @@ async fn connection_cooldown_revalidates_model_before_second_thread_sends() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn manual_summary_waits_for_connection_cooldown_and_shutdown_cancels_it() {
-    let mut fixture =
-        Fixture::with_history(0, 10, 5_000, true, Some(1_000), "synthetic summary wait").await;
-    fixture
-        .incoming()
-        .await
-        .reply
-        .send(Reply::error(429, "Retry-After: 30\r\n"))
-        .ok()
-        .unwrap();
-    assert_eq!(fixture.settled().await, "recovery_wait");
-    let edit = ContextEditArgs {
-        thread_id: Some(fixture.accepted.thread_id.clone()),
-        action: ContextEditAction::Summary,
-        from_node_id: Some("old-large-context".into()),
-        to_node_id: Some("old-answer".into()),
-        max_chars: None,
-    };
-    let mut summary_events = fixture.control.subscribe();
-    let accepted = request(&fixture.control, Command::ContextEdit(edit)).await;
-    assert!(accepted["operation_id"].is_string());
-    let target = fixture.accepted.thread_id.clone();
-    crate::test_watchdog::watchdog("manual summary starts", async {
-        loop {
-            let key = format!("compact.inflight.{target}");
-            let active = fixture
-                .control
-                .store
-                .database
-                .call(move |db| {
-                    Ok(db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key=?1)",
-                        [key],
-                        |row| row.get::<_, bool>(0),
-                    )?)
-                })
-                .await
-                .unwrap();
-            if active {
-                break;
-            }
-            changed(&mut summary_events, &target, std::panic::Location::caller()).await;
-        }
-    })
-    .await
-    .unwrap();
-    let thread = fixture.accepted.thread_id.clone();
-    let counted: i64 = fixture
-        .control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM model_attempt WHERE kind='summary' AND thread_id=?1",
-                [thread],
-                |r| r.get(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert_eq!(
-        counted, 0,
-        "waiting must not consume a summary request slot"
-    );
-    let changed = request(
-        &fixture.control,
-        Command::ThreadSet(Box::new(ThreadSetArgs {
-            thread_id: Some(fixture.accepted.thread_id.clone()),
-            model: Some("changed-model".into()),
-            ..Default::default()
-        })),
-    );
-    crate::test_watchdog::watchdog(
-        "manual summary waits for connection cooldown and shutdown cancels it",
-        changed,
-    )
-    .await
-    .expect("Thread boundary remains available during admission wait");
-    fixture.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn owner_restart_clears_connection_cooldown_without_resuming_old_work() {
     let mut fixture = Fixture::new(0, 10, 5_000).await;
     fixture
@@ -1821,89 +1740,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn output_limit_does_not_adopt_a_summary() {
-    let mut fixture =
-        Fixture::with_history(0, 10, 5_000, false, Some(1_000), "summary limit").await;
-    fixture
-        .incoming()
-        .await
-        .reply
-        .send(Reply::success())
-        .ok()
-        .unwrap();
-    assert_eq!(fixture.settled().await, "completed");
-    let operation = request(
-        &fixture.control,
-        Command::ContextEdit(ContextEditArgs {
-            thread_id: Some(fixture.accepted.thread_id.clone()),
-            action: ContextEditAction::Summary,
-            from_node_id: Some("old-large-context".into()),
-            to_node_id: Some("old-answer".into()),
-            max_chars: None,
-        }),
-    )
-    .await;
-    let operation_id = operation["operation_id"].as_str().unwrap().to_owned();
-    let mut summary_events = fixture.control.subscribe();
-    let cut = r#"{"type":"response.incomplete","response":{"id":"cut-summary","status":"incomplete","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"cut summary"}]}],"incomplete_details":{"reason":"max_output_tokens"}}}"#;
-    fixture
-        .incoming()
-        .await
-        .reply
-        .send(terminal_sse("", cut, ""))
-        .ok()
-        .unwrap();
-    let downstream = crate::test_watchdog::watchdog("cut Summary stays failed", async {
-        loop {
-            let result = request(
-                &fixture.control,
-                Command::OperationGet(OperationTarget {
-                    operation_id: operation_id.clone(),
-                }),
-            )
-            .await;
-            match result["downstream"]["state"].as_str() {
-                Some("failed") => break result["downstream"].clone(),
-                Some("completed") => panic!("cut Summary adopted: {result}"),
-                _ => {
-                    changed(
-                        &mut summary_events,
-                        &fixture.accepted.thread_id,
-                        std::panic::Location::caller(),
-                    )
-                    .await
-                }
-            }
-        }
-    })
-    .await
-    .unwrap();
-    assert!(downstream["outcome"]["error"].is_object(), "{downstream}");
-    // The cut summary was not adopted: the selected range is still on the path.
-    let thread = fixture.accepted.thread_id.clone();
-    fixture.control.store.database.call(move |db| {
-        let kept: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM thread_path WHERE thread_id=?1 AND node_id='old-large-context')",
-            [thread],
-            |r| r.get(0),
-        )?;
-        assert!(kept);
-        Ok(())
-    }).await.unwrap();
-    fixture.close().await;
-}
-
 const TERMINAL_SSE_500: &str = r#"{"error":{"code":"500","message":"fixture"}}"#;
-
-fn terminal_sse(prefix: &str, event: &str, headers: &str) -> Reply {
-    Reply::http(
-        200,
-        "text/event-stream",
-        &format!("{prefix}data: {event}\n\n"),
-        headers,
-    )
-}
 
 fn assert_terminal_stream_failure(failure: &Value, witness: Option<u16>) {
     assert_eq!(failure["error"]["kind"], "provider");
@@ -2206,100 +2043,6 @@ async fn genuine_eof_partial_output_retries_and_never_executes_saved_tools() {
         tool_executions, 0,
         "partial completed tool items are retained but not run"
     );
-    fixture.no_more_requests().await;
-    fixture.close().await;
-}
-
-#[tokio::test]
-async fn conversation_and_summary_commit_each_transient_retry_before_dispatch() {
-    let mut fixture =
-        Fixture::with_history(1, 10, 5_000, false, Some(1_000), "shared request policy").await;
-    for kind in ["conversation", "summary"] {
-        let operation = if kind == "summary" {
-            let accepted = request(
-                &fixture.control,
-                Command::ContextEdit(ContextEditArgs {
-                    thread_id: Some(fixture.accepted.thread_id.clone()),
-                    action: ContextEditAction::Summary,
-                    from_node_id: Some("old-large-context".into()),
-                    to_node_id: Some("old-answer".into()),
-                    max_chars: None,
-                }),
-            )
-            .await;
-            Some(accepted["operation_id"].as_str().unwrap().to_owned())
-        } else {
-            None
-        };
-        let mut previous = None;
-        let mut first_body = None;
-        let mut summary_events = fixture.control.subscribe();
-        for ordinal in 1..=2 {
-            let incoming = fixture.incoming().await;
-            if let Some(first) = &first_body {
-                assert_eq!(
-                    first, &incoming.body,
-                    "{kind} transient retry must resend the same input"
-                );
-            } else {
-                first_body = Some(incoming.body.clone());
-            }
-            let thread = fixture.accepted.thread_id.clone();
-            let ids = fixture.control.store.database.call(move |db| {
-                Ok(db.prepare("SELECT id FROM model_attempt WHERE thread_id=?1 AND kind=?2 ORDER BY rowid")?
-                    .query_map(rusqlite::params![thread,kind], |row| row.get::<_,String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?)
-            }).await.unwrap();
-            assert_eq!(
-                ids.len(),
-                ordinal,
-                "{kind} dispatch {ordinal} requires a committed attempt"
-            );
-            assert_ne!(previous, ids.last().cloned());
-            previous = ids.last().cloned();
-            incoming
-                .reply
-                .send(if ordinal == 1 {
-                    Reply::error(500, "")
-                } else {
-                    Reply::success()
-                })
-                .ok()
-                .unwrap();
-        }
-        if let Some(operation) = operation {
-            crate::test_watchdog::watchdog(
-                "shared request policy Summary terminal result",
-                async {
-                    loop {
-                        let status = request(
-                            &fixture.control,
-                            Command::OperationGet(OperationTarget {
-                                operation_id: operation.clone(),
-                            }),
-                        )
-                        .await;
-                        match status["downstream"]["state"].as_str() {
-                            Some("completed") => break,
-                            Some("failed") => panic!("Summary did not adopt: {status}"),
-                            _ => {
-                                changed(
-                                    &mut summary_events,
-                                    &fixture.accepted.thread_id,
-                                    std::panic::Location::caller(),
-                                )
-                                .await
-                            }
-                        }
-                    }
-                },
-            )
-            .await
-            .unwrap();
-        } else {
-            assert_eq!(fixture.settled().await, "completed");
-        }
-    }
     fixture.no_more_requests().await;
     fixture.close().await;
 }
