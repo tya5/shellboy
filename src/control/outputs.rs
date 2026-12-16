@@ -57,6 +57,9 @@ impl Batch {
         thread: &str,
         source: &str,
     ) -> rusqlite::Result<()> {
+        if self.0.get(thread).is_some_and(|keys| keys.lost) {
+            return Ok(());
+        }
         let mut stmt = db.prepare(
             "SELECT a.id FROM attachment_ref a INDEXED BY attachment_source
              CROSS JOIN attachment_selection s ON s.thread_id=?1 AND s.attachment_id=a.id
