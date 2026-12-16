@@ -4845,11 +4845,22 @@ async fn bx_token_growth(
         }
         let current_accept = send_accepted(&control, &thread, "current task").await;
         let current_turn = current_accept.turn_id.expect("accepted growing Turn");
-        let mut summaries = 0;
-        let mut ordinary = vec![
-            answer_with_usage("done", 150),
-            bx_tool("proactive-tool", 9999, "echo synthetic"),
-        ];
+        // Barrier (docs/design/compaction.md acceptance): hold the failing Summary
+        // until the 9999 request is at the proxy. Its admission, and with it the
+        // report token, commits before that POST; the Driver then holds the
+        // boundary through the HTTP wait, so FINISH follows that report start.
+        let report = incoming_ordinary(&control, &mut receive).await;
+        let summary = incoming_summary(&control, &mut receive).await;
+        let mut summaries = 1;
+        let input = summary.body["input"].to_string();
+        assert!(input.contains("task 0"), "closed range: the older Turn");
+        assert!(!input.contains("task 1"), "the latest completed Turn stays");
+        summary.reply.send(summary_reply.clone()).unwrap();
+        report
+            .reply
+            .send((200, bx_tool("proactive-tool", 9999, "echo synthetic")))
+            .unwrap();
+        let mut ordinary = vec![answer_with_usage("done", 150)];
         while let Some(reply) = ordinary.last().cloned() {
             let next = incoming(&control, &mut receive).await;
             if next.kind() == ProviderRequestKind::Summary {
@@ -6408,12 +6419,14 @@ async fn proactive_shallow_summary_does_not_continue_below_threshold() {
         assert_eq!(prefix.body["tools"], json!([]));
         let input = prefix.body["input"].to_string();
         assert!(input.contains("old-0") && !input.contains("old-1"));
+        // Barrier: hold the Summary until the first ordinary request is at the
+        // proxy, so that request was admitted on the pre-adoption cut.
+        let first_after = incoming_ordinary(&control, &mut receive).await;
+        assert_ne!(first_after.body["tools"], json!([]));
         prefix
             .reply
             .send((200, answer("## Goal\nOld work retained")))
             .unwrap();
-        let first_after = incoming(&control, &mut receive).await;
-        assert_ne!(first_after.body["tools"], json!([]));
         first_after
             .reply
             .send((200, bx_tool("step-1", 184_622, "echo STEP1")))
@@ -6506,12 +6519,14 @@ async fn proactive_next_closed_summary_resummarizes_prior_summary_with_new_older
         let prefix = incoming_summary(&control, &mut receive).await;
         assert_eq!(prefix.body["tools"], json!([]));
         assert!(!prefix.body["input"].to_string().contains("old-1"));
+        // Barrier: hold the Summary until the 184622 request is at the proxy;
+        // its report token committed before that POST, so before FINISH.
+        let stale_report = incoming_ordinary(&control, &mut receive).await;
         prefix
             .reply
             .send((200, answer("## Goal\nOld work retained")))
             .unwrap();
-        incoming(&control, &mut receive)
-            .await
+        stale_report
             .reply
             .send((200, answer_with_usage("turn A finished", 184_622)))
             .unwrap();
