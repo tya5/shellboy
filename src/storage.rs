@@ -123,7 +123,7 @@ pub enum StorageError {
     #[error("Storage observation cancelled")]
     ObservationCancelled,
     #[error("writer transaction cleanup failed: {0}")]
-    CleanupRollback(rusqlite::Error),
+    CleanupRollback(Arc<rusqlite::Error>),
     #[error("database worker has shut down")]
     Closed,
     #[error("database worker queue is full; operation was not accepted")]
@@ -149,7 +149,8 @@ impl From<crate::protocol::ApiError> for StorageError {
 impl StorageError {
     pub(crate) fn sqlite_primary_code(&self) -> Option<i32> {
         match self {
-            Self::Sqlite(error) | Self::CleanupRollback(error) => {
+            Self::Sqlite(error) => sqlite_primary_code(error).map(|code| i32::from(code.get())),
+            Self::CleanupRollback(error) => {
                 sqlite_primary_code(error).map(|code| i32::from(code.get()))
             }
             Self::Operation(error) => error.sqlite_primary_code(),
@@ -158,8 +159,12 @@ impl StorageError {
     }
 
     pub(crate) fn is_operation_scoped(&self) -> bool {
-        !matches!(self, Self::CleanupRollback(_))
-            && is_operation_scoped_sqlite(self.sqlite_primary_code())
+        !self.is_cleanup_failure() && is_operation_scoped_sqlite(self.sqlite_primary_code())
+    }
+
+    fn is_cleanup_failure(&self) -> bool {
+        matches!(self, Self::CleanupRollback(_))
+            || matches!(self, Self::Operation(error) if error.storage_cleanup_failed)
     }
 
     /// Preserve domain failures across DB work without turning them into fatal
@@ -170,6 +175,12 @@ impl StorageError {
             Self::Operation(error) => *error,
             Self::Sqlite(error) => sqlite_api_error(&error, format!("SQLite: {error}"))
                 .hint("Check storage capacity and permissions; existing data was preserved"),
+            Self::CleanupRollback(error) => {
+                let mut api = sqlite_api_error(&error, format!("Writer rollback failed; transaction outcome is unresolved: {error}"))
+                    .hint("Resolve the storage failure, restart the owner, and inspect the saved outcome before repeating the operation");
+                api.storage_cleanup_failed = true;
+                api
+            }
             Self::InvalidInput(message) => ApiError::new(ErrorCode::InvalidState, message),
             Self::QueueFull => ApiError::new(ErrorCode::InvalidState, self.to_string())
                 .details(serde_json::json!({"reason": "database_queue_full", "transient": true})),
@@ -246,7 +257,7 @@ impl ObservationInterrupt {
     }
 
     fn classify(&self, error: StorageError) -> StorageError {
-        let interrupted = !matches!(error, StorageError::CleanupRollback(_))
+        let interrupted = !error.is_cleanup_failure()
             && error.sqlite_primary_code() == Some(rusqlite::ffi::SQLITE_INTERRUPT);
         if interrupted && self.fired.swap(false, Ordering::Relaxed) {
             StorageError::ObservationCancelled
@@ -323,8 +334,9 @@ struct JobOutcome {
     steps: u64,
     deferred: bool,
     background: bool,
-    cleanup_failed: bool,
 }
+
+type CleanupLatch = watch::Sender<Option<Arc<rusqlite::Error>>>;
 
 type Job = Box<
     dyn FnOnce(
@@ -332,6 +344,7 @@ type Job = Box<
             &Arc<AtomicUsize>,
             statement_observation::SlowBacktrace,
             &mut crate::compaction::WriterGcCoordinator,
+            &CleanupLatch,
         ) -> JobOutcome
         + Send
         + 'static,
@@ -527,7 +540,7 @@ thread_local! {
 struct Shared {
     #[cfg(test)]
     injected_sqlite_errors: InjectedSqliteErrors,
-    cleanup_failed: tokio_util::sync::CancellationToken,
+    cleanup_failure: CleanupLatch,
     diagnostic_clock: DiagnosticClock,
     wait_wakes: crate::control::wait::wakes::Wakes,
     path: PathBuf,
@@ -591,7 +604,7 @@ impl GcRetirementWake {
     }
 }
 fn make_gc_retirement_job(id: crate::compaction::WriterJobId) -> Command {
-    let job: Job = Box::new(move |connection, _, _, writer_gc| {
+    let job: Job = Box::new(move |connection, _, _, writer_gc, _| {
         let _ = connection;
         let _ = writer_gc.process_lifecycle_event(id);
         JobOutcome::default()
@@ -771,7 +784,7 @@ impl DbWorker {
         id: crate::compaction::WriterJobId,
     ) -> Result<bool, StorageError> {
         let (tx, rx) = oneshot::channel();
-        let job: Job = Box::new(move |_, _, _, coordinator| {
+        let job: Job = Box::new(move |_, _, _, coordinator, _| {
             let _ = tx.send(Ok(coordinator.cancel_job(id)));
             JobOutcome::default()
         });
@@ -963,7 +976,7 @@ impl DbWorker {
         #[cfg(test)]
         let background_steps = Arc::new(Mutex::new(Vec::new()));
         let diagnostic_clock = DiagnosticClock::default();
-        let cleanup_failed = tokio_util::sync::CancellationToken::new();
+        let (cleanup_failure, _) = watch::channel(None);
         #[cfg(test)]
         let injected_sqlite_errors = InjectedSqliteErrors::default();
         let worker = WorkerState {
@@ -972,7 +985,7 @@ impl DbWorker {
             manual_quiet,
             #[cfg(test)]
             injected_sqlite_errors: injected_sqlite_errors.clone(),
-            cleanup_failed: cleanup_failed.clone(),
+            cleanup_failure: cleanup_failure.clone(),
             diagnostic_clock: diagnostic_clock.clone(),
             diagnostics: diagnostics.clone(),
             foreground_waiting: foreground_waiting.clone(),
@@ -1012,7 +1025,7 @@ impl DbWorker {
             shared: Arc::new(Shared {
                 #[cfg(test)]
                 injected_sqlite_errors,
-                cleanup_failed,
+                cleanup_failure,
                 diagnostic_clock,
                 wait_wakes: Default::default(),
                 path: stored_path,
@@ -1307,8 +1320,21 @@ impl DbWorker {
         );
     }
 
-    pub(crate) async fn observe_cleanup_failure(&self) {
-        self.shared.cleanup_failed.cancelled().await;
+    pub(crate) fn cleanup_failure(&self) -> Option<StorageError> {
+        self.shared
+            .cleanup_failure
+            .borrow()
+            .clone()
+            .map(StorageError::CleanupRollback)
+    }
+
+    pub(crate) async fn observe_cleanup_failure(&self) -> StorageError {
+        let mut failure = self.shared.cleanup_failure.subscribe();
+        let fact = failure
+            .wait_for(Option::is_some)
+            .await
+            .expect("writer cleanup latch is owned by DbWorker");
+        StorageError::CleanupRollback(fact.as_ref().unwrap().clone())
     }
 
     pub(crate) async fn observe_slow_jobs(&self) {
@@ -1776,16 +1802,20 @@ impl BackgroundRequester {
     }
 }
 
-fn finish_transaction<T>(connection: &Connection, result: &mut Result<T, StorageError>) -> bool {
+fn finish_transaction<T>(
+    connection: &Connection,
+    result: &mut Result<T, StorageError>,
+    cleanup: &CleanupLatch,
+) {
     if !connection.is_autocommit() {
         if let Err(error) = connection.execute_batch("ROLLBACK") {
+            let error = Arc::new(error);
+            cleanup.send_replace(Some(error.clone()));
             *result = Err(StorageError::CleanupRollback(error));
-            return true;
         } else if result.is_ok() {
             *result = Err(StorageError::UncommittedTransaction);
         }
     }
-    false
 }
 
 fn make_gc_capture_job<F, L, Fut>(
@@ -1812,7 +1842,7 @@ where
     Fut: std::future::Future<Output = ()> + Send + 'static,
 {
     let (sender, receiver) = oneshot::channel();
-    let job: Job = Box::new(move |db, _, _slow, coordinator| {
+    let job: Job = Box::new(move |db, _, _slow, coordinator, cleanup| {
         if !coordinator.can_install_capture() {
             let _ = sender.send(Ok(GcCaptureReply::Busy(operation, launch)));
             return JobOutcome::default();
@@ -1820,7 +1850,7 @@ where
         let mut result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(db, &stage)))
                 .unwrap_or(Err(StorageError::JobPanicked));
-        let cleanup_failed = finish_transaction(db, &mut result);
+        finish_transaction(db, &mut result, cleanup);
         let result = result.and_then(|capture| match capture {
             crate::compaction::GcCaptureOutcome::NoTarget => Ok(GcCaptureAdmission::NoTarget),
             crate::compaction::GcCaptureOutcome::Cancelled => Ok(GcCaptureAdmission::Cancelled),
@@ -1830,10 +1860,7 @@ where
                 .map_err(|message| StorageError::InvalidInput(message.into())),
         });
         let _ = sender.send(result.map(GcCaptureReply::Finished));
-        JobOutcome {
-            cleanup_failed,
-            ..JobOutcome::default()
-        }
+        JobOutcome::default()
     });
     (
         Command::Run {
@@ -1852,7 +1879,7 @@ fn make_gc_completion_job(
     failure: Option<crate::compaction::GcFailureMemory>,
 ) -> (Command, DbReply<crate::compaction::CompletionDisposition>) {
     let (sender, receiver) = oneshot::channel();
-    let job: Job = Box::new(move |db, _, _, coordinator| {
+    let job: Job = Box::new(move |db, _, _, coordinator, cleanup| {
         let write = if result.is_err() && coordinator.failure_write_allowed(id) {
             failure.map(|failure| match db.transaction() {
                 Ok(tx) => match crate::compaction::remember_gc_failure_tx(&tx, &failure) {
@@ -1872,12 +1899,9 @@ fn make_gc_completion_job(
         };
         let completion = Ok(coordinator.complete_job(id, result));
         let mut result = write.unwrap_or(Ok(())).and(completion);
-        let cleanup_failed = finish_transaction(db, &mut result);
+        finish_transaction(db, &mut result, cleanup);
         let _ = sender.send(result);
-        JobOutcome {
-            cleanup_failed,
-            ..JobOutcome::default()
-        }
+        JobOutcome::default()
     });
     (
         Command::Run {
@@ -1906,20 +1930,17 @@ where
         + 'static,
 {
     let (sender, receiver) = oneshot::channel();
-    let job: Job = Box::new(move |db, _, _, coordinator| {
+    let job: Job = Box::new(move |db, _, _, coordinator, cleanup| {
         let mut result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let value = coordinator.adopt_ready_candidate(db, id, apply)?;
             publish(db, &value);
             Ok(value)
         }))
         .unwrap_or(Err(StorageError::JobPanicked));
-        let cleanup_failed = finish_transaction(db, &mut result);
+        finish_transaction(db, &mut result, cleanup);
         drop(guard);
         let _ = sender.send(result);
-        JobOutcome {
-            cleanup_failed,
-            ..JobOutcome::default()
-        }
+        JobOutcome::default()
     });
     (
         Command::Run {
@@ -1950,38 +1971,39 @@ where
     F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
 {
     let (sender, receiver) = oneshot::channel();
-    let job: Job = Box::new(move |connection: &mut Connection, _, slow_backtrace, _| {
-        let installed = connection
-            .progress_handler(
-                PROGRESS_GRANULARITY as std::ffi::c_int,
-                Some(move || {
-                    slow_backtrace.observe(Instant::now());
-                    progress()
-                }),
-            )
-            .is_ok();
-        let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            #[cfg(test)]
-            if let Some(code) = INJECTED_SQLITE_ERROR.take() {
-                return Err(
-                    rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None).into(),
-                );
+    let job: Job = Box::new(
+        move |connection: &mut Connection, _, slow_backtrace, _, cleanup| {
+            let installed = connection
+                .progress_handler(
+                    PROGRESS_GRANULARITY as std::ffi::c_int,
+                    Some(move || {
+                        slow_backtrace.observe(Instant::now());
+                        progress()
+                    }),
+                )
+                .is_ok();
+            let mut result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                if let Some(code) = INJECTED_SQLITE_ERROR.take() {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(code),
+                        None,
+                    )
+                    .into());
+                }
+                operation(connection)
+            })) {
+                Ok(result) => result,
+                Err(_) => Err(StorageError::JobPanicked),
+            };
+            if installed {
+                let _ = connection.progress_handler(0, None::<fn() -> bool>);
             }
-            operation(connection)
-        })) {
-            Ok(result) => result,
-            Err(_) => Err(StorageError::JobPanicked),
-        };
-        if installed {
-            let _ = connection.progress_handler(0, None::<fn() -> bool>);
-        }
-        let cleanup_failed = finish_transaction(connection, &mut result);
-        let _ = sender.send(result);
-        JobOutcome {
-            cleanup_failed,
-            ..JobOutcome::default()
-        }
-    });
+            finish_transaction(connection, &mut result, cleanup);
+            let _ = sender.send(result);
+            JobOutcome::default()
+        },
+    );
     (
         Command::Run {
             job,
@@ -2050,7 +2072,11 @@ where
 {
     let (sender, receiver) = oneshot::channel();
     let job: Job = Box::new(
-        move |connection: &mut Connection, waiting: &Arc<AtomicUsize>, slow_backtrace, _| {
+        move |connection: &mut Connection,
+              waiting: &Arc<AtomicUsize>,
+              slow_backtrace,
+              _,
+              cleanup| {
             let budget = Arc::new(StepBudget::default());
             let (handler_budget, hook_budget) = (budget.clone(), budget.clone());
             let waiting = waiting.clone();
@@ -2089,8 +2115,8 @@ where
             // Remove both hooks before the cleanup ROLLBACK so it cannot be interrupted.
             let _ = connection.progress_handler(0, None::<fn() -> bool>);
             let _ = connection.commit_hook(None::<fn() -> bool>);
-            let cleanup_failed = finish_transaction(connection, &mut result);
-            let deferred = !cleanup_failed && budget.hit.load(Ordering::Acquire);
+            finish_transaction(connection, &mut result, cleanup);
+            let deferred = cleanup.borrow().is_none() && budget.hit.load(Ordering::Acquire);
             let steps = budget.ticks.load(Ordering::Acquire) * PROGRESS_GRANULARITY;
             let reply = if deferred {
                 Ok(Background::Deferred)
@@ -2102,7 +2128,6 @@ where
                 steps,
                 deferred,
                 background: true,
-                cleanup_failed,
             }
         },
     );
@@ -2159,7 +2184,7 @@ struct WorkerState {
     manual_quiet: bool,
     #[cfg(test)]
     injected_sqlite_errors: InjectedSqliteErrors,
-    cleanup_failed: tokio_util::sync::CancellationToken,
+    cleanup_failure: CleanupLatch,
     diagnostic_clock: DiagnosticClock,
     diagnostics: Arc<Mutex<Option<crate::diagnostics::Diagnostics>>>,
     foreground_waiting: Arc<AtomicUsize>,
@@ -2429,14 +2454,14 @@ fn run_worker(
                     &state.foreground_waiting,
                     slow_backtrace.clone(),
                     &mut state.gc_coordinator,
+                    &state.cleanup_failure,
                 );
                 #[cfg(test)]
                 assert!(
                     INJECTED_SQLITE_ERROR.take().is_none(),
                     "job does not accept injected SQLite errors: {kind}"
                 );
-                if outcome.cleanup_failed {
-                    state.cleanup_failed.cancel();
+                if state.cleanup_failure.borrow().is_some() {
                     // Queued jobs must never run on a connection with an unresolved transaction.
                     break;
                 }
@@ -2542,10 +2567,8 @@ fn run_worker(
             "GC producer shutdown did not acknowledge retirement".into(),
         ));
     }
-    if state.cleanup_failed.is_cancelled() {
-        return Err(StorageError::Worker(
-            "writer stopped after failed transaction cleanup".into(),
-        ));
+    if let Some(error) = state.cleanup_failure.borrow().clone() {
+        return Err(StorageError::CleanupRollback(error));
     }
     // A concurrent reader may keep an older snapshot, preventing truncation.
     // That status does not invalidate committed WAL frames or the writer close.
@@ -3588,13 +3611,23 @@ mod slow_job_tests {
             })
             .await
             .unwrap_err();
-        assert!(matches!(error, StorageError::CleanupRollback(_)));
-        crate::test_watchdog::watchdog(
+        let StorageError::CleanupRollback(reply) = error else {
+            panic!("expected cleanup failure: {error}")
+        };
+        let observed = crate::test_watchdog::watchdog(
             "writer cleanup failure latch",
             db.observe_cleanup_failure(),
         )
         .await
         .unwrap();
+        let StorageError::CleanupRollback(observed) = observed else {
+            panic!("expected writer cleanup fact")
+        };
+        assert!(Arc::ptr_eq(&reply, &observed));
+        let api = StorageError::CleanupRollback(reply).into_api_error();
+        assert_eq!(api.sqlite_primary_code(), Some(rusqlite::ffi::SQLITE_AUTH));
+        assert!(api.message.contains("outcome is unresolved"));
+        assert!(api.scope_storage_operation().requires_storage_stop());
         assert!(matches!(
             db.call(|_| Ok(())).await,
             Err(StorageError::Closed)

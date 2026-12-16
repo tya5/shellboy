@@ -485,11 +485,7 @@ async fn maintenance_loop(
                             );
                         }
                     }
-                    Err(error)
-                        if crate::storage::is_operation_scoped_sqlite(
-                            error.sqlite_primary_code(),
-                        ) =>
-                    {
+                    Err(error) if error.is_scopable_sqlite() => {
                         deadlines.remove(&(Work::Receipts as u32));
                         strong.diagnostics.record_storage_error(
                             DiagnosticEvent::ReceiptSweepStorageFailed,
@@ -516,11 +512,7 @@ async fn maintenance_loop(
                     result = gc.collect_kinds(kind, chrono::Utc::now()) => result,
                 };
                 match result {
-                    Err(error)
-                        if crate::storage::is_operation_scoped_sqlite(
-                            error.sqlite_primary_code(),
-                        ) =>
-                    {
+                    Err(error) if error.is_scopable_sqlite() => {
                         deadlines.remove(&(work as u32));
                         if let Some(owner) = control.upgrade() {
                             owner.diagnostics.record_storage_error(
@@ -769,7 +761,7 @@ impl Control {
                         let Some(owner) = control.upgrade() else {
                             return;
                         };
-                        if crate::storage::is_operation_scoped_sqlite(error.sqlite_primary_code()) {
+                        if error.is_scopable_sqlite() {
                             // Temporary removal tolerates NotFound, and managed unlinks are
                             // preceded by a committed `deleting` marker.
                             owner.diagnostics.record_storage_error(
@@ -783,9 +775,9 @@ impl Control {
                     }
                     tokio::select! {
                         _ = maintenance_loop(control.clone(), gc, signals, stop) => {},
-                        _ = database.observe_cleanup_failure() => {
+                        error = database.observe_cleanup_failure() => {
                             if let Some(control) = control.upgrade() {
-                                control.fail_storage(None).await;
+                                control.fail_storage(error.sqlite_primary_code()).await;
                             }
                         },
                         _ = database.observe_slow_jobs() => {},
@@ -1934,10 +1926,7 @@ impl Control {
                 (response, Some(effects))
             }
             Err(error) => {
-                if error.requires_storage_stop()
-                    && !(read_only
-                        && crate::storage::is_operation_scoped_sqlite(error.sqlite_primary_code()))
-                {
+                if error.requires_storage_stop() && !(read_only && error.is_scopable_sqlite()) {
                     self.fail_storage(error.sqlite_primary_code()).await;
                 }
                 (Response::failure(operation, error), None)
@@ -2050,6 +2039,10 @@ impl Control {
     }
 
     pub(crate) async fn fail_storage(&self, sqlite_primary_code: Option<i32>) {
+        let sqlite_primary_code = match self.store.database.cleanup_failure() {
+            Some(error) => error.sqlite_primary_code(),
+            None => sqlite_primary_code,
+        };
         let _ = self.storage_failure.set(sqlite_primary_code);
         self.diagnostics
             .record_database_failure(sqlite_primary_code);
@@ -2428,6 +2421,34 @@ mod failure_tests {
         let succeeded = control.request(create()).await;
         assert!(succeeded.ok, "{:?}", succeeded.error);
 
+        for (job, code) in [
+            ("control::db::Store::replay", rusqlite::ffi::SQLITE_BUSY),
+            (
+                "attachments::AttachmentService::plan_registration",
+                rusqlite::ffi::SQLITE_LOCKED,
+            ),
+        ] {
+            let id = owner.operation_epoch.mint();
+            owner.db.inject_sqlite_error_once(job, code);
+            let reply = control
+                .request(Request::new(
+                    id.clone(),
+                    Command::AttachmentAdd(AttachmentAddArgs {
+                        thread_id: Some("t".into()),
+                        paths: vec!["not-read".into()],
+                        kind: AttachmentKind::File,
+                    }),
+                ))
+                .await;
+            assert_eq!(
+                reply.error.unwrap().sqlite_primary_code(),
+                Some(code),
+                "{job}"
+            );
+            assert!(!control.store.has_operation_identity(&id).await.unwrap());
+            assert!(!control.stop.is_cancelled());
+        }
+
         // Same producer signal as the normal schedule owner, after a new trigger.
         owner.db.signals().mark(crate::maintenance::Work::Schedule);
         let next =
@@ -2436,6 +2457,22 @@ mod failure_tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(next, Ok(chrono::DateTime::from_timestamp(due, 0)));
+        owner
+            .db
+            .call(|db| {
+                db.execute("UPDATE schedule SET once_at=1,next_at=1 WHERE id='s'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        owner.db.inject_sqlite_error_once(
+            "control::runtime::Control::shell_start_with_foreground",
+            full,
+        );
+        schedule::dispatch(&control).await.unwrap();
+        let occurrence = owner.db.call(|db| Ok(db.query_row("SELECT count(*),state,json_extract(shell_json,'$.spawned') FROM shell_execution WHERE detached_thread_id='t'", [], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<bool>>(2)?)))?)).await.unwrap();
+        assert_eq!(occurrence, (1, "failed".into(), None));
+        assert!(!control.stop.is_cancelled());
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         let log = std::fs::read_to_string(data.join("logs/shellboy.log")).unwrap();

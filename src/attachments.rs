@@ -562,7 +562,7 @@ impl AttachmentService {
             .database
             .call(move |db| Ok(RegistrationBasis::read(db, &thread)?))
             .await
-            .map_err(storage_error)?
+            .map_err(|error| storage_error(error).scope_storage_operation())?
             .ok_or_else(|| {
                 ApiError::new(
                     ErrorCode::ThreadNotFound,

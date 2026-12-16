@@ -242,9 +242,16 @@ pub(super) async fn dispatch(
 }
 
 async fn spawn_reserved(control: &Arc<Control>, shell: DueShell) -> Result<(), ApiError> {
-    if control.shell_start_intent(&shell.id, false).await?.0 {
-        control.changed(&shell.thread);
-        return Ok(());
+    match control.shell_start_intent(&shell.id, false).await {
+        Ok((true, _)) => {
+            control.changed(&shell.thread);
+            return Ok(());
+        }
+        Ok((false, _)) => {}
+        Err(error) if error.is_scopable_sqlite() => {
+            return settle_failed_spawn(control, shell, error, None).await;
+        }
+        Err(error) => return Err(error),
     }
     let args = ShellToolArgs {
         command: shell.command,
@@ -295,60 +302,70 @@ async fn spawn_reserved(control: &Arc<Control>, shell: DueShell) -> Result<(), A
                 Some(publication) => publication.retire(control).await,
                 None => None,
             };
-            let shutdown = error
-                .details
-                .as_ref()
-                .is_some_and(|details| details["reason"] == "shutdown_before_spawn");
-            let store = control.store.clone();
-            let wakes = control.waits.keyed.clone();
-            let saved_error = error.clone();
-            let effects = control
-                .store
-                .database
-                .call(move |db| {
-                    let tx = db.transaction()?;
-                    let service = service_settlement(&tx, &shell.id)?;
-                    let mut effects = None;
-                    let at = super::state::now();
-                    let changed = if shutdown {
-                        record_shell_stop(&tx, &shell.id, ShellStopIntent::OwnerShutdown)?;
-                        super::state::cancel_shell_spawn(&tx, &shell.id, &at)? != 0
-                    } else {
-                        super::state::fail_shell_spawn(&tx, &shell.id, &at, &saved_error)? != 0
-                    };
-                    if changed {
-                        if let Some(detail) = settlement_detail {
-                            tx.execute("UPDATE shell_execution SET shell_json=json_set(shell_json,'$.completion.settlement_detail',json(?2)) WHERE id=?1", params![shell.id, serde_json::json!(detail).to_string()])?;
-                        }
-                        if service.is_none() {
-                            effects = refused_oneshot_notice(&store, &tx, &shell.id, &saved_error)?;
-                        }
-                        retire_oneshot(&tx, &shell.id)?;
-                        if let Some(service) = service.filter(|_| !shutdown) {
-                            effects = service.finish(&store, &tx, &shell.id, Some(&saved_error))?;
-                        }
-                    }
-                    tx.commit()?;
-                    if changed {
-                        if let Some(effects) = &effects { store.publish_committed_effects(db, effects); }
-                        wakes.publish(
-                            super::wait::wakes::Key::shell_terminal(shell.id)
-                                .into_iter()
-                                .chain(
-                                    effects
-                                        .iter_mut()
-                                        .flat_map(|effects| std::mem::take(&mut effects.wait_keys)),
-                                ),
-                        );
-                    }
-                    Ok(effects)
-                })
-                .await
-                .map_err(super::storage_error)?;
-            control.apply_effects(effects).await;
-            control.changed(&shell.thread);
+            return settle_failed_spawn(control, shell, error, settlement_detail).await;
         }
     }
+    Ok(())
+}
+
+async fn settle_failed_spawn(
+    control: &Arc<Control>,
+    shell: DueShell,
+    error: ApiError,
+    settlement_detail: Option<shellboy_protocol::shell_reply::ShellSettlementDetail>,
+) -> Result<(), ApiError> {
+    let shutdown = error
+        .details
+        .as_ref()
+        .is_some_and(|details| details["reason"] == "shutdown_before_spawn");
+    let store = control.store.clone();
+    let wakes = control.waits.keyed.clone();
+    let saved_error = error.clone();
+    let effects = control
+        .store
+        .database
+        .call(move |db| {
+            let tx = db.transaction()?;
+            let service = service_settlement(&tx, &shell.id)?;
+            let mut effects = None;
+            let at = super::state::now();
+            let changed = if shutdown {
+                record_shell_stop(&tx, &shell.id, ShellStopIntent::OwnerShutdown)?;
+                super::state::cancel_shell_spawn(&tx, &shell.id, &at)? != 0
+            } else {
+                super::state::fail_shell_spawn(&tx, &shell.id, &at, &saved_error)? != 0
+            };
+            if changed {
+                if let Some(detail) = settlement_detail {
+                    tx.execute("UPDATE shell_execution SET shell_json=json_set(shell_json,'$.completion.settlement_detail',json(?2)) WHERE id=?1", params![shell.id, serde_json::json!(detail).to_string()])?;
+                }
+                if service.is_none() {
+                    effects = refused_oneshot_notice(&store, &tx, &shell.id, &saved_error)?;
+                }
+                retire_oneshot(&tx, &shell.id)?;
+                if let Some(service) = service.filter(|_| !shutdown) {
+                    effects = service.finish(&store, &tx, &shell.id, Some(&saved_error))?;
+                }
+            }
+            tx.commit()?;
+            if changed {
+                if let Some(effects) = &effects { store.publish_committed_effects(db, effects); }
+                wakes.publish(
+                    super::wait::wakes::Key::shell_terminal(shell.id)
+                        .into_iter()
+                        .chain(
+                            effects
+                                .iter_mut()
+                                .flat_map(|effects| std::mem::take(&mut effects.wait_keys)),
+                        ),
+                );
+            }
+            Ok(effects)
+        })
+        .await
+        .map_err(super::storage_error)?;
+    control.apply_effects(effects).await;
+    control.changed(&shell.thread);
     Ok(())
 }
 
