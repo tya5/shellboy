@@ -8,6 +8,10 @@ pub use deadline::WATCHDOG;
 
 /// Deadlock protection only. Callers still decide success from the returned facts.
 #[track_caller]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Shared async hang watchdog; completion is the fixture future"
+)]
 pub fn watchdog<F: Future>(
     waiting_for: &'static str,
     future: F,
@@ -84,6 +88,10 @@ pub fn observe_process_disappearance(
 
 #[allow(dead_code)]
 #[track_caller]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Shared synchronous hang watchdog; completion is the channel receive"
+)]
 pub fn blocking_recv<T>(
     waiting_for: &'static str,
     receiver: &std::sync::mpsc::Receiver<T>,
@@ -101,6 +109,11 @@ pub fn blocking_recv<T>(
 /// Wait for a concrete channel state using the caller's unchanged safety budget.
 /// The supported frontend fixtures use a multi-thread Tokio runtime.
 #[allow(dead_code)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Retains one caller-supplied hang budget across event receives"
+)]
 pub async fn receive_until<T, R>(
     waiting_for: &'static str,
     receiver: &std::sync::mpsc::Receiver<T>,
@@ -124,6 +137,11 @@ pub async fn receive_until<T, R>(
 /// Keep the bounded UI consumer alive until the real frontend task terminates.
 /// The caller keeps its existing timeout; no delay or time-success test lives here.
 #[allow(dead_code)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Retains one caller-supplied hang budget while draining completion events"
+)]
 pub async fn drain_to_completion<T, R>(
     task: tokio::task::JoinHandle<R>,
     receiver: &std::sync::mpsc::Receiver<T>,

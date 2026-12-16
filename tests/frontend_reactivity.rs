@@ -15,6 +15,10 @@ use shellboy::{
 use shellboy_tui::ui::UiState;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
+#[allow(
+    clippy::disallowed_types,
+    reason = "Supplies frame and deferred-dispatch timestamps; preference and output witnesses are committed updates"
+)]
 use std::{path::PathBuf, sync::Arc, time::Instant};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -360,6 +364,11 @@ impl Fixture {
             );
         }
     }
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies frame and deferred-dispatch timestamps; preference and output witnesses are committed updates"
+    )]
     async fn pump(&mut self) -> String {
         while let Ok(update) = self.updates.try_recv() {
             self.accept_update(update);
@@ -390,6 +399,10 @@ impl Fixture {
         self.last_screen = screen.clone();
         screen
     }
+    #[allow(
+        clippy::disallowed_types,
+        reason = "Supplies frame and deferred-dispatch timestamps; preference and output witnesses are committed updates"
+    )]
     async fn dispatch_deferred(&mut self, at: Instant) {
         for action in self.ui.take_deferred_actions_at(at) {
             if let UiAction::LoadDetailLinks {
@@ -410,6 +423,11 @@ impl Fixture {
             }
         }
     }
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "Supplies frame and deferred-dispatch timestamps; preference and output witnesses are committed updates"
+    )]
     async fn wait_update_or_action(&mut self) {
         let now = Instant::now();
         if let Some(delay) = self.ui.deferred_action_wait(now) {

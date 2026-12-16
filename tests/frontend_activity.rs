@@ -38,6 +38,11 @@ async fn projection(db: &DbWorker) -> Projection {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot timestamps and independent wall-clock inputs to the display projection"
+)]
 async fn automatic_reduction_summary_survives_later_failures_without_crossing_generation() {
     use serde_json::{Value, json};
     use shellboy::protocol::{ApiError, ErrorCode};
@@ -378,6 +383,11 @@ async fn activity_delivery_observes_the_new_selection() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot timestamps and independent wall-clock inputs to the display projection"
+)]
 async fn wall_clock_changes_do_not_change_ui_observation_time_or_saved_shell_measurement() {
     use ratatui::{Terminal, backend::TestBackend};
     use shellboy::{config::Config, history::text_of_payload};
@@ -640,6 +650,11 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies snapshot timestamps and independent wall-clock inputs to the display projection"
+)]
 async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefixes() {
     use shellboy::{
         model::ModelError,

@@ -2302,6 +2302,11 @@ async fn chat_ctrl_c_stops_the_run_then_second_ctrl_c_leaves() {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Checks the client timeout or follow handoff against the explicitly paused clock"
+)]
 async fn chat_timeout_exits_five_without_stopping_work() {
     use clap::Parser;
     use shellboy::cli::{Cli, CliCommand};
@@ -2770,6 +2775,11 @@ async fn run_chat_in_process(
 }
 
 #[tokio::test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Checks the client timeout or follow handoff against the explicitly paused clock"
+)]
 async fn chat_follow_reads_the_turn_after_the_wait_returns() {
     let mut fixture = Fixture::new().await;
     let (gate, held) = oneshot::channel();

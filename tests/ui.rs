@@ -3836,6 +3836,11 @@ fn saved_thread_recovery_status_shows_message_without_serialized_error_fields() 
 }
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies saved activity timestamps to the recovery UI fixture"
+)]
 fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run() {
     use shellboy_protocol::activity::ActivityPhase;
     use shellboy_tui::presentation::PresentationField;
@@ -3911,6 +3916,11 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
 }
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "Supplies saved activity timestamps to the recovery UI fixture"
+)]
 fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice() {
     use shellboy_protocol::activity::ActivityPhase;
     let mut config = Config::default();
