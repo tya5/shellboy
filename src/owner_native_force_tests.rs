@@ -78,13 +78,10 @@ async fn second_signal_forces_without_waiting_for_blocked_database_cleanup() {
         "[io]\nterm_grace_ms=2000\n",
     )
     .unwrap();
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let selector = format!("{module}::resident_owner_child");
     let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "owner_termination::native_force::resident_owner_child",
-            "--ignored",
-            "--nocapture",
-        ])
+        .args(["--exact", &selector, "--ignored", "--nocapture"])
         .env("SHELLBOY_NATIVE_FORCE_FIXTURE", root.path())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
