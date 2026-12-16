@@ -201,8 +201,6 @@ impl Fixture {
         self.db.call(move|db|{db.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes,body_hash)VALUES(?1,?2,'2026-01-01T00:00:00Z',?3,?4,?5)",params![id,kind,body,body.len()as i64,hash])?;Ok(())}).await.unwrap();
     }
 
-    /// Reads leave their pin rows to the maintenance Pins pass; run it so raw
-
     pub(super) async fn drain(&self) {
         for _ in 0..1000 {
             if !self
