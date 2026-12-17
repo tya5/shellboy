@@ -754,6 +754,7 @@ mod tests {
                 assert!(bar.text_for(80, false, language).unwrap().contains(cache));
                 assert!(!bar.text_for(18, false, language).unwrap().contains(cache));
                 let attachment = UiAttachment {
+                    name: None,
                     id: "synthetic-id".into(),
                     path: Some("/synthetic/image.png".into()),
                     kind: "image".into(),

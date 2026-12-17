@@ -15,6 +15,10 @@ pub struct UiAttachment {
     /// attachment: a client never names Core's managed file by path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+    /// Display-only file name of a managed attachment, copied from Core's
+    /// attachment record. Never opened or resolved; `id` names the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub kind: String,
     pub state: String,
     /// Byte position of the owned marker. Metadata awaiting marker placement

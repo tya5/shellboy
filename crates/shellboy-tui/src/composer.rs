@@ -117,10 +117,12 @@ pub fn display(draft: &DraftSnapshot, language: UiLanguage) -> Display {
         {
             return None;
         }
-        // A managed attachment has no client path; its chip names its ID.
-        let name = match &a.path {
-            Some(path) => path.file_name().unwrap_or_default().to_string_lossy(),
-            None => a.id.as_str().into(),
+        // A managed attachment has no client path; its chip shows the file
+        // name Core recorded, and its ID only when none was given.
+        let name = match (&a.path, &a.name) {
+            (Some(path), _) => path.file_name().unwrap_or_default().to_string_lossy(),
+            (None, Some(name)) => name.as_str().into(),
+            (None, None) => a.id.as_str().into(),
         };
         Some((
             start,
@@ -279,5 +281,24 @@ mod tests {
                 format!("[貼付け7 | {lines}行/{chars}字]")
             );
         }
+    }
+
+    #[test]
+    fn a_managed_image_chip_shows_its_recorded_file_name_not_its_id() {
+        let mut draft = DraftSnapshot {
+            text: draft::MARKER.to_owned(),
+            ..Default::default()
+        };
+        draft
+            .attachments
+            .push(shellboy_protocol::draft::UiAttachment {
+                id: "4f1c-ref-id".into(),
+                path: None,
+                name: Some("clipboard.png".into()),
+                kind: "image".into(),
+                state: "ready".into(),
+                position: Some(0),
+            });
+        assert_eq!(draft_display(&draft).0, "[Image: clipboard.png]");
     }
 }

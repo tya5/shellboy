@@ -542,6 +542,7 @@ fn failed_submissions_restore_only_an_unchanged_composer_including_attachment_me
             draft_id: ui.view().draft.draft_id.clone(),
             revision: ui.view().draft.revision,
             attachment: Some(UiAttachment {
+                name: None,
                 id: "attachment".into(),
                 kind: "file".into(),
                 path: Some("/synthetic".into()),

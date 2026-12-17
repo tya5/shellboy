@@ -1045,6 +1045,63 @@ async fn saved_unsent_draft_protects_managed_image_after_runtime_pins_are_cleare
 }
 
 #[tokio::test]
+async fn draft_naming_a_managed_reference_id_protects_its_file_after_the_selection_is_excluded() {
+    let fixture = Fixture::new(Config::default()).await;
+    let image = fixture
+        .service
+        .save_clipboard_pixels(
+            ClipboardPixels {
+                width: 1,
+                height: 1,
+                rgba: vec![255, 0, 0, 255],
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let path = image.path.clone();
+    let id = image.id.clone();
+    let wire = path.to_string_lossy().into_owned();
+    // An edit source names the saved reference ID, not the managed file ID or path.
+    let body = serde_json::json!({"attachments":[{"id":"ref","kind":"image","state":"ready"}]})
+        .to_string();
+    fixture.db.call(move|db|{
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');
+             INSERT INTO node(id,kind,created_at) VALUES('request','user','now');")?;
+        db.execute("INSERT INTO attachment_ref(id,source_node_id,absolute_path,input_kind,ownership,created_at) VALUES('ref','request',?1,'image','managed_clipboard','now')",[&wire])?;
+        db.execute("INSERT INTO attachment_selection(thread_id,attachment_id,state,reason,selected_at,selected_order) VALUES('t','ref','excluded','context_replacement','now',0)",[])?;
+        db.execute("INSERT INTO draft(id,thread_id,revision,body_json,state,updated_at) VALUES('edit','t',0,?1,'editing','now')",[body])?;
+        db.execute("UPDATE managed_file SET attachment_id='ref',created_at='2000-01-01T00:00:00Z' WHERE id=?1",[id])?;
+        Ok(())
+    }).await.unwrap();
+    drop(image);
+    fixture
+        .db
+        .call(|db| {
+            db.execute("DELETE FROM runtime_pin", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let protected = fixture
+        .service
+        .collect_managed(chrono::Utc::now())
+        .await
+        .unwrap();
+    assert!(protected.deleted.is_empty());
+    assert!(path.exists());
+    fixture.db.call(|db|{db.execute("UPDATE draft SET body_json='{\"attachments\":[]}',revision=revision+1 WHERE id='edit'",[])?;Ok(())}).await.unwrap();
+    let released = fixture
+        .service
+        .collect_managed(chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(released.deleted.len(), 1);
+    assert!(!path.exists());
+    fixture.db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn references_require_provenance_and_preserve_order_before_preparation() {
     let f = Fixture::new(Config::default()).await;
     std::fs::write(f.path.join("image.txt"), b"current").unwrap();
