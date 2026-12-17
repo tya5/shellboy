@@ -2301,7 +2301,7 @@ mod tests {
         let _server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
         tokio::spawn(control.clone().serve(receive));
         control.start().await.unwrap();
-        println!("\nfixture owner ready");
+        let _ready = crate::child_ready::announce("fixture owner ready").await;
         std::future::pending::<()>().await;
     }
 
@@ -2373,6 +2373,7 @@ mod tests {
     async fn native_owner_death_recovers_the_inflight_agent_turn_on_restart() {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
         crate::test_watchdog::watchdog("abrupt owner restart with a granted agent Turn", async {
+            let readiness = crate::child_ready::Readiness::bind().await;
             let root = tempfile::tempdir().unwrap();
             let config = root.path().join("config.toml");
             let data = root.path().join("data");
@@ -2384,12 +2385,9 @@ mod tests {
             let mut child = tokio::process::Command::new(exe)
                 .args(["--exact", "control::agent_handlers::tests::restart_owner_child", "--nocapture"])
                 .env("SHELLBOY_RESTART_FIXTURE_ROOT", root.path())
-                .stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
-            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-            loop {
-                let line = lines.next_line().await.unwrap().expect("fixture owner exited before readiness");
-                if line == "fixture owner ready" { break; }
-            }
+                .env(crate::child_ready::PORT_ENV, readiness.port())
+                .stdout(std::process::Stdio::null()).kill_on_drop(true).spawn().unwrap();
+            readiness.frame("fixture owner ready").await;
             let invoke = |command, operation| crate::ipc::call(&data, command, operation, None);
             let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None }), None).await.unwrap();
             let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
