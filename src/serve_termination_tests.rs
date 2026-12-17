@@ -1,12 +1,39 @@
 use super::*;
 use crate::owner_termination::Termination;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+/// #716: the child is this libtest binary, and libtest writes its own text to
+/// stdout before the test body runs. Serve's stdout protocol therefore travels
+/// on a separate pipe whose inherited descriptor this variable names; the body
+/// points fd 1 at it only while serve runs.
+const SERVE_STDOUT_FD: &str = "SHELLBOY_SERVE_STDOUT_FD";
+
+/// Point fd 1 at the protocol pipe. libtest's bytes are flushed first, so they
+/// stay on the original stdout; the test body is the only writer meanwhile.
+fn attach_serve_stdout() -> OwnedFd {
+    let protocol: RawFd = std::env::var(SERVE_STDOUT_FD).unwrap().parse().unwrap();
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    let original = unsafe { libc::dup(1) };
+    assert!(original >= 0, "{}", std::io::Error::last_os_error());
+    assert_eq!(unsafe { libc::dup2(protocol, 1) }, 1);
+    assert_eq!(unsafe { libc::close(protocol) }, 0);
+    // SAFETY: `original` was just returned by dup and is owned only here.
+    unsafe { std::os::fd::FromRawFd::from_raw_fd(original) }
+}
+
+/// Restore libtest's stdout; this closes the protocol pipe's last write end.
+fn detach_serve_stdout(original: OwnedFd) {
+    std::io::Write::flush(&mut std::io::stdout()).unwrap();
+    assert_eq!(unsafe { libc::dup2(original.as_raw_fd(), 1) }, 1);
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "isolated Unix serve signal fixture"]
 async fn owner_child() {
     let root = PathBuf::from(std::env::var_os("SHELLBOY_SERVE_SIGNAL_ROOT").unwrap());
+    let original_stdout = attach_serve_stdout();
     let mut termination = Termination::install_serve(&tokio::runtime::Handle::current()).unwrap();
     let grace = termination.serve_fixture_frames();
     if std::env::var_os("SHELLBOY_SERVE_DRIVE_EXPIRY").is_some() {
@@ -27,6 +54,7 @@ async fn owner_child() {
     .unwrap();
     assert!(success);
     termination.require_graceful_serve_disposition().await;
+    detach_serve_stdout(original_stdout);
 }
 
 async fn ready_child(
@@ -34,7 +62,7 @@ async fn ready_child(
 ) -> (
     tempfile::TempDir,
     tokio::process::Child,
-    tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::pipe::Receiver>>,
     tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStderr>>,
 ) {
     let root = tempfile::tempdir().unwrap();
@@ -51,20 +79,44 @@ async fn ready_child(
     if drive_expiry {
         command.env("SHELLBOY_SERVE_DRIVE_EXPIRY", "1");
     }
+    let (protocol, writer) = std::io::pipe().unwrap();
+    let writer_fd = writer.as_raw_fd();
+    command.env(SERVE_STDOUT_FD, writer_fd.to_string());
+    // The pipe is close-on-exec; only this child inherits its write end, at the
+    // same descriptor number. SAFETY: fcntl is async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(writer_fd, libc::F_SETFD, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
     let mut child = command
         .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    // The child holds the only write end, so the pipe ends when serve's output does.
+    drop(writer);
+    let protocol =
+        tokio::net::unix::pipe::Receiver::from_owned_fd(OwnedFd::from(protocol)).unwrap();
+    let mut stdout = tokio::io::BufReader::new(protocol).lines();
     let stderr = tokio::io::BufReader::new(child.stderr.take().unwrap()).lines();
-    loop {
-        let line = stdout.next_line().await.unwrap().expect("serve Ready");
-        if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["event"] == "ready") {
-            break;
-        }
+    for expected in ["starting", "ready"] {
+        let line = stdout
+            .next_line()
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("serve stdout ended before {expected}"));
+        let frame: Value = serde_json::from_str(&line)
+            .unwrap_or_else(|error| panic!("serve stdout line is not JSON ({error}): {line:?}"));
+        assert_eq!(
+            frame["event"], expected,
+            "unexpected serve stdout line: {line:?}"
+        );
     }
     (root, child, stdout, stderr)
 }

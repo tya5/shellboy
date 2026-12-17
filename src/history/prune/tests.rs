@@ -3,7 +3,6 @@ use crate::protocol::{Command, Request, ThreadPruneArgs};
 #[tokio::test]
 async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
     use std::{path::PathBuf, process::Stdio};
-    use tokio::io::{AsyncBufReadExt, BufReader};
 
     const CHILD_DATA: &str = "SHELLBOY_TEST_PRUNE_CRASH_DATA";
     if let Some(root) = std::env::var_os(CHILD_DATA).map(PathBuf::from) {
@@ -34,10 +33,9 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
         let preview = preview.result.unwrap();
         let confirm = send(Some(preview["preview_marker"].as_str().unwrap().into())).await;
         assert!(confirm.ok, "{:?}", confirm.error);
-        println!(
-            "prune-confirmed:{}",
-            confirm.result.unwrap()["gc_job_id"].as_str().unwrap()
-        );
+        let _ready =
+            crate::child_ready::announce(confirm.result.unwrap()["gc_job_id"].as_str().unwrap())
+                .await;
         std::future::pending::<()>().await;
         return;
     }
@@ -57,14 +55,12 @@ async fn confirmed_thread_prune_is_recovered_by_owner_startup_after_crash() {
         db.shutdown().await.unwrap();
         let config = root.join("config.toml");
         std::fs::write(&config, "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+        let readiness = crate::child_ready::Readiness::bind().await;
         let mut first = tokio::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "history::prune::tests::confirmed_thread_prune_is_recovered_by_owner_startup_after_crash", "--nocapture"])
-            .env(CHILD_DATA, root).stdout(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
-        let mut lines = BufReader::new(first.stdout.take().unwrap()).lines();
-        let job = loop {
-            let line = lines.next_line().await.unwrap().expect("confirmation child exited before its receipt");
-            if let Some((_, job)) = line.split_once("prune-confirmed:") { break job.to_owned(); }
-        };
+            .env(CHILD_DATA, root).env(crate::child_ready::PORT_ENV, readiness.port())
+            .stdout(Stdio::null()).kill_on_drop(true).spawn().unwrap();
+        let (job, _ready) = readiness.line("confirmation child sends its prune receipt").await;
         first.kill().await.unwrap();
         assert!(!first.wait().await.unwrap().success());
         let owner = crate::app::DataOwner::start(Some(config), Some(root.to_owned()), root.to_owned()).await.unwrap();

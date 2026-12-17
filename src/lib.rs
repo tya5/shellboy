@@ -118,6 +118,9 @@ mod usage;
 
 pub mod usage_totals;
 
+#[cfg(test)]
+#[path = "../tests/support/child_ready.rs"]
+pub(crate) mod child_ready;
 pub(crate) mod readback;
 #[cfg(test)]
 #[path = "../tests/support/streaming_provider.rs"]
