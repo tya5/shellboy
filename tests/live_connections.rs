@@ -726,24 +726,29 @@ async fn component_registration_is_exact_thread_and_owner_scoped() {
         let replacement_id = replacement["layer"]["registration_id"].as_str().unwrap().to_owned();
         assert_eq!(replacement["outcome"], "changed");
         assert_ne!(first_id, replacement_id);
-        assert_eq!(
-            component(&control, &target, "fixture", Some(first_id), false).await["removed"],
-            false
-        );
-        assert_eq!(
-            component(&control, &other, "fixture", Some(replacement_id.clone()), false).await["removed"],
-            false
-        );
-        assert_eq!(
-            component(
-                &control,
-                &target,
-                "different-component",
-                Some(replacement_id.clone()), false
-            )
-            .await["removed"],
-            false
-        );
+        // A registration that matches no layer in that exact Thread and owner is a conflict, not `unchanged`.
+        for (thread, owner, registration) in [
+            (&target, "fixture", first_id),
+            (&other, "fixture", replacement_id.clone()),
+            (&target, "different-component", replacement_id.clone()),
+        ] {
+            let response = control
+                .request(Request::new(
+                    format!("{}:{}", control.store.operation_epoch.current(), uuid::Uuid::new_v4()),
+                    Command::LayerRemove(LayerArgs {
+                        thread_id: Some(thread.clone()),
+                        owner: Some(owner.into()),
+                        id: Some("notes".into()),
+                        text: None,
+                        file: None,
+                        order: None,
+                        registration_id: Some(registration),
+                        enabled: None,
+                    }),
+                ))
+                .await;
+            assert_eq!(response.error.unwrap().code, ErrorCode::OperationConflict);
+        }
         send(&control, &other, "ordinary prompt on other Thread").await;
         let call = incoming(&control, &mut receive).await;
         assert!(position(&call.body, NOTE).is_none());

@@ -1346,14 +1346,22 @@ impl Validate for Command {
                 } else {
                     None
                 };
-                crate::instructions::ProjectLayer::select(project_scope, owner, id)
+                let project = crate::instructions::ProjectLayer::select(project_scope, owner, id)
                     .map_err(invalid)?;
                 if a.enabled.is_some() && !update {
                     return Err(invalid("Only layer update accepts enabled"));
                 }
                 if write {
                     if a.registration_id.is_some() {
-                        return Err(invalid("A registration selector is only for removal"));
+                        if !update {
+                            return Err(invalid(
+                                "A registration selector is only for update and removal",
+                            ));
+                        }
+                        if project.is_some() {
+                            return Err(invalid("Select the registration for a saved layer only"));
+                        }
+                        optional_nonempty(a.registration_id.as_deref(), "registration_id")?;
                     }
                     if toggle_only {
                         return Ok(());

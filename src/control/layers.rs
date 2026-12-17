@@ -35,6 +35,37 @@ fn missing() -> ApiError {
     fail(ErrorCode::NotFound, "Instruction layer not found")
 }
 
+/// An expected registration is an optimistic fence: the saved layer must still carry it.
+/// A missing layer matches nothing. No expectation means no check.
+fn require_registration(
+    tx: &Connection,
+    thread: Option<&str>,
+    owner: &str,
+    id: &str,
+    expected: Option<&str>,
+) -> Result<(), ApiError> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    let current: Option<Option<String>> = tx
+        .query_row(
+            "SELECT registration_id FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3",
+            params![thread, owner, id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage_failure)?;
+    let current = current.flatten();
+    if current.as_deref() == Some(expected) {
+        return Ok(());
+    }
+    Err(ApiError::precondition_changed(
+        "registration",
+        current.map(serde_json::Value::from),
+        "The instruction layer changed since it was read; nothing was changed",
+    ))
+}
+
 // Prefix is also the first stage of the paged global view.
 const STORED_LAYER_ORDER: &str = "moved_prefix DESC,layer_order,id,owner";
 
@@ -244,11 +275,21 @@ fn point(
             ));
         }
         Action::Remove => {
-            let removed = tx.execute("DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3 AND (?4 IS NULL OR registration_id=?4)", params![thread,owner,id,args.registration_id]).map_err(storage_failure)? != 0;
+            require_registration(tx, thread, owner, id, args.registration_id.as_deref())?;
+            let removed = tx
+                .execute(
+                    "DELETE FROM instruction_layer WHERE thread_id IS ?1 AND owner=?2 AND id=?3",
+                    params![thread, owner, id],
+                )
+                .map_err(storage_failure)?
+                != 0;
             reply.removed = Some(removed);
             reply.outcome = Some(removed.into());
         }
         Action::Add | Action::Update => {
+            if action == Action::Update {
+                require_registration(tx, thread, owner, id, args.registration_id.as_deref())?;
+            }
             let source = if args.file.is_some() || args.text.is_some() {
                 Some(crate::protocol::validation::layer_source(args)?)
             } else {
@@ -325,6 +366,12 @@ impl Control {
                 args.owner.as_deref() == Some(&layer.owner) && args.id.as_deref() == Some(&layer.id)
             })
         {
+            if args.registration_id.is_some() {
+                return Err(fail(
+                    ErrorCode::InvalidArgument,
+                    "Select the registration for a saved layer only",
+                ));
+            }
             let layer = layer.clone();
             if action == Action::Update && args.file.is_none() && args.text.is_none() {
                 let enabled = args.enabled.expect("validated launch toggle");
@@ -974,6 +1021,228 @@ mod layer_read_tests {
         dispatch.await.unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
+    }
+
+    /// A saved layer that was added and then edited, so its first registration is stale.
+    struct Replaced {
+        _root: tempfile::TempDir,
+        owner: crate::app::DataOwner,
+        control: Arc<Control>,
+        key: LayerArgs,
+        stale: String,
+        current: String,
+    }
+
+    fn registration(reply: &Value) -> String {
+        reply["layer"]["registration_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    async fn replaced() -> Replaced {
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path();
+        let config = cwd.join("config.toml");
+        std::fs::write(&config, "").unwrap();
+        let owner = crate::app::DataOwner::start(Some(config), Some(cwd.join("data")), cwd.into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, cwd.into());
+        let key = LayerArgs {
+            thread_id: None,
+            id: Some("fixture".into()),
+            owner: None,
+            file: None,
+            text: None,
+            order: None,
+            registration_id: None,
+            enabled: None,
+        };
+        let text = |text: &str| LayerArgs {
+            text: Some(text.into()),
+            ..key.clone()
+        };
+        let added = control
+            .layer_command(Action::Add, text("one"), None)
+            .await
+            .unwrap();
+        let edited = control
+            .layer_command(Action::Update, text("two"), None)
+            .await
+            .unwrap();
+        let (stale, current) = (registration(&added), registration(&edited));
+        assert_ne!(stale, current);
+        Replaced {
+            _root: root,
+            owner,
+            control,
+            key,
+            stale,
+            current,
+        }
+    }
+
+    impl Replaced {
+        async fn write(&self, action: Action, args: LayerArgs) -> Result<Value, ApiError> {
+            self.control.layer_command(action, args, None).await
+        }
+
+        /// The write was refused with the registration conflict and changed nothing.
+        async fn refused(&self, action: Action, args: LayerArgs) {
+            let before = self.control.change_clock.snapshot(&[], false, false).0;
+            let error = self.write(action, args).await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::OperationConflict);
+            let details = error.details.expect("conflict details");
+            assert_eq!(details["reason"], "expected_registration_changed");
+            assert_eq!(details["request_may_have_been_applied"], false);
+            assert_eq!(details["current"], self.current);
+            assert_eq!(
+                self.control.change_clock.snapshot(&[], false, false).0,
+                before
+            );
+            let saved = self.write(Action::Get, self.key.clone()).await.unwrap();
+            assert_eq!(saved["layer"]["enabled"], true);
+            assert_eq!(saved["layer"]["source"]["text"], "two");
+            assert_eq!(registration(&saved), self.current);
+        }
+
+        async fn finish(self) {
+            self.control.shutdown().await.unwrap();
+            self.owner.shutdown().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_registration_refuses_a_toggle() {
+        let f = replaced().await;
+        let args = LayerArgs {
+            enabled: Some(false),
+            registration_id: Some(f.stale.clone()),
+            ..f.key.clone()
+        };
+        f.refused(Action::Update, args).await;
+        f.finish().await;
+    }
+
+    #[tokio::test]
+    async fn stale_registration_refuses_an_edit() {
+        let f = replaced().await;
+        let args = LayerArgs {
+            text: Some("three".into()),
+            registration_id: Some(f.stale.clone()),
+            ..f.key.clone()
+        };
+        f.refused(Action::Update, args).await;
+        f.finish().await;
+    }
+
+    #[tokio::test]
+    async fn stale_registration_refuses_a_remove() {
+        let f = replaced().await;
+        let args = LayerArgs {
+            registration_id: Some(f.stale.clone()),
+            ..f.key.clone()
+        };
+        f.refused(Action::Remove, args).await;
+        f.finish().await;
+    }
+
+    #[tokio::test]
+    async fn matching_or_absent_registration_keeps_the_existing_behavior() {
+        let f = replaced().await;
+        let with = |args: LayerArgs| LayerArgs {
+            registration_id: Some(f.current.clone()),
+            ..args
+        };
+        let toggle = LayerArgs {
+            enabled: Some(false),
+            ..f.key.clone()
+        };
+        let toggled = f.write(Action::Update, with(toggle)).await.unwrap();
+        assert_eq!(
+            (toggled["outcome"].as_str(), registration(&toggled)),
+            (Some("changed"), f.current.clone())
+        );
+        let edit = LayerArgs {
+            text: Some("three".into()),
+            ..f.key.clone()
+        };
+        let replaced = f.write(Action::Update, with(edit)).await.unwrap();
+        let latest = registration(&replaced);
+        assert_ne!(latest, f.current);
+        let removed = f
+            .write(
+                Action::Remove,
+                LayerArgs {
+                    registration_id: Some(latest.clone()),
+                    ..f.key.clone()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(removed["removed"], true);
+        // A selector that matches nothing is refused, not answered `unchanged`.
+        for action in [Action::Remove, Action::Update] {
+            let args = LayerArgs {
+                enabled: (action == Action::Update).then_some(true),
+                registration_id: Some(latest.clone()),
+                ..f.key.clone()
+            };
+            let error = f.write(action, args).await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::OperationConflict);
+            assert!(error.details.unwrap().get("current").is_none());
+        }
+        // No expectation, no check.
+        let none = f.write(Action::Remove, f.key.clone()).await.unwrap();
+        assert_eq!(
+            (none["outcome"].as_str(), none["removed"].as_bool()),
+            (Some("unchanged"), Some(false))
+        );
+        f.finish().await;
+    }
+
+    #[test]
+    fn registration_expectation_is_for_saved_layer_update_and_remove_only() {
+        let key = LayerArgs {
+            thread_id: Some("thread".into()),
+            id: Some("fixture".into()),
+            owner: None,
+            file: None,
+            text: Some("note".into()),
+            order: None,
+            registration_id: Some("registration".into()),
+            enabled: None,
+        };
+        assert!(Command::LayerAdd(key.clone()).validate().is_err());
+        assert!(Command::LayerUpdate(key.clone()).validate().is_ok());
+        assert!(
+            Command::LayerUpdate(LayerArgs {
+                registration_id: Some(String::new()),
+                ..key.clone()
+            })
+            .validate()
+            .is_err()
+        );
+        let toggle = LayerArgs {
+            text: None,
+            enabled: Some(false),
+            ..key.clone()
+        };
+        assert!(Command::LayerUpdate(toggle.clone()).validate().is_ok());
+        let project = LayerArgs {
+            id: Some("agents".into()),
+            ..toggle
+        };
+        assert!(
+            Command::LayerUpdate(LayerArgs {
+                registration_id: None,
+                ..project.clone()
+            })
+            .validate()
+            .is_ok()
+        );
+        assert!(Command::LayerUpdate(project).validate().is_err());
     }
 
     #[tokio::test]

@@ -1309,11 +1309,19 @@ contains no config values or diff and adds no event path, persistence, cache, or
 
 Successful `layer.add`, `layer.update`, and `layer.remove` return `outcome` as
 `changed` or `unchanged`. An update without a source that leaves values the same,
-or an unmatched removal, is `unchanged` and emits no hint. Replacing the source
-always changes the registration, even if its text or path matches. Refused writes
-still return an error. Source replacement is last-writer-wins; enable and disable
-set the value without an expected-registration fence. Only a committed `changed` result emits
-`config_changed`.
+or a removal that names no registration and finds no layer, is `unchanged` and
+emits no hint. Replacing the source always changes the registration, even if its
+text or path matches. Refused writes still return an error. `layer.update` and
+`layer.remove` accept an optional `registration_id` as the registration the
+client last read. When present, the saved layer must still carry it, for a
+toggle, a source edit and a removal alike; otherwise nothing is written and the
+request fails with `operation_conflict`, `details.reason`
+`expected_registration_changed`, `request_may_have_been_applied: false`, and
+`details.current` when the layer still exists. A missing layer also fails this
+way. Without it there is no check: source replacement is last-writer-wins, and
+enable and disable set the value. The Thread AGENTS.md and launch layers have no
+registration, so naming one for them is `invalid_argument`, and so is naming one
+on `layer.add`. Only a committed `changed` result emits `config_changed`.
 
 `index_changed` and `retention_changed` (#311) are required marks of the same kind,
 also retained as the newest sequence only. The index service records `index_changed`
