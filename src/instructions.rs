@@ -165,6 +165,8 @@ pub struct InstructionLoader {
     workers: Arc<Semaphore>,
     worker_capacity: usize,
     timeout: Duration,
+    #[cfg(test)]
+    queued_probe: Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
 }
 impl InstructionLoader {
     pub fn new(config: &Config) -> Self {
@@ -172,6 +174,8 @@ impl InstructionLoader {
             workers: Arc::new(Semaphore::new(config.workers.control_file)),
             worker_capacity: config.workers.control_file,
             timeout: Duration::from_millis(config.io.file_prepare_timeout_ms),
+            #[cfg(test)]
+            queued_probe: Arc::default(),
         }
     }
     pub async fn wait_idle(&self) -> Result<(), ApiError> {
@@ -189,12 +193,28 @@ impl InstructionLoader {
             .map_err(|_| failed("Control-file workers closed during shutdown"))?;
         Ok(())
     }
+    /// The file workers, and a signal sent when the next `file_work` call
+    /// finds every worker busy and starts waiting.
+    #[cfg(test)]
+    pub(crate) fn file_work_queued_for_test(
+        &self,
+    ) -> (Arc<Semaphore>, tokio::sync::oneshot::Receiver<()>) {
+        let (queued, receiver) = tokio::sync::oneshot::channel();
+        *self.queued_probe.lock().unwrap() = Some(queued);
+        (self.workers.clone(), receiver)
+    }
     /// Reuse the existing control-file admission; no DB connection may enter it.
     pub(crate) async fn file_work<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
     ) -> Result<T, ApiError> {
         let deadline = tokio::time::Instant::now() + self.timeout;
+        #[cfg(test)]
+        if self.workers.available_permits() == 0
+            && let Some(queued) = self.queued_probe.lock().unwrap().take()
+        {
+            let _ = queued.send(());
+        }
         let permit = tokio::time::timeout_at(deadline, self.workers.clone().acquire_owned())
             .await
             .map_err(|_| failed("Control file worker deadline exceeded"))?

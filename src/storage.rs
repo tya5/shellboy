@@ -1003,6 +1003,8 @@ impl DbWorker {
     }
 
     /// Observe an inspection connection without interfering with the writer queue.
+    /// Owner reads use [`Self::observe_inspection_with_cancel`] with their caller's token.
+    #[cfg(test)]
     pub(crate) fn observe_inspection<T>(
         &self,
         connection: &mut Connection,
@@ -1074,10 +1076,12 @@ impl DbWorker {
         };
         let granularity = PROGRESS_GRANULARITY as std::ffi::c_int;
         #[cfg(test)]
-        let granularity = if probe
-            .as_ref()
-            .is_some_and(|probe| probe.kind == "ShellList")
-        {
+        let granularity = if probe.as_ref().is_some_and(|probe| {
+            matches!(
+                probe.kind,
+                "ShellList" | "CompactPreview" | "AttachmentList"
+            )
+        }) {
             1
         } else {
             granularity
