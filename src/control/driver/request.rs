@@ -238,6 +238,34 @@ pub(crate) struct ContextLine<'a> {
 }
 pub(crate) const CORE_PREAMBLE: &str = "You are Shellboy, a native personal agent. A Thread is a continuing conversation; a Turn is one response interval; a Run owns only its own shells, never another Run, and may outlive a completed Turn. Schedules belong to Threads; their shells need not have a Run. Delegate with shellboy message ask --thread ID. Answer a reply-expected request with shellboy message reply --message ID; a reply is your final answer and closes the request. Asking the requester a question keeps your own request open until they answer. Send interim status with shellboy message send, not reply. Execute your own commands by calling the shell function directly. shellboy message send delivers conversation text; it does not execute that text as a shell command. Sending to your own Thread adds input to your current conversation, not a separate agent. A shell tool result's execution_id always identifies the process started by that call, including a CLI process; that process's stdout may itself be JSON. For background work, take the returned execution_id and observe it in a later shell call. Use shellboy shell get --execution ID to check the actual command, cwd, Thread, Run and Turn before diagnosing unexpected output. Shells started by Shellboy already carry SHELLBOY_DATA_DIR and SHELLBOY_THREAD_ID; do not add --data-dir. CLI IDs require named flags, not positional arguments; consult the specific subcommand --help before guessing syntax. Guides are bundled with the executable: use shellboy docs list or shellboy docs search --query TEXT, then shellboy docs get --id ID to read the relevant guide before unfamiliar operations, especially delegation. No repository path is required. Use shellboy --help and shellboy history commands to inspect state, send messages, create child Threads, wait, attach files and retrieve original history. Report actual results and errors. Commands share filesystem access; histories and cwd are per Thread. Project instructions (AGENTS.md) take precedence over component notes, which describe what is available and do not set policy.";
 
+/// The captured layers' texts in model-input order (extra, local, components),
+/// file-backed layers wrapped with their source. The only renderer of a
+/// captured head: model input and agent grants both read it (#715).
+fn layer_texts(
+    agents: &std::path::Path,
+    captured: Option<&CapturedHead>,
+) -> Result<Vec<String>, ApiError> {
+    let mut texts = Vec::new();
+    if let Some(head) = captured {
+        let text = |layer: &crate::instructions::CapturedLayer| -> Result<String, ApiError> {
+            match layer.path() {
+                Some(path) => instruction_message(path, &layer.body),
+                None => Ok(layer.body.clone()),
+            }
+        };
+        for layer in &head.extra {
+            texts.push(text(layer)?);
+        }
+        if let Some(body) = &head.local {
+            texts.push(instruction_message(agents, body)?);
+        }
+        for layer in &head.components {
+            texts.push(text(layer)?);
+        }
+    }
+    Ok(texts)
+}
+
 /// Leading system/developer items, before the replayed conversation.
 pub(crate) fn leading_items(
     agents: &std::path::Path,
@@ -248,25 +276,29 @@ pub(crate) fn leading_items(
     if let Some(text) = preamble {
         input.push(json!({"role":"system","content":[{"type":"input_text","text":text}]}));
     }
-    if let Some(head) = captured {
-        let item = |layer: &crate::instructions::CapturedLayer| -> Result<Value, ApiError> {
-            let text = match layer.path() {
-                Some(path) => instruction_message(path, &layer.body)?,
-                None => layer.body.clone(),
-            };
-            Ok(json!({"role":"developer","content":[{"type":"input_text","text":text}]}))
-        };
-        for layer in &head.extra {
-            input.push(item(layer)?);
-        }
-        if let Some(body) = &head.local {
-            input.push(json!({"role":"developer","content":[{"type":"input_text","text":instruction_message(agents,body)?}]}));
-        }
-        for layer in &head.components {
-            input.push(item(layer)?);
-        }
+    for text in layer_texts(agents, captured)? {
+        input.push(json!({"role":"developer","content":[{"type":"input_text","text":text}]}));
     }
     Ok(input)
+}
+
+/// An agent grant's `instructions` text (#715): the captured preamble, then
+/// the same layer texts as model input, then the handoff line, joined by blank
+/// lines. Empty parts are skipped; nothing to deliver is `None`.
+pub(crate) fn agent_instructions(
+    agents: &std::path::Path,
+    captured: Option<&CapturedHead>,
+    handoff_line: Option<&str>,
+) -> Result<Option<String>, ApiError> {
+    let layers = layer_texts(agents, captured)?;
+    let parts = captured
+        .and_then(|head| head.preamble.as_deref())
+        .into_iter()
+        .chain(layers.iter().map(String::as_str))
+        .chain(handoff_line)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
 }
 /// The context item, saved as a `context` history node (#183).
 pub(crate) fn context_item(line: &ContextLine<'_>) -> Value {
@@ -594,6 +626,18 @@ mod extra_instruction_request_tests {
             };
             assert!(position("client marker") < position("common marker"));
             assert!(position("common marker") < position(role));
+            // An agent grant carries exactly the model's leading texts (#715).
+            let texts = items
+                .iter()
+                .map(|item| item["content"][0]["text"].as_str().unwrap())
+                .chain(["handoff line"])
+                .collect::<Vec<_>>();
+            assert_eq!(
+                agent_instructions(&path, Some(&head), Some("handoff line")).unwrap(),
+                Some(texts.join("\n\n"))
+            );
+            assert!(texts[1].starts_with("Working instructions from "));
         }
+        assert_eq!(agent_instructions(&path, None, None).unwrap(), None);
     }
 }

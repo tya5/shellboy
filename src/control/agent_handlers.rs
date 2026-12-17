@@ -1713,7 +1713,8 @@ mod tests {
                                 grant["session"],
                                 json!({"mode":"continue","id":"fixture-session"})
                             );
-                            let line = grant["instructions"]["handoff_line"].as_str().unwrap();
+                            let line = grant["instructions"].as_str().unwrap();
+                            assert!(line.ends_with("Page History as needed."));
                             assert!(line.contains(&format!(
                                 "shellboy history window --thread {}",
                                 grant["thread_id"].as_str().unwrap()
@@ -2230,14 +2231,18 @@ mod tests {
                         }
                         "finish C again" | "finish C later" => {
                             assert_eq!(grant["session"], json!({"mode":"handoff"}));
-                            assert!(grant["instructions"]["head"].is_object());
-                            // Hand the exact granted head to the harness, which checks History against it.
+                            // Core renders the text (#715): preamble, then layers, then the handoff line.
+                            let rendered = grant["instructions"].as_str().unwrap();
+                            assert!(
+                                rendered.starts_with(crate::control::request_parts::CORE_PREAMBLE)
+                            );
+                            assert!(rendered.ends_with("Page History as needed."));
+                            // Hand the exact granted text to the harness, which checks History against it.
                             std::fs::write(
                                 data.parent().unwrap().join("granted-head.json"),
-                                grant["instructions"]["head"].to_string(),
+                                grant["instructions"].to_string(),
                             )
                             .unwrap();
-                            assert!(grant["instructions"]["handoff_line"].is_string());
                             assert!(
                                 !grant["input"]
                                     .to_string()
