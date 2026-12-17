@@ -468,8 +468,11 @@ async fn selected_reply_handoff(
                     break;
                 }
             }
-            if let Some((cursor, admission)) = admission {
-                admission.await.unwrap();
+            // A wait that ends unregistered (e.g. refused while the owner
+            // closes after Quit) closes its probe; only a registered wait arms.
+            if let Some((cursor, admission)) = admission
+                && admission.await.is_ok()
+            {
                 let _ = armed.send(cursor);
             }
         }

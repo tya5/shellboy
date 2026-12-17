@@ -674,3 +674,78 @@ base_url="http://127.0.0.1:1/v1"
     .await
     .unwrap();
 }
+
+// Witness for the attached-preview relay hang: a probed EventsWait that ends
+// before it registers must close its probe, through both dispatch paths.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_wait_probe_closes_when_the_wait_ends_unregistered() {
+    let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+    let wait = |change_cursor: Option<String>| EventsWaitArgs {
+        execution_thread_id: None,
+        change_cursor,
+        thread_ids: vec!["thread".into()],
+        timeout_ms: 30_000,
+        include_text: true,
+        include_reasoning_activity: false,
+        include_output: false,
+        history_display: true,
+        named_request_recipient: None,
+        named_request_fence: None,
+        history_thread_ids: vec!["thread".into()],
+        outputs_thread_ids: Vec::new(),
+    };
+    // IPC dispatcher: a cursor-less wait returns its baseline page unregistered.
+    let probe = control.observe_events_wait_admission(wait(None));
+    let page = crate::ipc::call(
+        &owner.loaded.data_dir,
+        Command::EventsWait(wait(None)),
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(page.ok, "{page:?}");
+    let cursor = page.result.unwrap()["change_cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    crate::test_watchdog::watchdog("baseline page closes its probe", probe)
+        .await
+        .unwrap()
+        .unwrap_err();
+    // A caller that left before evaluation: the biased observation select
+    // cancels the wait before it registers (a client replacing its poll).
+    let probe = control.observe_events_wait_admission(wait(Some(cursor.clone())));
+    let left = tokio_util::sync::CancellationToken::new();
+    left.cancel();
+    let cancelled = control
+        .request_cancellable(
+            Request::new(
+                owner.operation_epoch.mint(),
+                Command::EventsWait(wait(Some(cursor.clone()))),
+            ),
+            left,
+        )
+        .await;
+    assert!(!cancelled.ok, "{cancelled:?}");
+    crate::test_watchdog::watchdog("cancelled wait closes its probe", probe)
+        .await
+        .unwrap()
+        .unwrap_err();
+    // Direct path: the closing owner refuses the wait before it registers.
+    control.shutdown().await.unwrap();
+    let probe = control.observe_events_wait_admission(wait(Some(cursor.clone())));
+    let refused = control
+        .request(Request::new(
+            owner.operation_epoch.mint(),
+            Command::EventsWait(wait(Some(cursor))),
+        ))
+        .await;
+    assert!(!refused.ok, "{refused:?}");
+    crate::test_watchdog::watchdog("refused wait closes its probe", probe)
+        .await
+        .unwrap()
+        .unwrap_err();
+    server.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
