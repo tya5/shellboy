@@ -256,6 +256,7 @@ pub(super) async fn settle_delegated_step(
     let attempt = attempt.to_owned();
     let index = control.index.clone();
     let clock = control.change_clock.clone();
+    let wakes = control.waits.keyed.clone();
     let saved = control.store.database.call(move |db| {
         let tx = db.transaction()?;
         let admitted: bool = tx.query_row(
@@ -266,10 +267,12 @@ pub(super) async fn settle_delegated_step(
             params![attempt, current.turn, current.generation], |row| row.get(0),
         )?;
         if !admitted { return Ok(false); }
-        let settlement = if step.positioned {
-            let Some(settlement) = clock.seal_reply(&current.thread, Some(&attempt), Some(&current.run), Some(&current.turn)) else { return Ok(false); };
-            Some(settlement)
-        } else { None };
+        // A text step needs its open reply. A tool step adopts an open reply
+        // as its row, like a native tool-only response, so the reservation never
+        // outlives the path it was positioned on (#670). A ToolCall closes
+        // painted text first, so a reply sealed here holds none.
+        let settlement = clock.seal_reply(&current.thread, Some(&attempt), Some(&current.run), Some(&current.turn));
+        if step.positioned && settlement.is_none() { return Ok(false); }
         let node = settlement.as_ref().map_or_else(id, |settlement| settlement.node.clone());
         let group = (!step.results.is_empty()).then(id);
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
@@ -292,12 +295,16 @@ pub(super) async fn settle_delegated_step(
             save_delegated_tools(&index, &attempt, &group, &node, &step, &mut appends)?;
         }
         index.authorize_new_tx(&tx, std::slice::from_ref(&node)).map_err(crate::storage::StorageError::from)?;
+        // The first saved step applies the input, as native first adoption does.
+        let mut applied = false;
+        for receipt in &current.receipts { applied |= tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])? != 0; }
         let append = appends.single();
         tx.commit()?;
         super::publish_saved_tail(&clock, db, &current.thread, &node, append,
             settlement.as_ref().map(|_| crate::control::change_clock::SavedReplyEnd {
                 attempt: &attempt, outcome: shellboy_protocol::event_reply::EventAttemptOutcome::Adopted, output_limit: None,
             }), false);
+        if applied { wakes.publish([crate::control::wait::wakes::Key::CallerInput(current.thread.clone())]); }
         Ok(true)
     }).await.map_err(storage_error)?;
     if saved {
