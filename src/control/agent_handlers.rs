@@ -134,9 +134,10 @@ struct AgentProcess {
     origin: Origin,
 }
 
-// A process origin belongs to the Thread's slot, not to one attempt (#713).
-// Validation attributes a call to the slot's live claim, else requires the
-// origin's Run to be live and admits only reads.
+// A process origin belongs to the Thread's slot, not to one attempt (#713),
+// and lives as long as the process or the slot, not the Turn (#720).
+// Validation attributes a call to the slot's live claim in any Run of the
+// Thread; with no live claim it admits only reads.
 pub(super) struct OriginOwner {
     slot: Slot,
     connection: String,
@@ -1057,15 +1058,16 @@ impl Control {
                 return;
             }
             let ended_work = std::mem::take(&mut handler.background);
-            self.drain_origins(handler).await;
             // A resumable session survives its handler; otherwise the idle
             // handler keeps the live session until deletion, a connection
-            // change or owner shutdown.
+            // change or owner shutdown. The process origin lives with the
+            // process, not the Turn (#720): it ends only with the slot here.
             let resumable = handler
                 .generation
                 .capabilities()
                 .is_some_and(|capabilities| capabilities.resume);
             if (resumable || superseded || ended_work) && handler.turns.is_empty() {
+                self.drain_origins(handler).await;
                 self.retire_slot(&mut entries, slot).await;
             }
         }
@@ -1182,13 +1184,14 @@ impl Control {
         let changed = handler.background != pending;
         handler.background = pending;
         if changed && !pending && handler.turns.is_empty() {
-            // Nothing is pending and no Turn is open: the Run ends as at a Turn end.
-            self.drain_origins(handler).await;
+            // Nothing is pending and no Turn is open: the Run ends as at a Turn
+            // end, and the origin ends only if the slot retires (#720).
             let resumable = handler
                 .generation
                 .capabilities()
                 .is_some_and(|capabilities| capabilities.resume);
             if resumable {
+                self.drain_origins(handler).await;
                 let slot = handler.slot.clone();
                 self.retire_slot(&mut entries, &slot).await;
             }
@@ -3198,8 +3201,6 @@ mod tests {
                 message_id, source_thread_id: None,
             });
             let (message, reminder) = ask("reply with the live process").await;
-            let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
-            assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
             assert_eq!(invoke(duty(message.clone()), None).await.0["reply"]["state"], "pending");
             owner.operation_epoch.roll();
             // The predecessor's Thread can issue again before its old launch is reported exited.
@@ -3223,6 +3224,9 @@ mod tests {
             let exited = relay(exit.clone(), "settled-launch-exit".into()).await;
             assert!(exited.ok, "{:?}", exited.error);
             assert_eq!(exited.result.unwrap()["kind"], "retired");
+            // The exited process's origin is revoked with it (#720).
+            let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
+            assert_eq!(refused.error.unwrap().details.unwrap()["reason"], "revoked");
             let not_a_launch = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: quiet_pull });
             let refused = relay(not_a_launch, "pull-is-not-launch".into()).await;
             assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
@@ -3261,8 +3265,10 @@ mod tests {
             let id = stopped["attempt_id"].as_str().unwrap().to_owned();
             let (cancelled, _) = invoke(pull(&handler, Some(id.clone())), None).await;
             assert_eq!(cancelled["kind"], "cancelled");
-            let refused = crate::ipc::call(&data, Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(quiet_thread.clone()), display: false }), None, Some(stopped_origin)).await.unwrap();
-            assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+            // A cancelled claim gives the origin no Turn to act in (#720).
+            let tag = Command::ThreadTag(crate::protocol::ThreadTagArgs { thread_ids: Vec::new(), add: vec!["stopped".into()], remove: Vec::new() });
+            let refused = crate::ipc::call(&data, tag, None, Some(stopped_origin)).await.unwrap();
+            assert_eq!(refused.error.unwrap().details.unwrap()["reason"], "between_turns");
             let stale = crate::ipc::call(&data, Command::AgentProcessIssue(cancelled_issue), None, None).await.unwrap();
             assert_eq!(stale.error.unwrap().code, ErrorCode::OperationConflict);
             let finish_stopped = finish(&handler, &stopped, Outcome::Cancelled);
@@ -3522,9 +3528,6 @@ mod tests {
             assert_eq!(finish(&key, &wake_grant, false).await["kind"], "reported");
             run_ended(&asked["run_id"]).await;
             assert_eq!(run_state(&asked["run_id"]).await, "completed");
-            // The completed Run takes the slot's origin with it.
-            let refused = crate::ipc::call(&data, Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(woken.clone()), display: false }), None, Some(origin)).await.unwrap();
-            assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
 
             // Stop while pending ends the Run and retires the slot with its work.
             let stopped = create().await;
@@ -3733,6 +3736,141 @@ mod tests {
             let state: String = restarted.db.call(move |db| Ok(db.query_row("SELECT state FROM run WHERE id=?1", [run], |row| row.get(0))?)).await.unwrap();
             assert_eq!(state, "stopped");
             restarted.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    // #720: the process origin lives with the process and the slot, not the
+    // Turn. A retained session's next Turn, in a new Run, acts with it; between
+    // Turns it only reads; a process exit or slot retirement revokes it, and
+    // each refusal names its own cause.
+    #[tokio::test]
+    async fn native_agent_process_origin_lives_with_the_process_not_the_turn() {
+        use shellboy_protocol::agent::{FinishArgs, Outcome};
+        crate::test_watchdog::watchdog("agent process origin lifetime", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let call = async |command, origin| crate::ipc::call(&data, command, None, origin).await.unwrap();
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let create = async || invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            })).await["thread_id"].as_str().unwrap().to_owned();
+            let slot = |thread: &str| Slot::turn("fixture", thread);
+            let message = |thread: &str, text: &str| Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.into()), text: text.into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            });
+            let thread_get = |thread: &str| Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(thread.into()), display: false });
+            let has_slot = async |thread: &str| control.agent_handlers.entries.lock().await.contains_key(&slot(thread));
+            // A write that names no Thread acts on the calling Thread.
+            let tag = |tag: &str| Command::ThreadTag(crate::protocol::ThreadTagArgs { thread_ids: Vec::new(), add: vec![tag.into()], remove: Vec::new() });
+            // Send and pull the published Turn on the Thread's one handler.
+            let prompt = async |thread: &str, text: &str| {
+                let publication = control.waits.keyed.subscribe([wake(&slot(thread))]);
+                let sent = invoke(message(thread, text)).await;
+                publication.notify.notified().await;
+                let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot(thread)].token.clone() };
+                let grant = invoke(Command::AgentTurnWait(WaitArgs { handler: key.clone(), attempt_id: None })).await;
+                assert_eq!(grant["turn_id"], sent["turn_id"]);
+                (key, grant)
+            };
+            let launch = async |key: &HandlerKey, grant: &Value| {
+                let launch_id = owner.operation_epoch.mint();
+                let origin = invoke(Command::AgentProcessIssue(ProcessIssueArgs {
+                    handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: launch_id.clone(),
+                })).await;
+                (launch_id, serde_json::from_value::<Origin>(origin).unwrap())
+            };
+            let finish = async |key: &HandlerKey, grant: &Value| invoke(Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
+                failure_reason: None, usage: None, reported_selection: None, background_pending: false,
+            })).await;
+            let run_completed = async |run: &Value| {
+                let result = invoke(Command::Wait(crate::protocol::WaitArgs {
+                    conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.as_str().unwrap().into() }],
+                    timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+                })).await;
+                assert_eq!(result["status"], "satisfied");
+                assert_eq!(invoke(Command::RunGet(crate::protocol::RunTarget { run_id: run.as_str().unwrap().into() })).await["state"], "completed");
+            };
+            let refusal = |reply: crate::protocol::Response<Value>| {
+                let error = reply.error.expect("refused");
+                (error.code, error.details.unwrap()["reason"].as_str().unwrap().to_owned(), error.message)
+            };
+
+            // The first Turn launches the process; its Run completes and the
+            // non-resumable session stays with the Thread.
+            let thread = create().await;
+            let (key, first) = prompt(&thread, "first prompt").await;
+            let (launch_id, origin) = launch(&key, &first).await;
+            assert_eq!(finish(&key, &first).await["kind"], "reported");
+            run_completed(&first["run_id"]).await;
+            assert!(has_slot(&thread).await, "the idle session is retained");
+
+            // Between Turns: reads pass, writes are refused with their own reason.
+            let read = call(thread_get(&thread), Some(origin.clone())).await;
+            assert!(read.ok, "{:?}", read.error);
+            let between = refusal(call(tag("between-turns"), Some(origin.clone())).await);
+            assert_eq!((between.0, between.1.as_str()), (ErrorCode::InvalidState, "between_turns"));
+
+            // The second Turn, in a new Run, acts with the launch origin and is
+            // attributed to that Run and Turn.
+            let (key, second) = prompt(&thread, "second prompt").await;
+            assert_ne!(second["run_id"], first["run_id"]);
+            let attributed = control.validate_origin(&Some(origin.clone()), false).await.unwrap().unwrap();
+            assert_eq!(attributed.run_id, second["run_id"]);
+            assert_eq!(attributed.turn_id, second["turn_id"]);
+            let tagged = call(tag("second-turn"), Some(origin.clone())).await;
+            assert!(tagged.ok, "{:?}", tagged.error);
+
+            // Other causes keep their own reasons.
+            let mut other_instance = origin.clone();
+            other_instance.instance_id = "another-owner".into();
+            let other_instance = refusal(call(thread_get(&thread), Some(other_instance)).await);
+            let mut other_thread = origin.clone();
+            other_thread.thread_id = create().await;
+            let other_thread = refusal(call(thread_get(&thread), Some(other_thread)).await);
+            assert_eq!((other_instance.0, other_instance.1.as_str()), (ErrorCode::InvalidArgument, "other_instance"));
+            assert_eq!((other_thread.0, other_thread.1.as_str()), (ErrorCode::InvalidArgument, "other_thread"));
+
+            // A process exit report revokes it.
+            assert_eq!(finish(&key, &second).await["kind"], "reported");
+            assert_eq!(invoke(Command::AgentProcessRetire(ProcessRetireArgs { handler: key.clone(), launch_id })).await["kind"], "retired");
+            let revoked = refusal(call(thread_get(&thread), Some(origin)).await);
+            assert_eq!((revoked.0, revoked.1.as_str()), (ErrorCode::InvalidArgument, "revoked"));
+            let messages = [&between.2, &other_instance.2, &other_thread.2, &revoked.2];
+            for (index, message) in messages.iter().enumerate() {
+                assert!(messages[index + 1..].iter().all(|other| other != message), "{messages:?}");
+            }
+
+            // Slot retirement revokes a retained session's origin.
+            let thread = create().await;
+            let (key, grant) = prompt(&thread, "retired slot").await;
+            let (_, origin) = launch(&key, &grant).await;
+            assert_eq!(finish(&key, &grant).await["kind"], "reported");
+            run_completed(&grant["run_id"]).await;
+            assert!(call(thread_get(&thread), Some(origin.clone())).await.ok);
+            control.retire_agent_connection_slot("fixture", &thread, i64::MAX).await;
+            assert!(!has_slot(&thread).await);
+            let revoked = refusal(call(thread_get(&thread), Some(origin)).await);
+            assert_eq!((revoked.0, revoked.1.as_str()), (ErrorCode::InvalidArgument, "revoked"));
+
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
         }).await.unwrap();
     }
 
