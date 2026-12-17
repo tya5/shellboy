@@ -229,6 +229,14 @@ RuntimeOperation mapは既存Controlに残す。別のRegistry classへControl/S
 
 元レビューのfield数/参照数目安は絶対条件にしない。LiveRegistryの停止・生存確認は実際の重複責務を減らす一方、runtime map、maintenance、index workerの寿命を数字のために同じ箱へ入れない。関連するshutdownのdrain順序と実際のhandle所有が明示できる範囲を採用する。
 
+### 受付済みIPC callの決着（#714）
+
+受付済みcallは返信、型付き拒否、接続終了のいずれかで決着する。transportは要求frameをdispatchした後、返信とpeer読取を同時に待ち、peer EOFでcallを終える。このときdrop guardが`disconnected`を取消す。返信senderが失われたcallは`reply_sender_dropped`で返る。作業枠の不足は待ち行列を作らず、即時の`work_admission`拒否で返す。
+
+receipt不要のread-only観測（Database/StatusProjection route）は、operation登録時に`disconnected`の子tokenを作る。この経路のinspection worker待ち、writer laneの観測受付、hold/wait待機はすべてこのtokenを受け取る。caller切断で待機はcallと共に捨てられ、IPC作業枠が戻る。実行中のSQLiteはprogress hookで中断し、待つのは有限の後始末だけとする。このためinspection worker待ちはcallerのtokenを必須とし、tokenなしの観測待ちを作らない。
+
+締切、timer、再試行、枠の拡大は決着の手段にしない。callerが残る限り、待機は作業完了の返信か型付き拒否で終わる。受付済みmutationとFinish分類のruntime観測（IndexStatus、attempt未指定のAgentTurnWait pull）は、observer切断で取消さない（R3-3、pullのreceipt）。これらは有限のread、又はそれぞれの待機期限で終わる。
+
 ## 送信の割当判断（R1-6）
 
 assign_messageは送信transaction内のRun/Turn割当・明示再開・hold判断を所有し、MessageAssignmentとして従来の6局所結果を返す。停止中Runへの入力は未割当heldのまま、recovery_waitへの非人間入力は既定で割当済みheldのままとする。`message send --resume-recovery` だけが機械入力からの明示再開を許可する。`recovery_resumed` eventにはcaller originをactorとして保存する。外部CLIのcaller-less明示再開は`external_cli` actorとし、人間replyは`human`、model callerはshell actorとする。人間入力は従来どおり明示再開とする。この通常送信経路では人間入力またはopt-in機械入力だけが同Turnの世代を進め、また人間/生存する直接ownerの明示再始動だけが従来の未割当heldを新Run/Turnへ割り当てる。既に割当済みreceiptの帰属は変更しない。親owner認可、context記録、held receipt再受付、Run/Turn生成は元のSQL・時刻/ID採取順序で同一transactionに残し、user node/索引許可/receipt保存/Thread revision更新/wake効果の順序を変えない。

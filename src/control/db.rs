@@ -597,15 +597,20 @@ impl Store {
             if args.dry_run {
                 let before = args.before_node_id.clone();
                 let operation_id = request.operation_id.clone();
-                let preview = read_only(&self.database, "ThreadPrune", move |tx| {
-                    Ok(history::prune::prune_thread(
-                        tx,
-                        &thread,
-                        before.as_deref(),
-                        None,
-                        &operation_id,
-                    )?)
-                })
+                let preview = read_only_with_cancel(
+                    &self.database,
+                    "ThreadPrune",
+                    Some(cancel.clone()),
+                    move |tx| {
+                        Ok(history::prune::prune_thread(
+                            tx,
+                            &thread,
+                            before.as_deref(),
+                            None,
+                            &operation_id,
+                        )?)
+                    },
+                )
                 .await?;
                 return MutationResult::value(preview);
             }
@@ -623,7 +628,7 @@ impl Store {
             } else {
                 "external"
             });
-            return inspection_work(move || {
+            return inspection_work(&cancel, move || {
                 let mut db = open_inspection(&path)?;
                 let raw =
                     observer.observe_inspection(&mut db, &kind, queued_at, requester, |db| {
@@ -651,7 +656,7 @@ impl Store {
             } else {
                 "external"
             });
-            let page = inspection_work(move || {
+            let page = inspection_work(&cancel, move || {
                 let mut db = open_inspection(&path)?;
                 observer.observe_inspection(&mut db, &kind, queued_at, requester, |db| {
                     let tx = db.transaction().map_err(sql_error)?;
@@ -7488,12 +7493,15 @@ pub(super) async fn inspect_read_only<T: Send + 'static>(
     .await?
 }
 
+/// The caller's cancellation drops a queued read with the call; a running
+/// read finishes and releases its worker.
 async fn inspection_work<T: Send + 'static>(
+    cancel: &tokio_util::sync::CancellationToken,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T> {
     inspection_work_until(
         InspectionClass::Ordinary,
-        None,
+        Some(cancel),
         #[cfg(test)]
         None,
         work,
@@ -7675,10 +7683,14 @@ mod inspection_isolation_tests {
         for _ in 0..2 {
             let ready = ready_tx.clone();
             let release = release_rx.clone();
-            reads.push(tokio::spawn(inspection_work(move || {
-                ready.send(()).unwrap();
-                release.lock().unwrap().recv().unwrap();
-            })));
+            reads.push(tokio::spawn(async move {
+                let caller = tokio_util::sync::CancellationToken::new();
+                inspection_work(&caller, move || {
+                    ready.send(()).unwrap();
+                    release.lock().unwrap().recv().unwrap();
+                })
+                .await
+            }));
         }
         let mut ready_rx = ready_rx;
         crate::test_watchdog::watchdog("two inspections start", async {
@@ -7988,6 +8000,108 @@ mod inspection_isolation_tests {
         reader.await.unwrap();
         result.unwrap().unwrap();
         writer.shutdown().await.unwrap();
+    }
+
+    /// #714: a receipt-free read queued behind busy inspection workers is
+    /// dropped with its call when the caller disconnects. The reply settles and
+    /// the IPC work permit returns while both workers are still held.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn disconnected_caller_drops_queued_ordinary_inspection_reads() {
+        use crate::{
+            ipc::Invocation,
+            protocol::{Command, Request},
+            test_watchdog::watchdog,
+        };
+        let (_root, owner, control) = crate::tui_attached_fixture::unbound_fixture("en").await;
+        control.start().await.unwrap();
+        let (dispatch, receive) = tokio::sync::mpsc::channel(4);
+        let dispatcher = tokio::spawn(control.clone().serve(receive));
+        let commands = [
+            (
+                "compact.preview",
+                Command::CompactPreview(Box::new(
+                    serde_json::from_value(serde_json::json!({"thread_id":"thread"})).unwrap(),
+                )),
+            ),
+            (
+                "attachment.list",
+                Command::AttachmentList(
+                    serde_json::from_value(serde_json::json!({"thread_id":"thread"})).unwrap(),
+                ),
+            ),
+            (
+                "thread.prune dry run",
+                Command::ThreadPrune(
+                    serde_json::from_value(
+                        serde_json::json!({"thread_id":"thread","dry_run":true}),
+                    )
+                    .unwrap(),
+                ),
+            ),
+        ];
+        let workers = watchdog(
+            "hold both ordinary inspection workers",
+            InspectionClass::Ordinary
+                .slots()
+                .clone()
+                .acquire_many_owned(2),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let mut pending = Vec::new();
+        for (name, command) in commands {
+            let operation = owner.operation_epoch.mint();
+            let (admitted, registered) = tokio::sync::oneshot::channel();
+            *control.observation_admitted.lock().unwrap() = Some((operation.clone(), admitted));
+            let work = Arc::new(tokio::sync::Semaphore::new(1));
+            let (reply, mut settled) = tokio::sync::oneshot::channel();
+            let disconnected = tokio_util::sync::CancellationToken::new();
+            dispatch
+                .send(Invocation {
+                    request: Request::new(operation, command),
+                    reply,
+                    disconnected: disconnected.clone(),
+                    admission: work.clone().try_acquire_owned().unwrap(),
+                })
+                .await
+                .unwrap();
+            watchdog(name, registered).await.unwrap().unwrap();
+            for _ in 0..64 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                matches!(
+                    settled.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+                ),
+                "{name} settled before its caller left"
+            );
+            disconnected.cancel();
+            let Ok(response) = watchdog(name, settled).await else {
+                pending.push(name);
+                continue;
+            };
+            assert!(
+                !response.unwrap().ok,
+                "{name} ran while both workers were held"
+            );
+            drop(
+                watchdog(name, work.clone().acquire_owned())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+        }
+        assert!(
+            pending.is_empty(),
+            "still queued after disconnect: {pending:?}"
+        );
+        drop(workers);
+        drop(dispatch);
+        dispatcher.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
     }
 }
 
