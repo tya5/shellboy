@@ -764,12 +764,7 @@ impl RequestCaller for ConversationCaller<'_, '_> {
     }
 
     fn attempt_changed(&self) {
-        // Attempt projection can change without changing Run/Turn membership.
-        self.control
-            .change_clock
-            .record_active_preserving_notice(&self.snapshot.thread);
-        self.control
-            .notify_thread_changed(&self.snapshot.thread, false);
+        publish_attempt_change(self.control, &self.snapshot.thread);
     }
 
     async fn observe<'a>(
@@ -790,6 +785,14 @@ impl RequestCaller for ConversationCaller<'_, '_> {
             .await,
         )
     }
+}
+
+/// Announce an admitted attempt or a fresh reply reservation to History
+/// readers. Attempt projection can change without changing Run/Turn
+/// membership, so the Thread change preserves its active summary.
+pub(super) fn publish_attempt_change(control: &Control, thread: &str) {
+    control.change_clock.record_active_preserving_notice(thread);
+    control.notify_thread_changed(thread, false);
 }
 
 async fn fail_turn<T>(
