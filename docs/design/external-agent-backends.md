@@ -149,9 +149,9 @@ A start is a mutation with an operation receipt: a repeat with the same operatio
 
 | Case | Result |
 | --- | --- |
-| Turn ends with `background_pending: false` | Today's behaviour: origins retired, a resumable handler retired, the Run completes or continues with held input. |
+| Turn ends with `background_pending: false` | A resumable handler is retired with its process origins; a retained non-resumable session keeps its process and origin ([#720](#process-origin-lifetime-720)). The Run completes or continues with held input. |
 | Turn ends with `background_pending: true` | The Run stays live with no Turn; handler, process and origins stay. |
-| Handler reports `pending: false` with no Turn open | The driver is nudged and the Run completes (or sends its ordinary reply reminder). Origins are retired; a resumable handler is retired. |
+| Handler reports `pending: false` with no Turn open | The driver is nudged and the Run completes (or sends its ordinary reply reminder). A resumable handler is retired with its process origins; a retained non-resumable session keeps its process and origin ([#720](#process-origin-lifetime-720)). |
 | Wake while the Run is live and idle | `started`; ordinary Turn in the same Run with `trigger: "agent"`. |
 | A person's send commits first while work is pending | The send opens the prompted Turn in the same Run; a later `agent.turn.start` is refused `turn_active` and the cycle belongs to that prompt. |
 | Lost reply to `agent.turn.start` | Repeat with the same operation ID; the saved answer is returned. |
