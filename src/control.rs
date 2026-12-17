@@ -1386,6 +1386,7 @@ impl Control {
         self.origins.lock().await.remove(token);
     }
 
+    /// Each refusal names its own cause in the message and `details.reason` (#720).
     async fn validate_origin(
         &self,
         origin: &Option<Origin>,
@@ -1394,62 +1395,62 @@ impl Control {
         let Some(origin) = origin else {
             return Ok(None);
         };
-        let refused = || {
-            ApiError::new(
-                ErrorCode::InvalidArgument,
-                "Origin was not issued by this owner instance",
-            )
+        let refused = |reason: &str, message: &str| {
+            ApiError::new(ErrorCode::InvalidArgument, message).details(json!({"reason":reason}))
         };
+        if origin.instance_id != self.store.instance_id {
+            return Err(refused(
+                "other_instance",
+                "Origin was issued by another owner instance",
+            ));
+        }
         let slot = {
             let issued = self.origins.lock().await;
             let Some(entry) = issued.get(&origin.token).filter(|entry| {
-                entry.origin == *origin
-                    && entry
-                        .owner
-                        .as_ref()
-                        .is_none_or(|owner| owner.is_current(self))
+                entry
+                    .owner
+                    .as_ref()
+                    .is_none_or(|owner| owner.is_current(self))
             }) else {
-                return Err(refused());
+                return Err(refused(
+                    "revoked",
+                    "Origin was revoked: its shell or agent process has ended",
+                ));
             };
+            if entry.origin.thread_id != origin.thread_id {
+                return Err(refused(
+                    "other_thread",
+                    "Origin was issued to another Thread",
+                ));
+            }
+            if entry.origin != *origin {
+                return Err(refused(
+                    "mismatch",
+                    "Origin does not match the execution it was issued to",
+                ));
+            }
             entry.owner.as_ref().map(agent_handlers::OriginOwner::slot)
         };
-        if origin.instance_id != self.store.instance_id {
-            return Err(refused());
-        }
         let Some(slot) = slot else {
             return Ok(Some(origin.clone()));
         };
-        // An agent process origin belongs to the Thread's slot (#713). Calls are
-        // attributed to the slot's live claim; with none, the Run must still be
-        // live and only reads are admitted.
-        if let Some([run, turn]) = self.agent_live_claim(&slot).await
-            && run == origin.run_id
-        {
+        // An agent process origin belongs to the Thread's slot and lives with
+        // its process (#713, #720). During a Turn, calls act as the slot's live
+        // claim in whatever Run of the Thread it belongs to; between Turns only
+        // reads are admitted, with the launch tuple.
+        if let Some([run, turn]) = self.agent_live_claim(&slot).await {
             let mut current = origin.clone();
+            current.run_id = run;
             current.turn_id = turn;
             return Ok(Some(current));
-        }
-        let run = origin.run_id.clone();
-        let live = db::read_only(&self.store.database, "AgentOriginRun", move |db| {
-            Ok(db
-                .query_row("SELECT state='live' FROM run WHERE id=?1", [run], |row| {
-                    row.get::<_, bool>(0)
-                })
-                .optional()?
-                .unwrap_or(false))
-        })
-        .await?;
-        if !live {
-            return Err(refused());
         }
         if !read_only {
             return Err(ApiError::new(
                 ErrorCode::InvalidState,
                 "No agent Turn is live for this process origin",
             )
-            .hint(
-                "Only read commands are admitted between Turns; act during a Turn of this Thread",
-            ));
+            .hint("Only read commands are admitted between Turns; act during a Turn of this Thread")
+            .details(json!({"reason":"between_turns"})));
         }
         Ok(Some(origin.clone()))
     }
