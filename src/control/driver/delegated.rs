@@ -398,10 +398,11 @@ async fn reserve_next_text(
     snapshot: &Snapshot,
     attempt: &str,
 ) -> Result<bool, ApiError> {
+    let thread = snapshot.thread.clone();
     let snapshot = snapshot.clone();
     let attempt = attempt.to_owned();
     let clock = control.change_clock.clone();
-    control
+    let reserved = control
         .store
         .database
         .call(move |db| {
@@ -422,7 +423,13 @@ async fn reserve_next_text(
             Ok(true)
         })
         .await
-        .map_err(storage_error)
+        .map_err(storage_error)?;
+    if reserved {
+        // Readers take the reply's position from History placement; announce
+        // it as a native attempt admission does (#670).
+        super::publish_attempt_change(control, &thread);
+    }
+    Ok(reserved)
 }
 
 #[derive(serde::Serialize)]
@@ -985,12 +992,39 @@ mod tests {
                         assert_eq!(input_state().await, "applied");
                         tool("second").await;
                         assert_eq!(live("second tool step").await, None);
+                        // A reader waiting on events learns of the fresh reply
+                        // from a Thread change, as for a native attempt.
+                        let events = |cursor: Option<String>| {
+                            let thread = thread.clone();
+                            async move {
+                                let args = serde_json::from_value(json!({"change_cursor": cursor, "thread_ids": [thread], "include_text": true, "timeout_ms": 0})).unwrap();
+                                let got = invoke(Command::EventsWait(args)).await.unwrap();
+                                got.result.unwrap_or_else(|| panic!("{:?}", got.error))
+                            }
+                        };
+                        let cursor = events(None).await["change_cursor"]
+                            .as_str()
+                            .unwrap()
+                            .to_owned();
                         append(Update::Text {
                             delta: "after tools".into(),
                         })
                         .await;
+                        let reserved = events(Some(cursor)).await;
+                        assert!(
+                            reserved["changes"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|change| change["thread_id"] == thread.as_str()),
+                            "the text reservation publishes a Thread change: {reserved}"
+                        );
+                        let streamed = reserved["live_text"][0]["reply_id"]
+                            .as_str()
+                            .map(str::to_owned);
                         let fresh = live("text after tools").await;
                         assert!(fresh.is_some() && fresh != granted, "fresh reply ID");
+                        assert_eq!(fresh, streamed, "placement names the streamed reply");
                     } else {
                         append(Update::Text {
                             delta: "text first".into(),
