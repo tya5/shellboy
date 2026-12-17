@@ -630,6 +630,25 @@ impl Control {
         receiver
     }
 
+    /// The admission probe belongs to one request. A wait that ends before it
+    /// registers (refusal, early page, caller or owner cancellation) closes the
+    /// probe instead of leaving its observer waiting for an edge that is gone.
+    #[cfg(test)]
+    fn close_events_wait_admission(&self, args: Option<&EventsWaitArgs>) {
+        let Some(args) = args else { return };
+        let mut registered = self.events_wait_admission.lock().unwrap();
+        if registered.as_ref().is_some_and(|probe| &probe.args == args) {
+            registered.take();
+        }
+    }
+    #[cfg(test)]
+    fn probed_events_wait(command: &Command) -> Option<EventsWaitArgs> {
+        match command {
+            Command::EventsWait(args) => Some(args.clone()),
+            _ => None,
+        }
+    }
+
     pub async fn start(self: &Arc<Self>) -> Result<(), ApiError> {
         if self.stop.is_cancelled() {
             return Err(ApiError::new(
@@ -749,9 +768,13 @@ impl Control {
                     } else {
                         (None, Some(invocation.admission))
                     };
+                #[cfg(test)]
+                let probed_wait = Self::probed_events_wait(&invocation.request.command);
                 let _guard = match control.admit_request(&invocation.request.command) {
                     Ok(guard) => guard,
                     Err(error) => {
+                        #[cfg(test)]
+                        control.close_events_wait_admission(probed_wait.as_ref());
                         let _ = invocation
                             .reply
                             .send(Response::failure(invocation.request.operation_id, error));
@@ -781,6 +804,8 @@ impl Control {
                         wait_admission,
                     )
                     .await;
+                #[cfg(test)]
+                control.close_events_wait_admission(probed_wait.as_ref());
                 #[cfg(test)]
                 if let Some((_, arrived, release)) = header_barrier {
                     let _ = arrived.send(());
@@ -827,11 +852,19 @@ impl Control {
         let usage_context = crate::usage_totals::read_context();
         tokio::spawn(
             crate::usage_totals::READ_CONTEXT.scope(usage_context, async move {
+                #[cfg(test)]
+                let probed_wait = Self::probed_events_wait(&request.command);
                 let _guard = match control.admit_request(&request.command) {
                     Ok(guard) => guard,
-                    Err(error) => return Response::failure(request.operation_id, error),
+                    Err(error) => {
+                        #[cfg(test)]
+                        control.close_events_wait_admission(probed_wait.as_ref());
+                        return Response::failure(request.operation_id, error);
+                    }
                 };
                 let (reply, effects) = control.evaluate(request, disconnected).await;
+                #[cfg(test)]
+                control.close_events_wait_admission(probed_wait.as_ref());
                 if effects
                     .as_ref()
                     .is_some_and(|effects| effects.owner_shutdown)
