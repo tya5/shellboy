@@ -135,14 +135,20 @@ struct AgentProcess {
 }
 
 // A process origin belongs to the Thread's slot, not to one attempt (#713).
-// Validation also requires the origin's Run to be live.
+// Validation attributes a call to the slot's live claim, else requires the
+// origin's Run to be live and admits only reads.
 pub(super) struct OriginOwner {
+    slot: Slot,
     connection: String,
     generation: AgentGeneration,
     completion: watch::Receiver<Option<ShellCompletion>>,
 }
 
 impl OriginOwner {
+    pub(super) fn slot(&self) -> Slot {
+        self.slot.clone()
+    }
+
     pub(super) fn is_current(&self, control: &Control) -> bool {
         self.completion.borrow().is_none()
             && self.completion.has_changed().is_ok()
@@ -954,6 +960,7 @@ impl Control {
                 turn,
                 &uuid::Uuid::new_v4().to_string(),
                 Some(OriginOwner {
+                    slot: handler.slot.clone(),
                     connection: args.handler.connection,
                     generation: handler.generation.clone(),
                     completion: handler.completion.clone(),
@@ -1012,7 +1019,22 @@ impl Control {
         Ok(json!({"kind":"retired"}))
     }
 
-    pub(super) async fn retire_agent_turn(&self, slot: &Slot, attempt: &str) {
+    pub(super) async fn retire_agent_turn(&self, slot: &Slot, attempt: &str, run: &str) {
+        // Pending work is kept only for a Run that is still live: a Run stop
+        // that cancelled this Turn ends the work with the Run (#713).
+        let target = run.to_owned();
+        let run_live = db::read_only(&self.store.database, "AgentTurnRun", move |db| {
+            Ok(db
+                .query_row(
+                    "SELECT state='live' FROM run WHERE id=?1",
+                    [target],
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()?
+                .unwrap_or(false))
+        })
+        .await
+        .unwrap_or(false);
         let mut entries = self.agent_handlers.entries.lock().await;
         if let Some(handler) = entries.get_mut(slot)
             && let Some(index) = handler
@@ -1031,9 +1053,10 @@ impl Control {
                     .is_err();
             // Pending background work keeps the process, its origins and the
             // live Run, like a model Thread's own background shell (#713).
-            if handler.background && !superseded {
+            if handler.background && !superseded && run_live {
                 return;
             }
+            let ended_work = std::mem::take(&mut handler.background);
             self.drain_origins(handler).await;
             // A resumable session survives its handler; otherwise the idle
             // handler keeps the live session until deletion, a connection
@@ -1042,10 +1065,32 @@ impl Control {
                 .generation
                 .capabilities()
                 .is_some_and(|capabilities| capabilities.resume);
-            if (resumable || superseded) && handler.turns.is_empty() {
+            if (resumable || superseded || ended_work) && handler.turns.is_empty() {
                 self.retire_slot(&mut entries, slot).await;
             }
         }
+    }
+
+    /// The Run and Turn of the slot's current live claim, if any.
+    pub(super) async fn agent_live_claim(&self, slot: &Slot) -> Option<[String; 2]> {
+        let entries = self.agent_handlers.entries.lock().await;
+        entries.get(slot)?.turns.iter().find_map(|turn| {
+            (turn.pull.is_some()
+                && turn.admitted.load(std::sync::atomic::Ordering::Acquire)
+                && !turn.cancel.is_cancelled()
+                && turn.terminal.get().is_none()
+                && !turn.commands.is_closed())
+            .then(|| [turn.scope[1].clone(), turn.scope[2].clone()])
+        })
+    }
+
+    /// Whether this Turn was opened for the agent's own cycle (#713).
+    pub(super) async fn is_agent_wake_turn(&self, thread: &str, turn: &str) -> bool {
+        let entries = self.agent_handlers.entries.lock().await;
+        entries.values().any(|handler| {
+            handler.slot.thread.as_deref() == Some(thread)
+                && handler.wake_turn.as_deref() == Some(turn)
+        })
     }
 
     async fn drain_origins(&self, handler: &mut Handler) {
@@ -1083,7 +1128,9 @@ impl Control {
         }
     }
 
-    /// Run stop ends the agent's background work, as it ends a Run's shells.
+    /// After a Run stop has drained, end the agent's background work with it,
+    /// as a Run stop ends that Run's shells. Pending work is never kept for a
+    /// stopped Run (#713).
     pub(super) async fn stop_agent_background(&self, thread: &str) {
         let mut entries = self.agent_handlers.entries.lock().await;
         let slots = entries
@@ -3518,6 +3565,174 @@ mod tests {
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    // #713 review rows: Stop during a prompted or wake Turn, a person's send
+    // first, handler exit, connection change, interrupt and failure of a wake
+    // Turn, slot-claim attribution, and owner restart while work is pending.
+    #[tokio::test]
+    async fn native_agent_background_ends_with_stop_exit_change_failure_and_restart() {
+        use shellboy_protocol::agent::{BackgroundReportArgs, FinishArgs, Outcome, TurnStartArgs};
+        crate::test_watchdog::watchdog("agent-started Turn end rows", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let call = async |command, origin| crate::ipc::call(&data, command, None, origin).await.unwrap();
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let create = async || invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            })).await["thread_id"].as_str().unwrap().to_owned();
+            let slot = |thread: &str| Slot::turn("fixture", thread);
+            let message = |thread: &str, text: &str| Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.into()), text: text.into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            });
+            let pull = async |key: &HandlerKey, attempt_id: Option<&Value>| invoke(Command::AgentTurnWait(WaitArgs {
+                handler: key.clone(), attempt_id: attempt_id.map(|id| id.as_str().unwrap().to_owned()),
+            })).await;
+            // Send, pull the published Turn, and launch the native process for it.
+            let begin = async |thread: &str| {
+                let publication = control.waits.keyed.subscribe([wake(&slot(thread))]);
+                let sent = invoke(message(thread, "start a background job")).await;
+                publication.notify.notified().await;
+                let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot(thread)].token.clone() };
+                let grant = pull(&key, None).await;
+                assert_eq!(grant["run_id"], sent["run_id"]);
+                let origin = invoke(Command::AgentProcessIssue(ProcessIssueArgs {
+                    handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: owner.operation_epoch.mint(),
+                })).await;
+                (key, grant, serde_json::from_value::<Origin>(origin).unwrap())
+            };
+            let finish = async |key: &HandlerKey, grant: &Value, outcome, background_pending| invoke(Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome,
+                failure_reason: None, usage: None, reported_selection: None, background_pending,
+            })).await;
+            let start = async |key: &HandlerKey| invoke(Command::AgentTurnStart(TurnStartArgs { handler: key.clone() })).await;
+            // Pending work, then the agent's own cycle: the wake grant.
+            let wake_turn = async |key: &HandlerKey, grant: &Value| {
+                assert_eq!(finish(key, grant, Outcome::Completed, true).await["kind"], "reported");
+                assert_eq!(start(key).await["kind"], "started");
+                let woken = pull(key, None).await;
+                assert_eq!(woken["trigger"], "agent");
+                assert_eq!(woken["run_id"], grant["run_id"]);
+                woken
+            };
+            let run_ended = async |run: &Value| {
+                let result = invoke(Command::Wait(crate::protocol::WaitArgs {
+                    conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.as_str().unwrap().into() }],
+                    timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+                })).await;
+                assert_eq!(result["status"], "satisfied");
+                invoke(Command::RunGet(crate::protocol::RunTarget { run_id: run.as_str().unwrap().into() })).await["state"].clone()
+            };
+            let turn_state = async |turn: &Value| invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: turn.as_str().unwrap().into() })).await["state"].clone();
+            let thread_get = |thread: &str| Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(thread.into()), display: false });
+            let has_slot = async |thread: &str| control.agent_handlers.entries.lock().await.contains_key(&slot(thread));
+
+            // a) Stop during the prompted Turn whose cancelled finish reports pending work.
+            let thread = create().await;
+            let (key, grant, origin) = begin(&thread).await;
+            invoke(Command::RunStop(crate::protocol::RunStopTarget::exact(grant["run_id"].as_str().unwrap().to_owned()))).await;
+            assert_eq!(pull(&key, Some(&grant["attempt_id"])).await["kind"], "cancelled");
+            assert_eq!(finish(&key, &grant, Outcome::Cancelled, true).await["kind"], "cancelled");
+            assert_eq!(run_ended(&grant["run_id"]).await, "stopped");
+            assert!(!has_slot(&thread).await, "the work ends with the stopped Run");
+            assert_eq!(call(thread_get(&thread), Some(origin)).await.error.unwrap().code, ErrorCode::InvalidArgument);
+
+            // b) Stop during a wake Turn: its cancellation settles first, then the slot retires.
+            let thread = create().await;
+            let (key, grant, _) = begin(&thread).await;
+            let woken = wake_turn(&key, &grant).await;
+            invoke(Command::RunStop(crate::protocol::RunStopTarget::exact(grant["run_id"].as_str().unwrap().to_owned()))).await;
+            assert_eq!(pull(&key, Some(&woken["attempt_id"])).await["kind"], "cancelled");
+            assert_eq!(finish(&key, &woken, Outcome::Cancelled, true).await["kind"], "cancelled");
+            assert_eq!(run_ended(&grant["run_id"]).await, "stopped");
+            assert_eq!(turn_state(&woken["turn_id"]).await, "stopped");
+            assert!(!has_slot(&thread).await);
+
+            // c) A person's send commits first while work is pending: the prompted Turn wins.
+            let thread = create().await;
+            let (key, grant, _) = begin(&thread).await;
+            assert_eq!(finish(&key, &grant, Outcome::Completed, true).await["kind"], "reported");
+            let sent = invoke(message(&thread, "person first")).await;
+            assert_eq!(sent["run_id"], grant["run_id"]);
+            assert_eq!(start(&key).await, json!({"kind":"refused","reason":"turn_active"}));
+            let prompted = pull(&key, None).await;
+            assert_eq!(prompted["trigger"], "input");
+            assert_eq!(prompted["turn_id"], sent["turn_id"]);
+            assert_eq!(finish(&key, &prompted, Outcome::Completed, false).await["kind"], "reported");
+            assert_eq!(run_ended(&grant["run_id"]).await, "completed");
+
+            // d) Handler exit while pending: the Run completes.
+            let thread = create().await;
+            let (key, grant, _) = begin(&thread).await;
+            assert_eq!(finish(&key, &grant, Outcome::Completed, true).await["kind"], "reported");
+            control.agent_handlers.entries.lock().await[&slot(&thread)].handle.stop();
+            assert_eq!(run_ended(&grant["run_id"]).await, "completed");
+            // Connection change while pending: the slot retires and the Run completes.
+            let thread = create().await;
+            let (key, grant, origin) = begin(&thread).await;
+            assert_eq!(finish(&key, &grant, Outcome::Completed, true).await["kind"], "reported");
+            control.retire_agent_connection_slot("fixture", &thread, i64::MAX).await;
+            assert_eq!(run_ended(&grant["run_id"]).await, "completed");
+            assert!(!has_slot(&thread).await);
+            assert_eq!(call(thread_get(&thread), Some(origin)).await.error.unwrap().code, ErrorCode::InvalidArgument);
+
+            // e) Interrupt of a wake Turn keeps the Run and the origin; between
+            // Turns the origin reads but cannot act. Calls in a wake Turn are
+            // attributed to that Turn.
+            let thread = create().await;
+            let (key, grant, origin) = begin(&thread).await;
+            let woken = wake_turn(&key, &grant).await;
+            let attributed = control.validate_origin(&Some(origin.clone()), false).await.unwrap().unwrap();
+            assert_eq!(attributed.turn_id, woken["turn_id"]);
+            assert_eq!(attributed.run_id, grant["run_id"]);
+            assert_eq!(invoke(Command::TurnInterrupt(crate::protocol::TurnTarget { turn_id: woken["turn_id"].as_str().unwrap().into() })).await["requested"], true);
+            assert_eq!(pull(&key, Some(&woken["attempt_id"])).await["kind"], "cancelled");
+            assert_eq!(finish(&key, &woken, Outcome::Cancelled, true).await["kind"], "cancelled");
+            assert_eq!(turn_state(&woken["turn_id"]).await, "stopped");
+            let read = call(thread_get(&thread), Some(origin.clone())).await;
+            assert!(read.ok, "{:?}", read.error);
+            let act = call(message(&thread, "not between Turns"), Some(origin)).await;
+            assert_eq!(act.error.unwrap().code, ErrorCode::InvalidState);
+            assert_eq!(invoke(Command::AgentBackgroundReport(BackgroundReportArgs { handler: key.clone(), pending: false })).await["kind"], "recorded");
+            assert_eq!(run_ended(&grant["run_id"]).await, "completed");
+
+            // f) A failed wake Turn settles failed; it never waits for recovery.
+            let thread = create().await;
+            let (key, grant, _) = begin(&thread).await;
+            let woken = wake_turn(&key, &grant).await;
+            assert_eq!(finish(&key, &woken, Outcome::Failed, false).await["kind"], "reported");
+            assert_eq!(run_ended(&grant["run_id"]).await, "completed");
+            assert_eq!(turn_state(&woken["turn_id"]).await, "failed");
+
+            // g) Owner restart while work is pending: handlers end with the owner,
+            // and the live Run is stopped by the ordinary owner-stop drain.
+            let thread = create().await;
+            let (key, grant, _) = begin(&thread).await;
+            assert_eq!(finish(&key, &grant, Outcome::Completed, true).await["kind"], "reported");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+            let restarted = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let run = grant["run_id"].as_str().unwrap().to_owned();
+            let state: String = restarted.db.call(move |db| Ok(db.query_row("SELECT state FROM run WHERE id=?1", [run], |row| row.get(0))?)).await.unwrap();
+            assert_eq!(state, "stopped");
+            restarted.shutdown().await.unwrap();
         }).await.unwrap();
     }
 

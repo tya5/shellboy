@@ -302,6 +302,22 @@ pub(super) fn recover_turn_with_outputs(
     Ok(changed > 0)
 }
 
+/// Settle an open Turn as failed with its reason, without recovery. Used for a
+/// Turn that holds no person's input to retry (an agent's own cycle, #713).
+pub(super) fn fail_turn_tx(
+    tx: &rusqlite::Transaction<'_>,
+    turn: &str,
+    generation: i64,
+    error: &ApiError,
+) -> Result<bool, crate::storage::StorageError> {
+    let reason = serde_json::to_value(error).expect("failure reason serializes");
+    let changed = tx.execute(
+        "UPDATE turn SET state='failed',ended_at=?3,recovery_reason_json=?4 WHERE id=?1 AND generation=?2 AND state IN ('preparing','running','waiting')",
+        params![turn, generation, now(), reason.to_string()],
+    )?;
+    Ok(changed > 0)
+}
+
 pub(super) fn record_recovery_event(
     tx: &rusqlite::Transaction<'_>,
     child_run: &str,
