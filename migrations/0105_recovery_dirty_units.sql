@@ -1112,3 +1112,6 @@ CREATE TRIGGER recovery_dirty_app_meta_replace BEFORE INSERT ON app_meta BEGIN
     FROM app_meta WHERE key=NEW.key
     ON CONFLICT(kind,scope,bucket,prefix) DO NOTHING;
 END;
+
+INSERT INTO schema_migration(version,name) VALUES(105,'0105_recovery_dirty_units');
+PRAGMA user_version=105;
