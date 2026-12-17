@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from test_shards import shard_targets
+from test_shards import filter_args, shard_targets, split_coverage
 
 
 def run(command, log):
@@ -36,8 +36,8 @@ def identities(target, names):
     return result
 
 
-def listing(binary, ignored=False):
-    command = [binary, '--list', '--format=terse']
+def listing(binary, ignored=False, filters=()):
+    command = [binary, '--list', '--format=terse', *filters]
     if ignored:
         command.append('--ignored')
     result = subprocess.run(command, check=True, text=True, encoding='utf-8', capture_output=True)
@@ -61,7 +61,7 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--artifacts', type=Path, help='existing Cargo JSON from an all-target no-run build')
     parser.add_argument('--os', choices=['Linux', 'macOS', 'Windows'], help='native shard runner OS')
-    parser.add_argument('--shard', choices=['1', '2'], help='validate the selected Cargo shard inventory')
+    parser.add_argument('--shard', choices=['1', '2', '3'], help='validate the selected Cargo shard inventory')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--inventory-only', action='store_true')
     mode.add_argument('--profile-only', action='store_true', help='inventory plus isolated profiles, without full suite execution')
@@ -119,13 +119,29 @@ def main():
         requested_suites = set(filter(None, args.per_test.split(',')))
         discovered_suites = set()
         for number, (target, binary) in enumerate(sorted(binaries.items())):
+            filters = filter_args(args.os, args.shard, target) if args.shard else []
             names, ignored = listing(binary), listing(binary, ignored=True)
+            if filters:
+                # A split harness (#717): the plan selects every listed test in exactly
+                # one shard, and libtest must select exactly this shard's planned part.
+                parts = []
+                for selected, everything in [(listing(binary, filters=filters), names),
+                                             (listing(binary, ignored=True, filters=filters), ignored)]:
+                    planned = split_coverage(args.os, target, everything)[args.shard]
+                    if set(selected) != planned:
+                        raise ValueError(f'{target} shard {args.shard} filters differ from the plan: '
+                                         f'missing={sorted(planned - set(selected))[:20]}, '
+                                         f'extra={sorted(set(selected) - planned)[:20]}')
+                    parts.append(sorted(planned))
+                names, ignored = parts
             item = {'target': target, 'tests': len(names), 'ignored': len(ignored)}
+            if filters:
+                item['filters'] = filters
             all_tests.extend(identities(target, names))
             all_ignored.extend(identities(target, ignored))
             if not (args.inventory_only or args.profile_only):
                 print(f'Running {target} ({len(names)} tests, {len(ignored)} ignored)', flush=True)
-                item.update(run([binary, '-Zunstable-options', '--report-time'], args.output / f'harness-{number:03d}.log'))
+                item.update(run([binary, '-Zunstable-options', '--report-time', *filters], args.output / f'harness-{number:03d}.log'))
                 # A successful process running zero tests must not replace a suite.
                 text = (args.output / item['log']).read_text(encoding='utf-8', errors='replace')
                 summary = re.search(r'test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored;', text)

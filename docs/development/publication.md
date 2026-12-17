@@ -82,6 +82,7 @@ SHA that will be tagged:
 - `check (windows-latest shard 2)`
 - `check (macos-latest)`
 - `check (macos-latest shard 2)`
+- `check (macos-latest shard 3)`
 - `check (macOS DB observation)`
 
 Use the qualifying hosted evidence for that exact `main` SHA. A reuse-only run

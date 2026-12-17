@@ -33,9 +33,9 @@ for (const conclusion of ['skipped', 'failure', 'cancelled']) {
     assert.equal((await gate.decide({github: api([run], selected), context})).reuse, false);
   });
 }
-test('reject evidence missing any second shard or the macOS DB observation', async () => {
-  for (const os of ['ubuntu-latest', 'macos-latest', 'windows-latest', 'macOS DB observation']) {
-    const missing = os.includes('latest') ? `check (${os} shard 2)` : `check (${os})`;
+test('reject evidence missing any later shard or the macOS DB observation', async () => {
+  for (const missing of ['ubuntu-latest', 'macos-latest', 'windows-latest'].map(os => `check (${os} shard 2)`)
+    .concat(['check (macos-latest shard 3)', 'check (macOS DB observation)'])) {
     assert.equal((await gate.decide({github: api([run], jobs.filter(job => job.name !== missing)), context})).reuse, false);
   }
 });

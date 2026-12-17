@@ -1,7 +1,8 @@
 // Only genuine first-attempt native checks qualify; a reuse-only run cannot chain.
 const requiredJobs = [
   'check (ubuntu-latest)', 'check (ubuntu-latest shard 2)',
-  'check (macos-latest)', 'check (macos-latest shard 2)', 'check (macOS DB observation)',
+  'check (macos-latest)', 'check (macos-latest shard 2)', 'check (macos-latest shard 3)',
+  'check (macOS DB observation)',
   'check (windows-latest)', 'check (windows-latest shard 2)',
 ];
 

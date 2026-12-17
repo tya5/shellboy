@@ -194,7 +194,8 @@ def plan(api, sha, tag):
                 raise ValueError('multiple available candidates match; resolve ambiguity before release')
         required_ci = {f'check ({os}{suffix})'
                        for os in ('ubuntu-latest', 'macos-latest', 'windows-latest')
-                       for suffix in ('', ' shard 2')} | {'check (macOS DB observation)'}
+                       for suffix in ('', ' shard 2')} | {'check (macos-latest shard 3)',
+                                                          'check (macOS DB observation)'}
         ci = None
         for candidate in api.ci_runs(sha):
             if (candidate.get('head_sha') != sha or candidate.get('path') != '.github/workflows/ci.yml'

@@ -29,7 +29,7 @@ class TimingGateTests(unittest.TestCase):
             names = ['storage::one', 'storage::ignored']
             calls = []
 
-            def listing(binary, ignored=False):
+            def listing(binary, ignored=False, filters=()):
                 return names[1:] if ignored else names
 
             def execute(command, log):
@@ -57,7 +57,8 @@ class TimingGateTests(unittest.TestCase):
     def test_native_shards_discover_future_targets_and_fail_closed_on_artifacts(self):
         shards = sys.modules['test_shards']
         metadata = {'workspace_members': ['root'], 'packages': [{'id': 'root', 'targets': [
-            {'kind': ['lib'], 'name': 'root', 'test': True},
+            {'kind': ['lib'], 'name': 'shellboy', 'test': True},
+            {'kind': ['lib'], 'name': 'other_lib', 'test': True},
             {'kind': ['test'], 'name': 'integration', 'test': True},
             {'kind': ['test'], 'name': 'new_suite', 'test': True},
             {'kind': ['example'], 'name': 'new_example', 'test': False},
@@ -67,7 +68,8 @@ class TimingGateTests(unittest.TestCase):
         for os_name in ('Linux', 'macOS', 'Windows'):
             targets = shards.workspace_targets(metadata, os_name)
             with patch.object(shards, 'inventory', return_value=targets):
-                first, second = (runner.shard_targets(os_name, n) for n in ('1', '2'))
+                plan = {n: runner.shard_targets(os_name, n) for n in shards.SHARDS[os_name]}
+                first, second = plan['1'], plan['2']
                 self.assertFalse(first & second)
                 self.assertEqual(first | second, targets)
                 self.assertIn('test:integration', second)
@@ -75,20 +77,99 @@ class TimingGateTests(unittest.TestCase):
                 if os_name == 'macOS':
                     self.assertNotIn('example:new_example', targets)
                     self.assertIn('test:new_suite', first)
+                    # Only the split harness is built again for its other part.
+                    self.assertEqual(plan['3'], {'lib:shellboy'})
+                    self.assertEqual(shards.target_args(plan['3'], targets), ['--package', 'shellboy', '--lib'])
                 else:
                     self.assertIn('example:new_example', first)
                     self.assertIn('test:new_suite', second)
-                self.assertIn('new_suite', shards.target_args(first if os_name == 'macOS' else second))
-                for shard, expected in [('1', first), ('2', second)]:
+                self.assertIn('new_suite', shards.target_args(first if os_name == 'macOS' else second, targets))
+                self.assertIn('--workspace', shards.target_args(first, targets))
+                for shard, expected in plan.items():
                     runner.verify_shard_targets(expected, os_name, shard)
                     with self.assertRaisesRegex(ValueError, 'build mismatch'):
                         runner.verify_shard_targets(set(), os_name, shard)
                     with self.assertRaisesRegex(ValueError, 'build mismatch'):
                         runner.verify_shard_targets(expected | {'test:extra'}, os_name, shard)
+            with patch.object(shards, 'inventory', return_value=targets - {'lib:shellboy'}):
+                if os_name in shards.SPLITS:
+                    with self.assertRaisesRegex(ValueError, 'split harness'):
+                        runner.shard_targets(os_name, '1')
+        with self.assertRaisesRegex(ValueError, 'partial library selection'):
+            shards.target_args({'lib:shellboy', 'test:integration'}, {'lib:shellboy', 'lib:other'})
         pkg = metadata['packages'][0]
         pkg['targets'].append(pkg['targets'][0])
         with self.assertRaisesRegex(ValueError, 'duplicate workspace test target'):
             shards.workspace_targets(metadata, 'Linux')
+
+    def test_split_filters_select_every_test_exactly_once(self):
+        shards = sys.modules['test_shards']
+        for os_name, splits in shards.SPLITS.items():
+            for target, (home, parts) in splits.items():
+                prefixes = [prefix for values in parts.values() for prefix in values]
+                # Planned prefixes, a near-miss name, and a module added after the plan.
+                names = [f'{prefix}case' for prefix in prefixes] + [
+                    prefixes[0].rstrip(':') + '_sibling::case', 'added_after_plan::case', 'top_level_case']
+                plan = shards.split_coverage(os_name, target, names)
+                self.assertEqual(set().union(*plan.values()), set(names))
+                self.assertEqual(sum(len(part) for part in plan.values()), len(names))
+                self.assertIn('added_after_plan::case', plan[home])
+                for shard, part in plan.items():
+                    selected = {name for name in names
+                                if shards.libtest_selects(name, shards.filter_args(os_name, shard, target))}
+                    self.assertEqual(selected, part)
+                # libtest matches substrings: a nested module of the same name fails closed.
+                with self.assertRaisesRegex(ValueError, 'selected by shards'):
+                    shards.split_coverage(os_name, target, [f'outer::{prefixes[0]}case'])
+
+    def test_all_os_workflow_matrix_runs_every_planned_shard(self):
+        shards = sys.modules['test_shards']
+        workflow = (Path(__file__).parents[2] / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        runner_os = {'Linux': 'ubuntu-latest', 'macOS': 'macos-latest', 'Windows': 'windows-latest'}
+        for os_name, numbers in shards.SHARDS.items():
+            for number in numbers:
+                job = f'check ({runner_os[os_name]}{"" if number == "1" else f" shard {number}"})'
+                self.assertIn(f'{{"os":"{runner_os[os_name]}","job":"{job}","shard":"{number}"}}', workflow)
+
+    def test_split_runner_runs_only_its_part_and_rejects_filter_drift(self):
+        shards = sys.modules['test_shards']
+        names = ['control::driver::slow', 'control::db::other', 'storage::case', 'new_module::case']
+        for honest in (True, False):
+            with self.subTest(honest=honest), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                artifacts = root / 'artifacts.jsonl'
+                artifacts.write_text(json.dumps({
+                    'reason': 'compiler-artifact', 'executable': 'lib', 'profile': {'test': True},
+                    'target': {'kind': ['lib'], 'name': 'shellboy'}}) + '\n', encoding='utf-8')
+                calls = []
+
+                def listing(binary, ignored=False, filters=()):
+                    if ignored:
+                        return []
+                    return [n for n in names if not honest or shards.libtest_selects(n, filters)]
+
+                def execute(command, log):
+                    calls.append(command)
+                    log.write_text('test result: ok. 2 passed; 0 failed; 0 ignored;\n', encoding='utf-8')
+                    return {'command': command, 'seconds': 0.01, 'exit_code': 0, 'log': log.name}
+
+                arguments = ['timings', '--output', str(root / 'results'), '--artifacts', str(artifacts),
+                             '--os', 'macOS', '--shard', '3']
+                with patch.object(sys, 'argv', arguments), patch.object(runner, 'listing', listing), \
+                        patch.object(runner, 'run', execute), \
+                        patch.object(shards, 'inventory', return_value={'lib:shellboy', 'test:integration'}), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    code = runner.main()
+                result = json.loads((root / 'results/results.json').read_text())
+                if honest:
+                    self.assertEqual(code, 0, result['failures'])
+                    self.assertEqual(calls, [['lib', '-Zunstable-options', '--report-time', 'control::']])
+                    self.assertEqual(result['tests'], ['lib:shellboy::control::db::other',
+                                                       'lib:shellboy::control::driver::slow'])
+                else:
+                    self.assertEqual(code, 1)
+                    self.assertIn('filters differ from the plan', result['failures'][0]['error'])
+                    self.assertEqual(calls, [])
 
     def test_added_module_prefix_preserves_identity(self):
         self.assertEqual(runner.identities('test:storage', ['case']),
