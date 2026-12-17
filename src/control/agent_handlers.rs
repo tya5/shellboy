@@ -120,7 +120,7 @@ struct Handler {
     wake_turn: Option<String>,
     // What the handshake of the process that opened this slot's session
     // declared, from its session report (#721). None: no session opened.
-    capabilities: Option<shellboy_protocol::agent::Capabilities>,
+    capabilities: Option<shellboy_protocol::agent::SessionCapabilities>,
 }
 
 impl Handler {
@@ -128,7 +128,7 @@ impl Handler {
     fn resumable(&self) -> bool {
         self.capabilities
             .as_ref()
-            .is_some_and(|capabilities| capabilities.resume)
+            .is_some_and(|capabilities| capabilities.load_session)
     }
 
     fn needs_replacement(&self, generation: &AgentGeneration) -> bool {
@@ -1099,7 +1099,7 @@ impl Control {
         &self,
         slot: &Slot,
         attempt: &str,
-        capabilities: shellboy_protocol::agent::Capabilities,
+        capabilities: shellboy_protocol::agent::SessionCapabilities,
     ) {
         let mut entries = self.agent_handlers.entries.lock().await;
         if let Some(handler) = entries.get_mut(slot)
@@ -1851,7 +1851,9 @@ mod tests {
                                 attempt_id: grant["attempt_id"].as_str().unwrap().into(),
                                 update: Update::Session {
                                     session,
-                                    capabilities: Default::default(),
+                                    capabilities: shellboy_protocol::agent::SessionCapabilities {
+                                        load_session: false,
+                                    },
                                 },
                             }),
                             None,
@@ -2363,7 +2365,9 @@ mod tests {
                 session: SessionUpdate::Fresh {
                     id: "survives-restart".into(),
                 },
-                capabilities: Default::default(),
+                capabilities: shellboy_protocol::agent::SessionCapabilities {
+                    load_session: false,
+                },
             },
         });
         assert_eq!(
@@ -2568,7 +2572,9 @@ mod tests {
                             attempt_id: attempt_id.clone(),
                             update: Update::Session {
                                 session,
-                                capabilities: Default::default(),
+                                capabilities: shellboy_protocol::agent::SessionCapabilities {
+                                    load_session: false,
+                                },
                             },
                         }))
                         .await
@@ -3926,7 +3932,7 @@ mod tests {
             };
             let slot = |thread: &str| Slot::turn("fixture", thread);
             let has_slot = async |thread: &str| control.agent_handlers.entries.lock().await.contains_key(&slot(thread));
-            // One prompted Turn whose new process reports `resume` from its handshake.
+            // One prompted Turn whose new process reports `loadSession` from its handshake.
             let turn = async |resume: bool| {
                 let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
                     agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
@@ -3948,7 +3954,7 @@ mod tests {
                     handler: key.clone(), attempt_id: attempt_id.clone(),
                     update: Update::Session {
                         session: SessionUpdate::Fresh { id: format!("session-{resume}") },
-                        capabilities: Capabilities { resume, ..Capabilities::default() },
+                        capabilities: shellboy_protocol::agent::SessionCapabilities { load_session: resume },
                     },
                 })).await["kind"], "accepted");
                 assert_eq!(invoke(Command::AgentTurnFinish(FinishArgs {

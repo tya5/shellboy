@@ -53,8 +53,8 @@ pub struct AppendArgs {
 pub enum Update {
     Session {
         session: SessionUpdate,
-        /// What the new process's own handshake declared (#721).
-        capabilities: Capabilities,
+        /// What the new process's own ACP `initialize` declared (#721).
+        capabilities: SessionCapabilities,
     },
     Text {
         delta: String,
@@ -72,6 +72,18 @@ pub enum Update {
         call_id: String,
         output: String,
     },
+}
+
+/// Only the facts a Turn handler's own ACP `initialize` gives for the process
+/// that opened the session (#721). Connection-level facts (models, cwd change)
+/// come from the connection check's [`Capabilities`] alone; nothing here is a
+/// placeholder for them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SessionCapabilities {
+    /// ACP `agentCapabilities.loadSession`: the agent can load this session
+    /// again after its process ends.
+    pub load_session: bool,
 }
 
 /// The handler's observation of how it opened the granted session.
