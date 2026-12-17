@@ -17810,6 +17810,20 @@
       ],
       "type": "object"
     },
+    "SessionCapabilities": {
+      "additionalProperties": false,
+      "description": "Only the facts a Turn handler's own ACP `initialize` gives for the process\nthat opened the session (#721). Connection-level facts (models, cwd change)\ncome from the connection check's [`Capabilities`] alone; nothing here is a\nplaceholder for them.",
+      "properties": {
+        "load_session": {
+          "description": "ACP `agentCapabilities.loadSession`: the agent can load this session\nagain after its process ends.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "load_session"
+      ],
+      "type": "object"
+    },
     "SessionUpdate": {
       "description": "The handler's observation of how it opened the granted session.",
       "oneOf": [
@@ -21439,8 +21453,8 @@
           "additionalProperties": false,
           "properties": {
             "capabilities": {
-              "$ref": "#/definitions/Capabilities",
-              "description": "What the new process's own handshake declared (#721)."
+              "$ref": "#/definitions/SessionCapabilities",
+              "description": "What the new process's own ACP `initialize` declared (#721)."
             },
             "kind": {
               "const": "session",
