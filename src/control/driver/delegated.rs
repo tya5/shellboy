@@ -587,6 +587,14 @@ pub(super) async fn drive(
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
     let session = SessionGrant::new(session, history, &snapshot.thread, connection, &generation);
+    let instructions = match super::request::agent_instructions(
+        &snapshot.agents,
+        instructions,
+        session.handoff_line.as_deref(),
+    ) {
+        Ok(text) => text,
+        Err(error) => return fail_turn(control, snapshot, error).await,
+    };
     if !status_parts.is_empty() {
         input.push(json!({"role":"developer","content":status_parts}));
     }
@@ -596,7 +604,7 @@ pub(super) async fn drive(
         json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})
     }).collect::<Vec<_>>();
     let prepared = Arc::new(prepared);
-    let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":{"head":instructions,"handoff_line":session.handoff_line},"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
+    let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
     let admitted_grant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lane = TurnLane {
         attempt: attempt.clone(),
