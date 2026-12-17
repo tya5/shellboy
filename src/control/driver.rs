@@ -1175,6 +1175,12 @@ async fn recover_with_observation(
         );
     }
     let thread_id = snapshot.thread.clone();
+    // A Turn opened for an agent's own cycle has no person's input to keep for
+    // a retry: it settles failed instead of entering recovery (#713).
+    let wake = snapshot.clients.agent(&snapshot.profile).is_some()
+        && control
+            .is_agent_wake_turn(&snapshot.thread, &snapshot.turn)
+            .await;
     let snapshot = snapshot.clone();
     let wait_wakes = control.waits.keyed.clone();
     let reply_clock = control.change_clock.clone();
@@ -1184,15 +1190,19 @@ async fn recover_with_observation(
         .call(move |db| {
             let tx = db.transaction()?;
             let mut outputs = super::outputs::Batch::default();
-            let recovered = recover_turn_with_outputs(
-                &tx,
-                &snapshot.thread,
-                &snapshot.run,
-                &snapshot.turn,
-                snapshot.generation,
-                &error,
-                &mut outputs,
-            )?;
+            let recovered = if wake {
+                super::state::fail_turn_tx(&tx, &snapshot.turn, snapshot.generation, &error)?
+            } else {
+                recover_turn_with_outputs(
+                    &tx,
+                    &snapshot.thread,
+                    &snapshot.run,
+                    &snapshot.turn,
+                    snapshot.generation,
+                    &error,
+                    &mut outputs,
+                )?
+            };
             if !recovered {
                 return Ok(false);
             }
@@ -1320,11 +1330,12 @@ async fn try_stop_without_driver(control: &Arc<Control>, run_id: &str) -> Result
 }
 
 async fn drain_and_stop(control: &Arc<Control>, run_id: &str, thread: &str) {
-    // Stopping a Run stops its shells; an agent's background work ends the same way (#713).
-    control.stop_agent_background(thread).await;
     if let Err(error) = try_drain_and_stop(control, run_id, Some(thread), None).await {
         control.record_stop_settlement_failure(run_id, error).await;
     }
+    // Stopping a Run stops its shells; an agent's background work ends the same
+    // way, decided after the drain so a cancelled Turn's report is settled (#713).
+    control.stop_agent_background(thread).await;
 }
 
 /// Freeze this Run, drain its shells, then record terminal state only after

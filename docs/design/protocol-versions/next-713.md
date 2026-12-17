@@ -16,5 +16,9 @@
   `agent` for a Turn opened by `agent.turn.start`. An `agent` grant is not
   prompted.
 - A process origin from `agent.process.issue` is owned by the Thread's handler
-  slot and stays valid across Turns while its Run is live.
+  slot. Calls with it are attributed to the slot's live claim (Run and Turn);
+  with no live claim but a live Run, read-only commands are admitted and
+  others are refused with `invalid_state`.
+- A Turn opened by `agent.turn.start` never enters `recovery_wait`; on failure
+  it settles `failed`.
   See [agent-started Turns](../external-agent-backends.md#agent-started-turns-713).

@@ -838,7 +838,9 @@ pub(super) async fn drive(
             let _ = reply.send(result);
         }
     }.await;
-    control.retire_agent_turn(&slot, &attempt).await;
+    control
+        .retire_agent_turn(&slot, &attempt, &snapshot.run)
+        .await;
     outcome
 }
 

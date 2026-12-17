@@ -1380,51 +1380,72 @@ impl Control {
         self.origins.lock().await.remove(token);
     }
 
-    async fn validate_origin(&self, origin: &Option<Origin>) -> Result<Option<Origin>, ApiError> {
-        match origin {
-            None => Ok(None),
-            Some(origin) => {
-                let refused = || {
-                    ApiError::new(
-                        ErrorCode::InvalidArgument,
-                        "Origin was not issued by this owner instance",
-                    )
-                };
-                let owned = {
-                    let issued = self.origins.lock().await;
-                    let Some(entry) = issued.get(&origin.token).filter(|entry| {
-                        entry.origin == *origin
-                            && entry
-                                .owner
-                                .as_ref()
-                                .is_none_or(|owner| owner.is_current(self))
-                    }) else {
-                        return Err(refused());
-                    };
-                    entry.owner.is_some()
-                };
-                if origin.instance_id != self.store.instance_id {
-                    return Err(refused());
-                }
-                // An agent process origin is owned by the Thread's slot while its Run is live (#713).
-                if owned {
-                    let run = origin.run_id.clone();
-                    let live = db::read_only(&self.store.database, "AgentOriginRun", move |db| {
-                        Ok(db
-                            .query_row("SELECT state='live' FROM run WHERE id=?1", [run], |row| {
-                                row.get::<_, bool>(0)
-                            })
-                            .optional()?
-                            .unwrap_or(false))
-                    })
-                    .await?;
-                    if !live {
-                        return Err(refused());
-                    }
-                }
-                Ok(Some(origin.clone()))
-            }
+    async fn validate_origin(
+        &self,
+        origin: &Option<Origin>,
+        read_only: bool,
+    ) -> Result<Option<Origin>, ApiError> {
+        let Some(origin) = origin else {
+            return Ok(None);
+        };
+        let refused = || {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                "Origin was not issued by this owner instance",
+            )
+        };
+        let slot = {
+            let issued = self.origins.lock().await;
+            let Some(entry) = issued.get(&origin.token).filter(|entry| {
+                entry.origin == *origin
+                    && entry
+                        .owner
+                        .as_ref()
+                        .is_none_or(|owner| owner.is_current(self))
+            }) else {
+                return Err(refused());
+            };
+            entry.owner.as_ref().map(agent_handlers::OriginOwner::slot)
+        };
+        if origin.instance_id != self.store.instance_id {
+            return Err(refused());
         }
+        let Some(slot) = slot else {
+            return Ok(Some(origin.clone()));
+        };
+        // An agent process origin belongs to the Thread's slot (#713). Calls are
+        // attributed to the slot's live claim; with none, the Run must still be
+        // live and only reads are admitted.
+        if let Some([run, turn]) = self.agent_live_claim(&slot).await
+            && run == origin.run_id
+        {
+            let mut current = origin.clone();
+            current.turn_id = turn;
+            return Ok(Some(current));
+        }
+        let run = origin.run_id.clone();
+        let live = db::read_only(&self.store.database, "AgentOriginRun", move |db| {
+            Ok(db
+                .query_row("SELECT state='live' FROM run WHERE id=?1", [run], |row| {
+                    row.get::<_, bool>(0)
+                })
+                .optional()?
+                .unwrap_or(false))
+        })
+        .await?;
+        if !live {
+            return Err(refused());
+        }
+        if !read_only {
+            return Err(ApiError::new(
+                ErrorCode::InvalidState,
+                "No agent Turn is live for this process origin",
+            )
+            .hint(
+                "Only read commands are admitted between Turns; act during a Turn of this Thread",
+            ));
+        }
+        Ok(Some(origin.clone()))
     }
     async fn evaluate(
         self: &Arc<Self>,
@@ -1461,7 +1482,9 @@ impl Control {
                     ));
                 }
             }
-            let origin = self.validate_origin(&request.origin).await?;
+            let origin = self
+                .validate_origin(&request.origin, request.command.is_read_only())
+                .await?;
             if !matches!(&request.command, Command::Status(a) if a.memory) {
                 self.start().await?;
             }
@@ -2666,7 +2689,7 @@ mod failure_tests {
         wrong_scope.execution_id = "other-execution".into();
         assert_eq!(
             control
-                .validate_origin(&Some(wrong_scope))
+                .validate_origin(&Some(wrong_scope), true)
                 .await
                 .unwrap_err()
                 .code,
@@ -2716,7 +2739,7 @@ mod failure_tests {
         control.retire_execution_origin(&origin.token).await;
         assert_eq!(
             control
-                .validate_origin(&Some(origin.clone()))
+                .validate_origin(&Some(origin.clone()), true)
                 .await
                 .unwrap_err()
                 .code,
