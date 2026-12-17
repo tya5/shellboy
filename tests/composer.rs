@@ -179,6 +179,7 @@ fn recall_restores_original_draft_cursor_folds_attachments_and_literal_flag() {
     ui.insert("作成中\n貼付け", true);
     ui.view_mut().draft.cursor = 3;
     ui.view_mut().draft.attachments.push(UiAttachment {
+        name: None,
         id: "attachment".into(),
         path: Some("/synthetic".into()),
         kind: "file".into(),

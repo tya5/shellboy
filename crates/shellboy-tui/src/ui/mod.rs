@@ -4054,6 +4054,7 @@ impl<H: Host> UiState<H> {
                 let position = self.view().draft.cursor;
                 self.active_view_mut().draft.insert_attachment(
                     UiAttachment {
+                        name: None,
                         id: uuid::Uuid::new_v4().to_string(),
                         path: Some(path),
                         kind: "file".into(),
@@ -4078,7 +4079,7 @@ impl<H: Host> UiState<H> {
                             a.id,
                             a.kind,
                             a.state,
-                            a.path.as_deref().map(|path| path.display().to_string()).unwrap_or_default()
+                            a.path.as_deref().map(|path| path.display().to_string()).or_else(|| a.name.clone()).unwrap_or_default()
                         ),
                         shellboy_protocol::startup::UiLanguage::En => text_width::glyphs::formatted!(
                             "Draft: {} · {} · {}\n{}",
@@ -4086,7 +4087,7 @@ impl<H: Host> UiState<H> {
                             a.id,
                             a.kind,
                             a.state,
-                            a.path.as_deref().map(|path| path.display().to_string()).unwrap_or_default()
+                            a.path.as_deref().map(|path| path.display().to_string()).or_else(|| a.name.clone()).unwrap_or_default()
                         ),
                     })
                     .collect::<Vec<_>>()
@@ -9797,6 +9798,7 @@ mod initial_management_language_tests {
             let mut ui = UiState::<TestHost>::new(&config, std::env::temp_dir());
             ui.active_view_mut().draft.insert_attachment(
                 UiAttachment {
+                    name: None,
                     id: "RAW-ID".into(),
                     path: Some(PathBuf::from("RAW-PATH")),
                     kind: "RAW-KIND".into(),

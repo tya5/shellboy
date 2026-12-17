@@ -1912,7 +1912,15 @@ A draft attachment (`draft.save`, `draft.get`, `draft.submit`, and the
 `/attach`); Core opens that path as before. Without `path`, `id` names Core's own
 managed file: the `draft.image` commit `id`, or the saved managed attachment ID
 that an edit source returns. Managed attachments are returned without `path`,
-and a client never names Core's managed file by path.
+and a client never names Core's managed file by path. An optional `name` is the
+managed file's display name, copied from Core's attachment record (an edit
+source sets it; a client sets it from the `draft.image` commit `path`). It is
+display-only: Core never opens or resolves it.
+
+A draft protects its managed file from retention by any form its entry holds:
+the upload ID, a client path, or a saved managed attachment ID. Editing an
+older request whose attachment selection is no longer active keeps that file
+while the draft names it.
 
 On submit, after the operation's replay check, Core resolves each managed ID in
 one read: a ready upload not yet bound to a request, a bound upload or saved

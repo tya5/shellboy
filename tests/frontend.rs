@@ -2038,6 +2038,7 @@ async fn send_and_edited_send_keep_cwd_and_attachment_validation_order() {
     .await;
     let bad_cwd = || std::path::PathBuf::from(std::ffi::OsString::from_vec(vec![b'/', 255]));
     let attachment = |position| UiAttachment {
+        name: None,
         id: "bad".into(),
         path: Some("/not-read".into()),
         kind: "unknown-kind".into(),
