@@ -628,6 +628,8 @@ pub struct LayerUpdateOptions {
     order: Option<i64>,
     #[arg(long, action = clap::ArgAction::Set)]
     enabled: Option<bool>,
+    #[arg(long = "registration")]
+    registration_id: Option<String>,
 }
 impl LayerUpdateOptions {
     fn args(self) -> Result<wire::LayerArgs, ApiError> {
@@ -636,6 +638,7 @@ impl LayerUpdateOptions {
         args.text = self.text;
         args.order = self.order;
         args.enabled = self.enabled;
+        args.registration_id = self.registration_id;
         Ok(args)
     }
 }
@@ -3749,6 +3752,44 @@ mod typed_ask_cli_tests {
                 .await
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod layer_registration_cli_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn layer_update_sends_its_expected_registration() {
+        for (extra, key) in [
+            (["--enabled", "false"], "enabled"),
+            (["--text", "note"], "text"),
+        ] {
+            let cli = Cli::try_parse_from(
+                [
+                    "shellboy",
+                    "layer",
+                    "update",
+                    "--global",
+                    "--id",
+                    "fixture",
+                    "--registration",
+                    "R",
+                ]
+                .into_iter()
+                .chain(extra),
+            )
+            .unwrap();
+            let command = cli
+                .into_command_with_stdin(Path::new("."), &mut tokio::io::empty())
+                .await
+                .unwrap()
+                .unwrap();
+            let encoded = serde_json::to_value(command).unwrap();
+            assert_eq!(encoded["command"], "layer.update");
+            assert_eq!(encoded["args"]["registration_id"], "R");
+            assert!(encoded["args"].get(key).is_some());
+        }
     }
 }
 

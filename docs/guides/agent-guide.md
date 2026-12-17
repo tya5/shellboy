@@ -42,6 +42,9 @@ Use `layer list --thread THREAD_ID` to distinguish `enabled` (the saved choice
 for the next Turn) from `applied` (included in the latest saved Turn snapshot).
 If the user wants to toggle a layer without removing it, they can use
 `layer update --enabled true` or `--enabled false` from an external owner client.
+When changing or removing a layer you read earlier, pass its `registration_id`
+as `--registration` so a later replacement is not overwritten; a conflict means
+read the layer again before deciding.
 Confirm with the user before writing an instruction layer from a model-run
 shell. For MCP bridges and team knowledge, see the
 [User Guide](user-guide.md#bring-your-skills-mcp-servers-and-team-knowledge)

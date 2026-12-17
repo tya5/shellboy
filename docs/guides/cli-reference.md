@@ -517,8 +517,9 @@ To see what is currently declared for a Thread, start with
 `shellboy layer get --thread THREAD_ID --id LAYER`. To add guidance for only
 that Thread, use `shellboy layer add --thread THREAD_ID --id LAYER --text 'NOTE'`.
 Use `--global` instead when it should apply owner-wide. Save `registration_id`
-from add or update and pass it to `layer remove --registration R` to avoid
-removing a later replacement.
+from add, update or get and pass it to `layer update` or `layer remove` as
+`--registration R`: if the layer was replaced or removed meanwhile, the command
+fails with a conflict instead of overwriting or removing the later version.
 
 `layer` manages instruction declarations without restarting the owner. Replace `SCOPE` with `--global` or `--thread ID`:
 
@@ -528,9 +529,9 @@ removing a later replacement.
 | `layer list SCOPE [--limit N] [--cursor TOKEN]` | Page through the effective order (moved global layers, launch instruction files, other global layers, and for a Thread, read-only AGENTS.md and exact-Thread layers), with live source byte counts and fingerprints. For exact-Thread lists, `applied` comes from the latest saved Turn snapshot. Pass `next_cursor` as `--cursor` in the same scope to continue. |
 | `layer get SCOPE --id LAYER [--owner OWNER]` | Read one declaration and its current source observation. |
 | `layer read SCOPE --id LAYER --expected-path PATH [--owner OWNER] [--registration-id ID \| --launch-provided]` | Stream the current contents of one configured file-backed instruction layer to stdout, with no added newline. External owner clients only. |
-| `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N]` | Replace the source and optionally the order. Returns a new registration ID. |
-| `layer update SCOPE --id LAYER [--owner OWNER] --enabled true/false` | Enable or disable the layer without replacing it. Use an external owner client. |
-| `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match. |
+| `layer update SCOPE --id LAYER [--owner OWNER] (--file PATH \| --text TEXT) [--order N] [--registration R]` | Replace the source and optionally the order. Returns a new registration ID. If `--registration` is supplied, the saved layer must still have it. |
+| `layer update SCOPE --id LAYER [--owner OWNER] --enabled true/false [--registration R]` | Enable or disable the layer without replacing it. Use an external owner client. If `--registration` is supplied, the saved layer must still have it. |
+| `layer remove SCOPE --id LAYER [--owner OWNER] [--registration R]` | Remove that declaration. If supplied, the registration must still match; a removal that matches nothing is then a conflict, not `unchanged`. |
 
 Disabled layers remain listed and readable. Global flags apply to all Threads;
 there is no per-Thread override for a global layer. For AGENTS.md use
@@ -813,11 +814,19 @@ on a timer and read them only after a hint.
 
 Successful `layer.add`, `layer.update`, and `layer.remove` return `outcome` as
 `changed` or `unchanged`. An update without a source that leaves values the same,
-or an unmatched removal, is `unchanged` and emits no hint. Replacing the source
-always changes the registration, even if its text or path matches. Refused writes
-still return an error. Source replacement is last-writer-wins; enable and disable
-set the value without an expected-registration fence. Only a committed `changed` result emits
-`config_changed`.
+or a removal that names no registration and finds no layer, is `unchanged` and
+emits no hint. Replacing the source always changes the registration, even if its
+text or path matches. Refused writes still return an error. `layer.update` and
+`layer.remove` accept an optional `registration_id` as the registration the
+client last read. When present, the saved layer must still carry it, for a
+toggle, a source edit and a removal alike; otherwise nothing is written and the
+request fails with `operation_conflict`, `details.reason`
+`expected_registration_changed`, `request_may_have_been_applied: false`, and
+`details.current` when the layer still exists. A missing layer also fails this
+way. Without it there is no check: source replacement is last-writer-wins, and
+enable and disable set the value. The Thread AGENTS.md and launch layers have no
+registration, so naming one for them is `invalid_argument`, and so is naming one
+on `layer.add`. Only a committed `changed` result emits `config_changed`.
 
 Example: `{"status":"changed","change_cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,"config_changed":true}`. Config marks are coalesced to the latest write but not consumed, so each client cursor can observe them independently. A config.set that writes the file or changes a loaded live value marks changes, even if no bytes were written in the latter case. Refused operations and true no-ops do not; a `credentials set` that replaces or repeats a stored key does not mark, because `config get` reports only whether a key is stored. Reread both loaded and file values with `config get`; the hint has no diff or values.
 
