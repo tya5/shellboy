@@ -870,4 +870,194 @@ mod tests {
             ErrorCode::InputLimit
         );
     }
+
+    const REPLY_SLOT_CHILD: &str = "control::driver::delegated::tests::reply_slot_child";
+
+    /// A delegated handler that checks the History placement contract and the
+    /// input state between its own steps (#670).
+    #[test]
+    fn reply_slot_child() {
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, HandlerKey, Outcome, WaitArgs};
+        use shellboy_protocol::history_reply::{HistoryWindowResult, LiveReplyPlacement};
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let key = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let data = std::path::PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let diagnostic = data.join("reply-slot-child-panic.txt");
+        std::panic::set_hook(Box::new(move |failure| {
+            let _ = std::fs::write(&diagnostic, failure.to_string());
+        }));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let invoke = |command| crate::ipc::call(&data, command, None, None);
+                for prompt in 0..2 {
+                    let first = invoke(Command::AgentTurnWait(WaitArgs {
+                        handler: key.clone(),
+                        attempt_id: None,
+                    }))
+                    .await
+                    .unwrap();
+                    let grant = first.result.unwrap_or_else(|| panic!("{:?}", first.error));
+                    assert_eq!(grant["kind"], "turn");
+                    let thread = grant["thread_id"].as_str().unwrap().to_owned();
+                    let attempt = grant["attempt_id"].as_str().unwrap().to_owned();
+                    // Every read must satisfy protocol.md: the live position
+                    // belongs to this window's revision.
+                    let live = |step: &'static str| {
+                        let thread = thread.clone();
+                        async move {
+                            let args = serde_json::from_value(
+                                json!({"thread_id": thread, "include_placement": true}),
+                            )
+                            .unwrap();
+                            let read = invoke(Command::HistoryWindow(args)).await.unwrap();
+                            let read: HistoryWindowResult = serde_json::from_value(
+                                read.result
+                                    .unwrap_or_else(|| panic!("{step}: {:?}", read.error)),
+                            )
+                            .unwrap();
+                            let live: Option<LiveReplyPlacement> = read.placement.unwrap().live;
+                            if let Some(live) = &live {
+                                assert_eq!(
+                                    live.position.revision, read.window.revision,
+                                    "{step}: live reply position is not at the window revision"
+                                );
+                            }
+                            live.map(|live| live.reply_id)
+                        }
+                    };
+                    let input_state = || {
+                        let thread = thread.clone();
+                        async move {
+                            let got = invoke(Command::ThreadGet(
+                                serde_json::from_value(json!({"thread_id": thread})).unwrap(),
+                            ))
+                            .await
+                            .unwrap();
+                            let got = got.result.unwrap_or_else(|| panic!("{:?}", got.error));
+                            got.pointer("/last_input/state")
+                                .or_else(|| got.pointer("/thread/last_input/state"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_else(|| panic!("no last_input: {got}"))
+                                .to_owned()
+                        }
+                    };
+                    let append = |update| {
+                        let attempt = attempt.clone();
+                        let key = key.clone();
+                        async move {
+                            let response = invoke(Command::AgentTurnAppend(AppendArgs {
+                                handler: key,
+                                attempt_id: attempt,
+                                update,
+                            }))
+                            .await
+                            .unwrap();
+                            assert!(response.ok, "{:?}", response.error);
+                        }
+                    };
+                    let tool = |call: &'static str| async move {
+                        append(Update::ToolCall {
+                            call_id: call.into(),
+                            name: "fixture".into(),
+                            arguments: "{}".into(),
+                        })
+                        .await;
+                        append(Update::ToolResult {
+                            call_id: call.into(),
+                            output: "done".into(),
+                        })
+                        .await;
+                    };
+                    let granted = live("grant").await;
+                    assert!(granted.is_some(), "the grant reserves a reply");
+                    assert_eq!(input_state().await, "accepted");
+                    if prompt == 0 {
+                        tool("first").await;
+                        assert_eq!(live("first tool step").await, None);
+                        assert_eq!(input_state().await, "applied");
+                        tool("second").await;
+                        assert_eq!(live("second tool step").await, None);
+                        append(Update::Text {
+                            delta: "after tools".into(),
+                        })
+                        .await;
+                        let fresh = live("text after tools").await;
+                        assert!(fresh.is_some() && fresh != granted, "fresh reply ID");
+                    } else {
+                        append(Update::Text {
+                            delta: "text first".into(),
+                        })
+                        .await;
+                        assert_eq!(live("painted text").await, granted);
+                        assert_eq!(input_state().await, "accepted");
+                        tool("after-text").await;
+                        assert_eq!(live("tool after text").await, None);
+                        assert_eq!(input_state().await, "applied");
+                    }
+                    let finished = invoke(Command::AgentTurnFinish(FinishArgs {
+                        background_pending: false,
+                        reported_selection: None,
+                        failure_reason: None,
+                        handler: key.clone(),
+                        attempt_id: attempt.clone(),
+                        outcome: Outcome::Completed,
+                        usage: None,
+                    }))
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        finished
+                            .result
+                            .unwrap_or_else(|| panic!("{:?}", finished.error))["kind"],
+                        "reported"
+                    );
+                    live("finished").await;
+                }
+            });
+    }
+
+    #[tokio::test]
+    async fn delegated_tool_first_turn_ends_the_unused_reply_slot() {
+        use crate::protocol::{MessageSendArgs, WaitCondition};
+        crate::test_watchdog::watchdog("delegated reply slot", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [
+                std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(),
+                REPLY_SLOT_CHILD.into(),
+            ];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = crate::app::DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let invoke = |command| crate::ipc::call(&data, command, None, None);
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
+            let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
+            for text in ["tool first", "text first"] {
+                let sent = invoke(Command::MessageSend(MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: text.into() })).await.unwrap();
+                let sent = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error));
+                let run = sent["run_id"].as_str().unwrap().to_owned();
+                let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![WaitCondition::RunEnded { run_id: run }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+                let waited = waited.result.unwrap_or_else(|| panic!("{:?}", waited.error));
+                assert_eq!(waited["snapshot"]["conditions"][0]["state"], "completed", "{text}: {waited} {}", std::fs::read_to_string(data.join("reply-slot-child-panic.txt")).unwrap_or_default());
+            }
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
 }
