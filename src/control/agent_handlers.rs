@@ -118,9 +118,19 @@ struct Handler {
     background: bool,
     // The Turn opened by `agent.turn.start`; its grant carries `trigger: agent`.
     wake_turn: Option<String>,
+    // What the handshake of the process that opened this slot's session
+    // declared, from its session report (#721). None: no session opened.
+    capabilities: Option<shellboy_protocol::agent::Capabilities>,
 }
 
 impl Handler {
+    /// Whether the slot's session can be resumed after its handler retires (#721).
+    fn resumable(&self) -> bool {
+        self.capabilities
+            .as_ref()
+            .is_some_and(|capabilities| capabilities.resume)
+    }
+
     fn needs_replacement(&self, generation: &AgentGeneration) -> bool {
         self.invalidated
             || !self.generation.same_generation(generation)
@@ -468,6 +478,7 @@ impl Control {
                 processes: HashMap::new(),
                 background: false,
                 wake_turn: None,
+                capabilities: None,
             });
         }
         Ok(entries.get_mut(slot).expect("handler installed"))
@@ -1062,11 +1073,7 @@ impl Control {
             // handler keeps the live session until deletion, a connection
             // change or owner shutdown. The process origin lives with the
             // process, not the Turn (#720): it ends only with the slot here.
-            let resumable = handler
-                .generation
-                .capabilities()
-                .is_some_and(|capabilities| capabilities.resume);
-            if (resumable || superseded || ended_work) && handler.turns.is_empty() {
+            if (handler.resumable() || superseded || ended_work) && handler.turns.is_empty() {
                 self.drain_origins(handler).await;
                 self.retire_slot(&mut entries, slot).await;
             }
@@ -1084,6 +1091,22 @@ impl Control {
                 && !turn.commands.is_closed())
             .then(|| [turn.scope[1].clone(), turn.scope[2].clone()])
         })
+    }
+
+    /// Record the capabilities a new agent process declared in its handshake,
+    /// on the slot whose live Turn accepted its session report (#721).
+    pub(super) async fn record_agent_capabilities(
+        &self,
+        slot: &Slot,
+        attempt: &str,
+        capabilities: shellboy_protocol::agent::Capabilities,
+    ) {
+        let mut entries = self.agent_handlers.entries.lock().await;
+        if let Some(handler) = entries.get_mut(slot)
+            && handler.turns.iter().any(|turn| turn.attempt == attempt)
+        {
+            handler.capabilities = Some(capabilities);
+        }
     }
 
     /// Whether this Turn was opened for the agent's own cycle (#713).
@@ -1186,11 +1209,7 @@ impl Control {
         if changed && !pending && handler.turns.is_empty() {
             // Nothing is pending and no Turn is open: the Run ends as at a Turn
             // end, and the origin ends only if the slot retires (#720).
-            let resumable = handler
-                .generation
-                .capabilities()
-                .is_some_and(|capabilities| capabilities.resume);
-            if resumable {
+            if handler.resumable() {
                 self.drain_origins(handler).await;
                 let slot = handler.slot.clone();
                 self.retire_slot(&mut entries, &slot).await;
@@ -1830,7 +1849,10 @@ mod tests {
                             Command::AgentTurnAppend(AppendArgs {
                                 handler: key.clone(),
                                 attempt_id: grant["attempt_id"].as_str().unwrap().into(),
-                                update: Update::Session { session },
+                                update: Update::Session {
+                                    session,
+                                    capabilities: Default::default(),
+                                },
                             }),
                             None,
                         )
@@ -2341,6 +2363,7 @@ mod tests {
                 session: SessionUpdate::Fresh {
                     id: "survives-restart".into(),
                 },
+                capabilities: Default::default(),
             },
         });
         assert_eq!(
@@ -2541,7 +2564,10 @@ mod tests {
                         let response = invoke(Command::AgentTurnAppend(AppendArgs {
                             handler: key.clone(),
                             attempt_id: attempt_id.clone(),
-                            update: Update::Session { session },
+                            update: Update::Session {
+                                session,
+                                capabilities: Default::default(),
+                            },
                         }))
                         .await
                         .unwrap();
@@ -3864,6 +3890,90 @@ mod tests {
             assert!(!has_slot(&thread).await);
             let revoked = refusal(call(thread_get(&thread), Some(origin)).await);
             assert_eq!((revoked.0, revoked.1.as_str()), (ErrorCode::InvalidArgument, "revoked"));
+
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    // #721: with no connection test since the owner started, the slot's own
+    // session report carries its process's handshake, and the idle-slot
+    // retirement at Turn end follows it.
+    #[tokio::test]
+    async fn native_agent_slot_retires_by_its_own_handshake_without_a_connection_test() {
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, SessionUpdate, Update};
+        crate::test_watchdog::watchdog("agent handshake capabilities on the slot", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let call = async |command, origin| crate::ipc::call(&data, command, None, origin).await.unwrap();
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let slot = |thread: &str| Slot::turn("fixture", thread);
+            let has_slot = async |thread: &str| control.agent_handlers.entries.lock().await.contains_key(&slot(thread));
+            // One prompted Turn whose new process reports `resume` from its handshake.
+            let turn = async |resume: bool| {
+                let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                    agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+                })).await["thread_id"].as_str().unwrap().to_owned();
+                let publication = control.waits.keyed.subscribe([wake(&slot(&thread))]);
+                invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                    human: true, thread_id: Some(thread.clone()), text: "prompt".into(), deliver: crate::protocol::Deliver::Next,
+                    sender_label: None, max_model_requests: None, resume_recovery: false,
+                })).await;
+                publication.notify.notified().await;
+                let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot(&thread)].token.clone() };
+                let grant = invoke(Command::AgentTurnWait(WaitArgs { handler: key.clone(), attempt_id: None })).await;
+                let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                let origin = invoke(Command::AgentProcessIssue(ProcessIssueArgs {
+                    handler: key.clone(), attempt_id: attempt_id.clone(), launch_id: owner.operation_epoch.mint(),
+                })).await;
+                let origin = serde_json::from_value::<Origin>(origin).unwrap();
+                assert_eq!(invoke(Command::AgentTurnAppend(AppendArgs {
+                    handler: key.clone(), attempt_id: attempt_id.clone(),
+                    update: Update::Session {
+                        session: SessionUpdate::Fresh { id: format!("session-{resume}") },
+                        capabilities: Capabilities { resume, ..Capabilities::default() },
+                    },
+                })).await["kind"], "accepted");
+                assert_eq!(invoke(Command::AgentTurnFinish(FinishArgs {
+                    handler: key, attempt_id, outcome: Outcome::Completed,
+                    failure_reason: None, usage: None, reported_selection: None, background_pending: false,
+                })).await["kind"], "reported");
+                let ended = invoke(Command::Wait(crate::protocol::WaitArgs {
+                    conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: grant["run_id"].as_str().unwrap().into() }],
+                    timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+                })).await;
+                assert_eq!(ended["status"], "satisfied");
+                (thread, origin)
+            };
+            let thread_get = |thread: &str| Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(thread.into()), display: false });
+            // No connection test ran: the connection's check facts are unknown.
+            assert!(control.store.clients.snapshot().agent("fixture").unwrap().capabilities().is_none());
+
+            // A resumable session does not keep its idle slot or process origin.
+            let (resumable, origin) = turn(true).await;
+            assert!(!has_slot(&resumable).await, "a resumable agent's idle slot retires");
+            let refused = call(thread_get(&resumable), Some(origin)).await.error.unwrap();
+            assert_eq!(refused.details.unwrap()["reason"], "revoked");
+
+            // A session that cannot be resumed keeps its slot and origin.
+            let (retained, origin) = turn(false).await;
+            assert!(has_slot(&retained).await, "a non-resumable live session is kept");
+            assert!(call(thread_get(&retained), Some(origin)).await.ok);
 
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
