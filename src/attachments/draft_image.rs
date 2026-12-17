@@ -460,7 +460,6 @@ mod tests {
                 assert_eq!(attachment.kind, kind);
                 assert_eq!(std::fs::read(&attachment.path).unwrap(), bytes);
                 draft.attachments.push(UiAttachment {
-                    name: None,
                     id: attachment.id,
                     path: None,
                     kind: attachment.kind.as_str().into(),
@@ -864,7 +863,6 @@ mod tests {
                 draft_id: "draft".into(),
                 revision: 2,
                 attachments: vec![crate::shared::draft::UiAttachment {
-                    name: None,
                     id: attachment.id.clone(),
                     path: None,
                     kind: "image".into(),

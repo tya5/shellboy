@@ -221,7 +221,6 @@ mod tests {
         let draft_id = ui.view().draft.draft_id.clone();
         ui.insert("\nnew draft\n".repeat(6).as_str(), true);
         ui.view_mut().draft.attachments.push(UiAttachment {
-            name: None,
             id: "local".into(),
             path: Some("kept-external-file".into()),
             kind: "file".into(),
@@ -306,7 +305,6 @@ mod language_tests {
         draft.text.push_str(draft::MARKER);
         draft.cursor = draft.text.len();
         draft.attachments.push(UiAttachment {
-            name: None,
             id: "attachment-id".into(),
             path: Some("picture.png".into()),
             kind: "image".into(),
@@ -371,7 +369,6 @@ mod language_tests {
                         expanded: false,
                     }],
                     attachments: vec![UiAttachment {
-                        name: None,
                         id: "raw-id".into(),
                         path: Some("原文·👩‍💻.png".into()),
                         kind: "image".into(),

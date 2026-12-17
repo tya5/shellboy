@@ -21406,13 +21406,6 @@
         "kind": {
           "type": "string"
         },
-        "name": {
-          "description": "Display-only file name of a managed attachment, copied from Core's\nattachment record. Never opened or resolved; `id` names the file.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "path": {
           "description": "A client-named file (CLI, local terminal). Absent for a managed\nattachment: a client never names Core's managed file by path.",
           "type": [

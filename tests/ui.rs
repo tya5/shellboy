@@ -485,7 +485,6 @@ fn clipboard_result_is_bound_to_draft_revision_and_does_not_follow_switch() {
         draft_id: draft_id.clone(),
         revision,
         attachment: Some(UiAttachment {
-            name: None,
             id: "img".into(),
             path: Some(cwd().join("fixture.png")),
             kind: "image".into(),
@@ -502,7 +501,6 @@ fn clipboard_result_is_bound_to_draft_revision_and_does_not_follow_switch() {
         draft_id,
         revision,
         attachment: Some(UiAttachment {
-            name: None,
             id: "late".into(),
             path: Some(cwd().join("late.png")),
             kind: "image".into(),
@@ -3552,7 +3550,6 @@ fn editing_while_accepting_uses_next_inputs_own_byte_budget_and_preserves_frozen
         draft_id: ui.view().draft.draft_id.clone(),
         revision: ui.view().draft.revision,
         attachment: Some(UiAttachment {
-            name: None,
             id: "image".into(),
             path: Some(cwd().join("image.png")),
             kind: "image".into(),
@@ -3606,7 +3603,6 @@ fn slash_rejection_restores_the_complete_input_without_relying_on_status_text() 
             draft_id: ui.view().draft.draft_id.clone(),
             revision: ui.view().draft.revision,
             attachment: Some(UiAttachment {
-                name: None,
                 id: "attachment".into(),
                 path: Some(cwd().join("not-read.png")),
                 kind: "image".into(),
@@ -3677,7 +3673,6 @@ fn late_slash_failure_preserves_new_text_and_clipboard_and_targets_its_own_view(
         draft_id: cleared.draft_id,
         revision: cleared.revision,
         attachment: Some(UiAttachment {
-            name: None,
             id: "new-image".into(),
             path: Some(cwd().join("not-read.png")),
             kind: "image".into(),
