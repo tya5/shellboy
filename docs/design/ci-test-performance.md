@@ -206,8 +206,8 @@ Keep both main push and manual Rust checks triggers. A small prerequisite job
 runs only on main pushes and uses the existing read-only Actions API permission.
 It queries completed `ci.yml` runs by `head_sha=github.sha`, then accepts only
 a successful first-attempt run of this repository on exactly the same SHA.
-Require actual success on both Ubuntu, both macOS, and both Windows shards,
-plus `check (macOS DB observation)` (#623, #629);
+Require actual success on both Ubuntu, all three macOS, and both Windows shards,
+plus `check (macOS DB observation)` (#623, #629, #717);
 a skipped job, Windows-only experiment, rerun or reuse-only push is not qualifying
 evidence. Log the source run URL in the job log and summary. API errors, absent
 evidence and unexpected responses run the full checks instead of reusing.
@@ -226,7 +226,7 @@ benefit from two Windows jobs: repeated all-target build/link work outweighed
 the execution split. That decision kept the original single Windows job and four test threads and
 removed the experimental partition tooling. The two failures exposed during
 split execution were tracked separately in #95. The current Windows shards
-are described in [setup](../development/setup.md#locate-a-native-test-failure-623-629).
+are described in [setup](../development/setup.md#locate-a-native-test-failure-623-629-717).
 
 ## Windows Tests step speed (#136)
 

@@ -136,22 +136,52 @@ and build versus execution times must accompany any claimed improvement.
 Those inputs are for authorized diagnostics, not routine task-branch
 qualification. See the [batched dispatch policy](#batched-integration-and-exact-sha-ci-reuse-92).
 
-### Locate a native test failure (#623, #629)
+### Locate a native test failure (#623, #629, #717)
 
-Ubuntu, macOS, and Windows each have two native test shards. Shard 1 runs the
-library and binary harnesses. Ubuntu and Windows put standalone integration
-harnesses in shard 2. On macOS, shard 2 runs `integration`, `termination_signals`,
-and `tool_group_crash_recovery`; other harnesses stay in shard 1. The separate
-`check (macOS DB observation)`
-job still qualifies the feature-gated DB observation witness. A passing shard
-does not qualify any of the other jobs.
+Ubuntu and Windows each have two native test shards; macOS has three. Shard 1
+runs the library and binary harnesses. Ubuntu and Windows put standalone
+integration harnesses in shard 2. On macOS, shard 2 runs `integration`,
+`termination_signals`, and `tool_group_crash_recovery`; other harnesses stay in
+shard 1. The separate `check (macOS DB observation)` job still qualifies the
+feature-gated DB observation witness. A passing shard does not qualify any of
+the other jobs.
+
+One harness can be split by test-name prefix when it alone no longer fits a
+shard (#717). `SPLITS` in `scripts/test_shards.py` is a checked-in table: a test
+whose name starts with a listed prefix runs only in that part's shard; every
+other test of the harness, including one under a module added later, runs in the
+harness's home shard. The runner passes the prefixes as libtest filters to the
+part shard and as `--skip` to the home shard. Before running, it lists the
+harness with and without those filters and fails unless the filters select
+exactly the planned part, so every test runs exactly once per OS. libtest
+matches substrings, so a nested module that repeats a split prefix (for example
+`outer::control::`) fails this check instead of running twice or not at all.
+`python3 -m unittest discover -s scripts/tests` checks the same partition.
+
+The current split moves `control::` of macOS `lib:shellboy` to shard 3; it held
+50.5% of that harness's per-test seconds in the measured record (efbb48c, three
+test threads, per-test sum 3.0 times the harness wall time). Expected job times
+from the records of runs 49959135509 and 50003508607 (worst of the two; setup,
+build, tests, and later steps, against the 45-minute cap):
+
+| OS | Shard 1 | Shard 2 | Shard 3 |
+| --- | --- | --- | --- |
+| Ubuntu | 23 min | 27 min | - |
+| Windows | 20 min | 27 min | - |
+| macOS | 29 min | 40 min | 29 min |
+
+The macOS shard 1 and 3 figures move 50.5% of the longest `lib:shellboy` run
+(35m16s) to shard 3; shard 3's build is bounded by shard 1's (7m46s), because
+it builds a subset. Two macOS shards cannot fit with margin: their measured
+jobs total 85 minutes, 42.5 minutes each before shard 2 also builds the library. macOS shard 2 is the next limit; split
+`test:integration` the same way when it nears the cap, with a new measured row.
 
 Open the relevant shard's `native-test-timings-<OS>-shard-<n>` artifact for the
-build log, executable inventory, and test timings. To print its Cargo arguments
-from a checkout without running tests:
+build log, executable inventory, test timings, and any split filters. To print
+its Cargo arguments from a checkout without running tests:
 
 ```sh
-python3 scripts/test_shards.py --os macOS --shard 2
+python3 scripts/test_shards.py --os macOS --shard 3
 ```
 
 The build selector and timing runner resolve the same partition from Cargo

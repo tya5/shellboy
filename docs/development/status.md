@@ -1,5 +1,9 @@
 # Development status
 
+## Split macOS library tests (#717, branch task/core-717-split-harness)
+
+- **Harness split by test prefix (#717):** `scripts/test_shards.py` can split one harness across shards by libtest name prefix; macOS gets a third shard running `lib:shellboy`'s `control::` tests. The runner checks that the filters select exactly the planned part, so each test runs once per OS. Expected job times are in [setup](setup.md#locate-a-native-test-failure-623-629-717); hosted qualification is pending the landing batch.
+
 ## Recent main landings (#694, #695, #699)
 
 - **Saved-title refresh witness (#694):** The attached-TUI regression test now waits on committed Thread settlement while replacement History is held, proving the updated title appears without extending deadlines or adding retries.

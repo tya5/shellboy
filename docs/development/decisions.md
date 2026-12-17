@@ -1,5 +1,16 @@
 # 開発判断
 
+## Harness split by libtest filters and a third macOS shard (#717)
+
+- The Issue named nextest filtersets. CI runs the libtest binaries directly, so
+  the split uses libtest's own filters and `--skip` instead of adding nextest;
+  the runner lists each split harness with the filters and fails unless they
+  select exactly the planned part, which also covers libtest's substring match.
+- macOS gets a third shard: the two measured macOS jobs total 85 minutes, so
+  two shards would need over 42.5 minutes each, too close to the 45-minute cap.
+- Ubuntu and Windows keep two shards; their measured jobs stay at or below
+  27 minutes. Recheck when any shard's measured job time nears 40 minutes.
+
 ## Schedule skip notices (#449)
 
 Implementation calls the Issue left open. Recheck if a client needs a separate
