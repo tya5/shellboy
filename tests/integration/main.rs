@@ -212,6 +212,9 @@ pub(crate) mod serve_stdout;
 #[path = "../support/watchdog.rs"]
 pub(crate) mod test_watchdog;
 
+#[path = "../support/child_ready.rs"]
+pub(crate) mod child_ready;
+
 #[path = "../support/legacy_rows.rs"]
 pub(crate) mod legacy_rows;
 #[path = "../support/schema42_fixture.rs"]
