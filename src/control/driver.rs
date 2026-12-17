@@ -1333,9 +1333,6 @@ async fn drain_and_stop(control: &Arc<Control>, run_id: &str, thread: &str) {
     if let Err(error) = try_drain_and_stop(control, run_id, Some(thread), None).await {
         control.record_stop_settlement_failure(run_id, error).await;
     }
-    // Stopping a Run stops its shells; an agent's background work ends the same
-    // way, decided after the drain so a cancelled Turn's report is settled (#713).
-    control.stop_agent_background(thread).await;
 }
 
 /// Freeze this Run, drain its shells, then record terminal state only after
@@ -1425,6 +1422,13 @@ async fn try_drain_and_stop(
             break;
         }
         notified.await;
+    }
+    // Stopping a Run stops its shells; an agent's reported background work ends
+    // the same way. It is decided after the drain, so a cancelled Turn's report
+    // is settled, and done before the terminal state is recorded, so a reader
+    // that sees the Run end never meets its slot (#713).
+    for (_, thread) in &owned {
+        control.stop_agent_background(thread).await;
     }
     let stopping_for_shutdown = control.stop.is_cancelled();
     let clock = control.change_clock.clone();
