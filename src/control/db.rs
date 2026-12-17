@@ -89,19 +89,21 @@ pub(crate) fn draft_send_fingerprint(
     args: &ThreadCreateArgs,
     thread: Option<&str>,
     content: &crate::attachments::DraftContent,
-    files: &[crate::attachments::AttachmentInput],
+    files: &[crate::attachments::DraftFile],
     options: &DraftSendOptions,
 ) -> Result<String> {
     let files = files
         .iter()
         .map(|file| {
-            let path = file.path.to_str().ok_or_else(|| {
-                error(
+            if let crate::attachments::DraftFile::Path(input) = file
+                && input.path.to_str().is_none()
+            {
+                return Err(error(
                     ErrorCode::InvalidArgument,
                     "Attachment path must be valid Unicode",
-                )
-            })?;
-            Ok(json!({"path":path,"kind":file.kind}))
+                ));
+            }
+            Ok(file.identity())
         })
         .collect::<Result<Vec<_>>>()?;
     let mut intent = json!({"internal_operation":"draft_send_raw","args":args,"thread_id":thread,"text":content.text,"files":files,"deliver":options.deliver,"selection_revision":options.expected_selection_revision,"submission":options.submission});
@@ -3712,13 +3714,14 @@ fn message_source(
             "Only a saved user request is a draft source",
         ));
     }
-    let mut rows = db.prepare_cached("SELECT a.id,a.absolute_path,a.input_kind,s.state FROM attachment_ref a LEFT JOIN attachment_selection s ON s.attachment_id=a.id AND s.thread_id=?1 WHERE a.source_node_id=?2 ORDER BY s.selected_order,a.id")
+    // A managed reference is named by its ID only; Core resolves it on submit (#718).
+    let mut rows = db.prepare_cached("SELECT a.id,CASE WHEN a.ownership='external' THEN a.absolute_path END,a.input_kind,s.state FROM attachment_ref a LEFT JOIN attachment_selection s ON s.attachment_id=a.id AND s.thread_id=?1 WHERE a.source_node_id=?2 ORDER BY s.selected_order,a.id")
         .map_err(sql_error)?;
     let attachments = rows
         .query_map(params![thread, message], |r| {
             Ok(crate::shared::draft::UiAttachment {
                 id: r.get(0)?,
-                path: PathBuf::from(r.get::<_, String>(1)?),
+                path: r.get::<_, Option<String>>(1)?.map(PathBuf::from),
                 kind: r.get(2)?,
                 state: r
                     .get::<_, Option<String>>(3)?

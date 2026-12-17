@@ -4055,7 +4055,7 @@ impl<H: Host> UiState<H> {
                 self.active_view_mut().draft.insert_attachment(
                     UiAttachment {
                         id: uuid::Uuid::new_v4().to_string(),
-                        path,
+                        path: Some(path),
                         kind: "file".into(),
                         state: "pending".into(),
                         position: None,
@@ -4078,7 +4078,7 @@ impl<H: Host> UiState<H> {
                             a.id,
                             a.kind,
                             a.state,
-                            a.path.display()
+                            a.path.as_deref().map(|path| path.display().to_string()).unwrap_or_default()
                         ),
                         shellboy_protocol::startup::UiLanguage::En => text_width::glyphs::formatted!(
                             "Draft: {} · {} · {}\n{}",
@@ -4086,7 +4086,7 @@ impl<H: Host> UiState<H> {
                             a.id,
                             a.kind,
                             a.state,
-                            a.path.display()
+                            a.path.as_deref().map(|path| path.display().to_string()).unwrap_or_default()
                         ),
                     })
                     .collect::<Vec<_>>()
@@ -9798,7 +9798,7 @@ mod initial_management_language_tests {
             ui.active_view_mut().draft.insert_attachment(
                 UiAttachment {
                     id: "RAW-ID".into(),
-                    path: PathBuf::from("RAW-PATH"),
+                    path: Some(PathBuf::from("RAW-PATH")),
                     kind: "RAW-KIND".into(),
                     state: "RAW-STATE".into(),
                     position: None,

@@ -180,7 +180,7 @@ fn recall_restores_original_draft_cursor_folds_attachments_and_literal_flag() {
     ui.view_mut().draft.cursor = 3;
     ui.view_mut().draft.attachments.push(UiAttachment {
         id: "attachment".into(),
-        path: "/synthetic".into(),
+        path: Some("/synthetic".into()),
         kind: "file".into(),
         state: "ready".into(),
         position: None,

@@ -48,10 +48,13 @@ async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_
             },
             Some("thread".into()),
             crate::attachments::DraftContent::appended("send this attachment".into(), 1),
-            vec![crate::attachments::AttachmentInput {
-                path: path.clone(),
-                kind: AttachmentKind::File,
-            }],
+            vec![
+                crate::attachments::AttachmentInput {
+                    path: path.clone(),
+                    kind: AttachmentKind::File,
+                }
+                .into(),
+            ],
             DraftSendOptions {
                 deliver: Deliver::Next,
                 external_send: Some(DraftExternalSend {
@@ -1207,10 +1210,13 @@ async fn actual_control_draft_replay_precedes_missing_files_and_old_owner_checks
     let old_instance = control.store.instance_id.clone();
     let file = root.path().join("original.txt");
     std::fs::write(&file, b"fixture").unwrap();
-    let files = vec![crate::attachments::AttachmentInput {
-        path: file.clone(),
-        kind: AttachmentKind::File,
-    }];
+    let files: Vec<crate::attachments::DraftFile> = vec![
+        crate::attachments::AttachmentInput {
+            path: file.clone(),
+            kind: AttachmentKind::File,
+        }
+        .into(),
+    ];
     let args = ThreadCreateArgs {
         agents: None,
         connection: None,
@@ -1279,7 +1285,13 @@ async fn actual_control_draft_replay_precedes_missing_files_and_old_owner_checks
                 changed.submission.as_mut().unwrap().snapshot["text"] =
                     json!("different frozen source")
             }
-            "files" => changed_files[0].path = root.path().join("different.txt"),
+            "files" => {
+                changed_files[0] = crate::attachments::AttachmentInput {
+                    path: root.path().join("different.txt"),
+                    kind: AttachmentKind::File,
+                }
+                .into()
+            }
             "args" => changed_args.model = Some("different-model".into()),
             "thread" => changed_thread = Some("different-thread".into()),
             _ => {}

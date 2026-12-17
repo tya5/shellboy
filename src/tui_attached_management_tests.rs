@@ -1412,7 +1412,7 @@ mod queue_recovery {
             format!("before{}after\n\nsecond", shellboy_protocol::draft::MARKER)
         );
         assert_eq!(snapshot.attachments.len(), 1);
-        assert_eq!(snapshot.attachments[0].path, path);
+        assert_eq!(snapshot.attachments[0].path, Some(path));
         assert_eq!(snapshot.attachments[0].position, Some(6));
         ui.apply(result);
         assert_eq!(
@@ -1633,7 +1633,7 @@ mod queue_recovery {
         );
         assert_eq!(snapshot.attachments.len(), 1);
         assert_eq!(snapshot.attachments[0].position, Some("before".len()));
-        assert_eq!(snapshot.attachments[0].path, path);
+        assert_eq!(snapshot.attachments[0].path, Some(path));
         owner
             .db
             .call(move |db| {

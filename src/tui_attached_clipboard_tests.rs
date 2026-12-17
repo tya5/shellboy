@@ -110,7 +110,8 @@ async fn clipboard_image_is_leased_then_sent_atomically_and_copy_uses_original_b
         },
     )
     .await;
-    assert!(attachment.path.exists());
+    // The pasted image is Core's managed upload, named by its ID (#718).
+    assert!(attachment.path.is_none());
     send.send(UiAction::ClipboardDecision {
         draft_id: "image-draft".into(),
         attachment_id: attachment.id.clone(),

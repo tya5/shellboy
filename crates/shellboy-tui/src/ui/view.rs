@@ -3241,7 +3241,7 @@ pub(super) fn draft_storage(draft: &DraftSnapshot) -> usize {
             .iter()
             .map(|item| {
                 item.id.capacity()
-                    + item.path.capacity()
+                    + item.path.as_ref().map_or(0, |path| path.capacity())
                     + item.kind.capacity()
                     + item.state.capacity()
             })

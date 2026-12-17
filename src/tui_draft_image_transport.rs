@@ -72,7 +72,7 @@ pub(crate) async fn upload(
     };
     Ok(UiAttachment {
         id: attachment.id,
-        path: attachment.path,
+        path: None,
         kind: attachment.kind.as_str().into(),
         state: "ready".into(),
         position: None,

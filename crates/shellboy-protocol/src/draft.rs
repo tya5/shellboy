@@ -7,8 +7,14 @@ pub const MARKER: &str = "\u{fffc}";
     Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 pub struct UiAttachment {
+    /// For a managed attachment, the ID Core returned for its own upload
+    /// (`draft.image` commit) or saved managed attachment (`message.get` edit
+    /// source); Core resolves the file from it (#718).
     pub id: String,
-    pub path: PathBuf,
+    /// A client-named file (CLI, local terminal). Absent for a managed
+    /// attachment: a client never names Core's managed file by path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
     pub kind: String,
     pub state: String,
     /// Byte position of the owned marker. Metadata awaiting marker placement

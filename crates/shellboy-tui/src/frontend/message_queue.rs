@@ -471,7 +471,7 @@ mod tests {
             cursor: 9,
             attachments: vec![UiAttachment {
                 id: "attachment".into(),
-                path: PathBuf::from("/synthetic/file"),
+                path: Some(PathBuf::from("/synthetic/file")),
                 kind: "text".into(),
                 state: "saved".into(),
                 position: Some(3),

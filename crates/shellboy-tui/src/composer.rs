@@ -117,7 +117,11 @@ pub fn display(draft: &DraftSnapshot, language: UiLanguage) -> Display {
         {
             return None;
         }
-        let name = a.path.file_name().unwrap_or_default().to_string_lossy();
+        // A managed attachment has no client path; its chip names its ID.
+        let name = match &a.path {
+            Some(path) => path.file_name().unwrap_or_default().to_string_lossy(),
+            None => a.id.as_str().into(),
+        };
         Some((
             start,
             start + draft::MARKER.len(),

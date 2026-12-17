@@ -461,7 +461,7 @@ mod tests {
                 assert_eq!(std::fs::read(&attachment.path).unwrap(), bytes);
                 draft.attachments.push(UiAttachment {
                     id: attachment.id,
-                    path: attachment.path,
+                    path: None,
                     kind: attachment.kind.as_str().into(),
                     state: "ready".into(),
                     position: Some(draft.text.len()),
@@ -864,7 +864,7 @@ mod tests {
                 revision: 2,
                 attachments: vec![crate::shared::draft::UiAttachment {
                     id: attachment.id.clone(),
-                    path: attachment.path,
+                    path: None,
                     kind: "image".into(),
                     state: "ready".into(),
                     position: None,

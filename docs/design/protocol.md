@@ -1844,7 +1844,8 @@ the provider. See [Control](control.md#per-run-model-request-ceiling-399).
 Managed `attachment.add`, `attachment.list` and native `draft.image` Commit
 results can include `display_path`: ordinary drive-letter spelling for the
 owner's Windows verbatim drive path. It is only a label. Continue to use
-`path` unchanged for filesystem access, drafts, and path-only reattachment.
+`path` unchanged for filesystem access and path-only reattachment; a draft names
+a managed attachment by its `id` instead (#718).
 If `display_path` is absent (including in older saved receipts), display `path`.
 External paths, the canonical owner directory, stored joins, and receipts
 already on disk are unchanged.
@@ -1862,7 +1863,8 @@ no path separators, control characters, `:*?"<>|`, or trailing dot or space).
 Invalid kind/name combinations are refused at `begin`. `append` carries that ID, the zero-based byte `offset`, and
 standard `base64`. Only contiguous, nonempty chunks up to 1 MiB decoded are
 accepted. `commit` names the upload ID and returns an attachment `id` and
-owner-local `path`. A file result includes `kind: file`; absent `kind` means
+owner-local `path`. A draft names the committed attachment by that `id` alone
+(see [Managed draft attachments by ID](#managed-draft-attachments-by-id-718)). A file result includes `kind: file`; absent `kind` means
 `image`, including for an image commit recovered from a receipt. Clients send original bytes,
 without needing access to an owner staging directory.
 
@@ -1901,6 +1903,26 @@ sender-label and send options, not owner provenance. It cannot be combined with
 editing or creating a Thread. A rejected or unconfirmed transfer never falls
 back to a path reference or a text-only send. The client does not retry after an
 unconfirmed submission; the existing operation receipt provides reconciliation.
+
+### Managed draft attachments by ID (#718)
+
+A draft attachment (`draft.save`, `draft.get`, `draft.submit`, and the
+`message.get` edit source) has `id`, `kind`, `state`, `position` and an optional
+`path`. With `path`, it is a file the client names (CLI, local terminal
+`/attach`); Core opens that path as before. Without `path`, `id` names Core's own
+managed file: the `draft.image` commit `id`, or the saved managed attachment ID
+that an edit source returns. Managed attachments are returned without `path`,
+and a client never names Core's managed file by path.
+
+On submit, after the operation's replay check, Core resolves each managed ID in
+one read: a ready upload not yet bound to a request, a bound upload or saved
+managed attachment selected by the target Thread (the submitted or edited
+Thread; a new Thread has none). Everything else is refused before any file is
+read or any row is written: an ID that is not a managed attachment of this
+owner is `invalid_argument`, one that belongs to another Thread is
+`invalid_argument`, and a managed file that retention removed is
+`target_unavailable`. The request fingerprint records `{"managed": id}` for
+such an entry, so a replay with the same IDs replays the saved outcome.
 
 ### Draft save and selected view
 

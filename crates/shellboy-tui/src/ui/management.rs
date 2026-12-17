@@ -1437,7 +1437,7 @@ mod initial_management_screen_tests {
             ui.active_view_mut().draft.insert_attachment(
                 UiAttachment {
                     id: "RAW-ID".into(),
-                    path: PathBuf::from("RAW-PATH"),
+                    path: Some(PathBuf::from("RAW-PATH")),
                     kind: "RAW-KIND".into(),
                     state: "RAW-STATE".into(),
                     position: None,
