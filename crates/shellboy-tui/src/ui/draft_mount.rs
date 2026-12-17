@@ -17,7 +17,6 @@ mod tests {
 
     fn attachment(id: &str, position: Option<usize>) -> UiAttachment {
         UiAttachment {
-            name: None,
             id: id.into(),
             path: Some(format!("/{id}.png").into()),
             kind: "image".into(),

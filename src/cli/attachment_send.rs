@@ -147,10 +147,6 @@ impl Transfer<'_> {
             return Err(invalid_reply());
         };
         Ok(UiAttachment {
-            name: attachment
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
             id: attachment.id,
             path: None,
             kind: attachment.kind.as_str().into(),

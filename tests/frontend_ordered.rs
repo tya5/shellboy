@@ -261,7 +261,6 @@ async fn human_chips_keep_source_positions_through_followups_edit_restore_and_ow
             draft_id: ui.view().draft.draft_id.clone(),
             revision: ui.view().draft.revision,
             attachment: Some(UiAttachment {
-                name: None,
                 id: id.into(),
                 path: Some(path),
                 kind: kind.into(),

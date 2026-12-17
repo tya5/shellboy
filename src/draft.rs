@@ -16,34 +16,6 @@ fn invalid() -> ApiError {
         "Draft attachment positions or source elements are inconsistent; retain the draft and inspect its source",
     )
 }
-/// A saved attachment reference as a draft entry: an external file keeps its
-/// path; a managed file is named by its reference ID and shows its file name.
-pub(crate) fn saved_attachment(
-    id: String,
-    absolute_path: String,
-    managed: bool,
-    kind: String,
-    state: String,
-) -> UiAttachment {
-    let path = std::path::PathBuf::from(absolute_path);
-    let (path, name) = if managed {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        (None, name)
-    } else {
-        (Some(path), None)
-    };
-    UiAttachment {
-        id,
-        path,
-        name,
-        kind,
-        state,
-        position: None,
-    }
-}
-
 pub(crate) fn submission_input(
     draft: &DraftSnapshot,
 ) -> Result<
@@ -196,7 +168,6 @@ mod tests {
     use serde_json::json;
     fn attachment(id: &str, position: Option<usize>) -> UiAttachment {
         UiAttachment {
-            name: None,
             id: id.into(),
             path: Some(format!("/{id}.png").into()),
             kind: "image".into(),
@@ -300,27 +271,5 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn a_saved_managed_reference_shows_its_file_name_and_hides_its_path() {
-        let managed = saved_attachment(
-            "ref".into(),
-            "/data/managed/clipboard.png".into(),
-            true,
-            "image".into(),
-            "active".into(),
-        );
-        assert_eq!(managed.path, None);
-        assert_eq!(managed.name.as_deref(), Some("clipboard.png"));
-        let external = saved_attachment(
-            "ext".into(),
-            "/home/notes.txt".into(),
-            false,
-            "file".into(),
-            "active".into(),
-        );
-        assert_eq!(external.path, Some("/home/notes.txt".into()));
-        assert_eq!(external.name, None);
     }
 }

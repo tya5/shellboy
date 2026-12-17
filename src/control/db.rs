@@ -3715,18 +3715,19 @@ fn message_source(
         ));
     }
     // A managed reference is named by its ID only; Core resolves it on submit (#718).
-    let mut rows = db.prepare_cached("SELECT a.id,a.absolute_path,a.ownership='managed_clipboard',a.input_kind,s.state FROM attachment_ref a LEFT JOIN attachment_selection s ON s.attachment_id=a.id AND s.thread_id=?1 WHERE a.source_node_id=?2 ORDER BY s.selected_order,a.id")
+    let mut rows = db.prepare_cached("SELECT a.id,CASE WHEN a.ownership='external' THEN a.absolute_path END,a.input_kind,s.state FROM attachment_ref a LEFT JOIN attachment_selection s ON s.attachment_id=a.id AND s.thread_id=?1 WHERE a.source_node_id=?2 ORDER BY s.selected_order,a.id")
         .map_err(sql_error)?;
     let attachments = rows
         .query_map(params![thread, message], |r| {
-            Ok(crate::draft::saved_attachment(
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get::<_, Option<String>>(4)?
+            Ok(crate::shared::draft::UiAttachment {
+                id: r.get(0)?,
+                path: r.get::<_, Option<String>>(1)?.map(PathBuf::from),
+                kind: r.get(2)?,
+                state: r
+                    .get::<_, Option<String>>(3)?
                     .unwrap_or_else(|| "excluded".into()),
-            ))
+                position: None,
+            })
         })
         .map_err(sql_error)?
         .collect::<rusqlite::Result<Vec<_>>>()

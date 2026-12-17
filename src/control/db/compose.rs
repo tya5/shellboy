@@ -12,6 +12,7 @@ use crate::{
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::Value;
 use shellboy_protocol::draft::DraftAnchorRefusal;
+use std::path::PathBuf;
 
 pub(super) fn save(
     tx: &Transaction<'_>,
@@ -390,7 +391,7 @@ fn restore_source(
     };
     let payload: Value = serde_json::from_str(&body)
         .map_err(|_| error(ErrorCode::InvalidState, "Saved request is malformed"))?;
-    let attachments=tx.prepare("SELECT id,absolute_path,ownership='managed_clipboard',input_kind FROM attachment_ref WHERE source_node_id=?1 ORDER BY id").map_err(sql_error)?.query_map([node_id],|r|Ok(crate::draft::saved_attachment(r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,"saved source; revalidated on send".into()))).map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
+    let attachments=tx.prepare("SELECT id,CASE WHEN ownership='external' THEN absolute_path END,input_kind FROM attachment_ref WHERE source_node_id=?1 ORDER BY id").map_err(sql_error)?.query_map([node_id],|r|Ok(UiAttachment{id:r.get(0)?,path:r.get::<_,Option<String>>(1)?.map(PathBuf::from),kind:r.get(2)?,state:"saved source; revalidated on send".into(),position:None})).map_err(sql_error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(sql_error)?;
     let (text, attachments) = crate::draft::restore(&payload, attachments, false)?;
     if text.len() as u64 > limit {
         return Err(error(

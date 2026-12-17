@@ -470,7 +470,6 @@ mod tests {
             text: format!("前{}後", crate::draft_editor::MARKER),
             cursor: 9,
             attachments: vec![UiAttachment {
-                name: None,
                 id: "attachment".into(),
                 path: Some(PathBuf::from("/synthetic/file")),
                 kind: "text".into(),
