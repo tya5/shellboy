@@ -431,7 +431,7 @@ fn crash_owner_process_child() {
             .await
             .unwrap();
         tokio::spawn(control.serve(receive));
-        println!("crash-owner-ready");
+        let _ready = child_ready::announce("crash-owner-ready").await;
         std::future::pending::<()>().await;
     });
 }
@@ -484,6 +484,7 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
     let tool = json!({"id":"crash-tool","status":"completed","output":[{"type":"function_call","call_id":"call-crash","name":"shell","arguments":json!({"command":command,"stdin_open":true}).to_string()}]});
     let mut proxy = Proxy::new(Some(tool)).await;
     config(root.path(), &proxy.url);
+    let readiness = child_ready::Readiness::bind().await;
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -492,8 +493,9 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
             "--nocapture",
         ])
         .env("SHELLBOY_CRASH_FIXTURE_ROOT", root.path())
+        .env(child_ready::PORT_ENV, readiness.port())
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .process_group(0)
         .spawn()
@@ -503,7 +505,7 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
         shell_group: None,
         active: true,
     };
-    child_frame(&mut killed.child, "crash-owner-ready".into()).await;
+    readiness.frame("crash-owner-ready").await;
     let directory = root.path().join("data");
     let response = shellboy::ipc::call(
         &directory,
@@ -667,6 +669,8 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
     owner.shutdown().await.unwrap();
 }
 
+#[path = "support/child_ready.rs"]
+mod child_ready;
 #[path = "support/watchdog.rs"]
 pub(crate) mod test_watchdog;
 
@@ -748,19 +752,21 @@ fn shutdown_owner_crash_child() {
             "control-await" | "control-transaction" => {
                 let shutdown=control.shutdown();tokio::pin!(shutdown);
                 assert!(futures_util::poll!(&mut shutdown).is_pending());
-                println!("shutdown-boundary-ready:{phase}");
+                let _ready =
+                    child_ready::announce(&format!("shutdown-boundary-ready:{phase}")).await;
                 std::future::pending::<()>().await;
             },
             "after-control" => { test_watchdog::watchdog("Control shutdown",control.shutdown()).await.unwrap().unwrap(); },
             "owner-await" => {
                 let shutdown=owner.shutdown();tokio::pin!(shutdown);
                 assert!(futures_util::poll!(&mut shutdown).is_pending());
-                println!("shutdown-boundary-ready:{phase}");
+                let _ready =
+                    child_ready::announce(&format!("shutdown-boundary-ready:{phase}")).await;
                 std::future::pending::<()>().await;
             },
             _=>panic!("unknown crash boundary"),
         }
-        println!("shutdown-boundary-ready:{phase}");
+        let _ready = child_ready::announce(&format!("shutdown-boundary-ready:{phase}")).await;
         // Keep the test-only barrier sender alive until the native force-kill.
         let _barrier=barrier;
         std::future::pending::<()>().await;
@@ -834,25 +840,6 @@ fn spawn_shutdown_victim(command: &mut std::process::Command) -> ShutdownVictim 
     }
 }
 
-async fn child_frame(child: &mut std::process::Child, frame: String) {
-    let stdout = child.stdout.take().unwrap();
-    test_watchdog::watchdog(
-        "owned child reaches fixture boundary",
-        tokio::task::spawn_blocking(move || {
-            use std::io::BufRead;
-            assert!(
-                std::io::BufReader::new(stdout)
-                    .lines()
-                    .any(|line| line.unwrap() == frame),
-                "child exited before {frame}"
-            );
-        }),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-}
-
 fn release_contained(victim: &mut ShutdownVictim) {
     std::io::Write::write_all(&mut victim.child.stdin.take().unwrap(), &[1]).unwrap();
 }
@@ -861,7 +848,7 @@ fn release_contained(victim: &mut ShutdownVictim) {
 async fn forced_owner_death_cleans_and_restarts_enabled_service() {
     let root = tempfile::tempdir().unwrap();
     config(root.path(), "http://127.0.0.1:1/v1");
-    let readiness = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let readiness = child_ready::Readiness::bind().await;
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
         .args([
@@ -872,32 +859,16 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
         ])
         .env("SHELLBOY_SHUTDOWN_CRASH_ROOT", root.path())
         .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", "service")
-        .env(
-            "SHELLBOY_SERVICE_READY_PORT",
-            readiness.local_addr().unwrap().port().to_string(),
-        )
+        .env("SHELLBOY_SERVICE_READY_PORT", readiness.port())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null());
     let mut victim = spawn_shutdown_victim(&mut command);
     release_contained(&mut victim);
-    async fn pid(readiness: &TcpListener) -> (u32, tokio::net::TcpStream) {
-        use tokio::io::AsyncBufReadExt;
-        test_watchdog::watchdog("service publishes native PID", async {
-            let (stream, _) = readiness.accept().await.unwrap();
-            let mut reader = tokio::io::BufReader::new(stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).await.unwrap();
-            let pid = line
-                .strip_suffix('\n')
-                .expect("complete PID frame")
-                .trim()
-                .parse()
-                .unwrap();
-            assert!(pid > 1);
-            (pid, reader.into_inner())
-        })
-        .await
-        .unwrap()
+    async fn pid(readiness: &child_ready::Readiness) -> (u32, tokio::net::TcpStream) {
+        let (line, hold) = readiness.line("service publishes native PID").await;
+        let pid = line.trim().parse().unwrap();
+        assert!(pid > 1);
+        (pid, hold)
     }
     let (first, _first_hold) = pid(&readiness).await;
     #[cfg(windows)]
@@ -972,6 +943,7 @@ async fn forced_owner_death_cleans_and_restarts_enabled_service() {
 
 #[tokio::test]
 async fn forced_shutdown_boundaries_preserve_facts_and_recover_without_duplicate_tools() {
+    let readiness = child_ready::Readiness::bind().await;
     for phase in [
         "before-control",
         "control-await",
@@ -992,7 +964,7 @@ async fn forced_shutdown_boundaries_preserve_facts_and_recover_without_duplicate
             .env("SHELLBOY_SHUTDOWN_CRASH_ROOT", root.path())
             .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", phase)
             .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::inherit());
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("SHELLBOY_") {
@@ -1001,14 +973,13 @@ async fn forced_shutdown_boundaries_preserve_facts_and_recover_without_duplicate
         }
         command
             .env("SHELLBOY_SHUTDOWN_CRASH_ROOT", root.path())
-            .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", phase);
+            .env("SHELLBOY_SHUTDOWN_CRASH_PHASE", phase)
+            .env(child_ready::PORT_ENV, readiness.port());
         let mut victim = spawn_shutdown_victim(&mut command);
         release_contained(&mut victim);
-        child_frame(
-            &mut victim.child,
-            format!("shutdown-boundary-ready:{phase}"),
-        )
-        .await;
+        readiness
+            .frame(&format!("shutdown-boundary-ready:{phase}"))
+            .await;
         let before = {
             let db = rusqlite::Connection::open_with_flags(
                 root.path().join("data/shellboy.db"),

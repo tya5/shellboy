@@ -543,7 +543,6 @@ async fn stop_after_reaped_natural_exit_does_not_relabel_the_process_as_stopped(
 #[test]
 #[ignore = "isolated owner-death lifeline fixture child"]
 fn lifeline_owner_fixture() {
-    use std::io::Write;
     let fifo = std::env::var("LIFELINE_FIXTURE_INPUT").expect("isolated fixture input");
     let fifo = fifo.replace('\'', "'\"'\"'");
     let command =
@@ -589,11 +588,8 @@ fn lifeline_owner_fixture() {
             identities.push((pid, group));
             executions.push(execution);
         }
-        println!(
-            "LIFELINES_READY {}",
-            serde_json::to_string(&identities).unwrap()
-        );
-        std::io::stdout().flush().unwrap();
+        let _ready =
+            crate::child_ready::announce(&serde_json::to_string(&identities).unwrap()).await;
         std::future::pending::<()>().await;
         drop(executions);
     });
@@ -603,7 +599,6 @@ fn lifeline_owner_fixture() {
 #[tokio::test]
 async fn owner_pid_and_owner_group_death_close_independent_lifelines() {
     use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
-    use tokio::io::{AsyncBufReadExt, BufReader};
     struct Groups(Vec<i32>);
     impl Drop for Groups {
         fn drop(&mut self) {
@@ -635,7 +630,7 @@ async fn owner_pid_and_owner_group_death_close_independent_lifelines() {
                 "--nocapture",
             ])
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::inherit())
             .kill_on_drop(true)
             .process_group(0)
@@ -646,23 +641,12 @@ async fn owner_pid_and_owner_group_death_close_independent_lifelines() {
                 command.env_remove(key);
             }
         }
+        let readiness = crate::child_ready::Readiness::bind().await;
+        command.env(crate::child_ready::PORT_ENV, readiness.port());
         let mut child = command.spawn().unwrap();
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let identities: Vec<(i32, i32)> =
-            crate::test_watchdog::watchdog("isolated owner publishes two groups", async {
-                loop {
-                    let line = lines
-                        .next_line()
-                        .await
-                        .unwrap()
-                        .expect("fixture exited before ready");
-                    if let Some(json) = line.split_once("LIFELINES_READY ").map(|(_, rest)| rest) {
-                        break serde_json::from_str(json).unwrap();
-                    }
-                }
-            })
-            .await
-            .unwrap();
+        let (json, _ready) = readiness.line("isolated owner publishes two groups").await;
+        let identities: Vec<(i32, i32)> = serde_json::from_str(&json)
+            .unwrap_or_else(|error| panic!("{error}: last line read was {json:?}"));
         assert_eq!(identities.len(), 2);
         assert_ne!(identities[0].1, identities[1].1);
         let owner = child.id().unwrap() as i32;
