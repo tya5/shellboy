@@ -233,7 +233,7 @@ RuntimeOperation mapは既存Controlに残す。別のRegistry classへControl/S
 
 受付済みcallは返信、型付き拒否、接続終了のいずれかで決着する。transportは要求frameをdispatchした後、返信とpeer読取を同時に待ち、peer EOFでcallを終える。このときdrop guardが`disconnected`を取消す。返信senderが失われたcallは`reply_sender_dropped`で返る。作業枠の不足は待ち行列を作らず、即時の`work_admission`拒否で返す。
 
-receipt不要のread-only観測（Database/StatusProjection route）は、operation登録時に`disconnected`の子tokenを作る。この経路のinspection worker待ち、writer laneの観測受付、hold/wait待機はすべてこのtokenを受け取る。caller切断で待機はcallと共に捨てられ、IPC作業枠が戻る。実行中のSQLiteはprogress hookで中断し、待つのは有限の後始末だけとする。このためinspection worker待ちはcallerのtokenを必須とし、tokenなしの観測待ちを作らない。
+receipt不要のread-only観測（Database/StatusProjection route）は、operation登録時に`disconnected`の子tokenを作る。この経路のinspection worker待ち、writer laneの観測受付、hold/wait待機、読取後のcontrol file worker待ちはすべてこのtokenを受け取る。caller切断で待機はcallと共に捨てられ、IPC作業枠が戻る。開始済みのinspection readではSQLiteをprogress hookで中断し、有限の後始末だけを待つ。file worker上で開始済みの有限な投影は、worker側で完了して枠を返す。このためinspection worker待ちはcallerのtokenを必須とし、tokenなしの観測待ちを作らない。
 
 締切、timer、再試行、枠の拡大は決着の手段にしない。callerが残る限り、待機は作業完了の返信か型付き拒否で終わる。受付済みmutationとFinish分類のruntime観測（IndexStatus、attempt未指定のAgentTurnWait pull）は、observer切断で取消さない（R3-3、pullのreceipt）。これらは有限のread、又はそれぞれの待機期限で終わる。
 

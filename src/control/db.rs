@@ -628,16 +628,28 @@ impl Store {
             } else {
                 "external"
             });
+            let interrupted = cancel.clone();
             return inspection_work(&cancel, move || {
                 let mut db = open_inspection(&path)?;
-                let raw =
-                    observer.observe_inspection(&mut db, &kind, queued_at, requester, |db| {
-                        let tx = db.transaction().map_err(sql_error)?;
-                        let raw = crate::compaction::preview::read_tx(&tx, &thread, &args, &config)
-                            .map_err(StorageError::into_api_error)?;
-                        tx.commit().map_err(sql_error)?;
-                        Ok::<_, ApiError>(raw)
-                    })?;
+                let raw = observer
+                    .observe_inspection_with_cancel(
+                        &mut db,
+                        &kind,
+                        queued_at,
+                        requester,
+                        Some(interrupted),
+                        |db| {
+                            let tx = db.transaction().map_err(sql_error)?;
+                            #[cfg(test)]
+                            crate::storage::INSPECTION_SNAPSHOT_STARTED.set(true);
+                            let raw =
+                                crate::compaction::preview::read_tx(&tx, &thread, &args, &config)
+                                    .map_err(StorageError::into_api_error)?;
+                            tx.commit().map_err(sql_error)?;
+                            Ok(raw)
+                        },
+                    )
+                    .map_err(StorageError::into_api_error)?;
                 drop(db);
                 MutationResult::value(crate::compaction::preview::prepare(raw))
             })
@@ -656,21 +668,40 @@ impl Store {
             } else {
                 "external"
             });
+            let interrupted = cancel.clone();
             let page = inspection_work(&cancel, move || {
                 let mut db = open_inspection(&path)?;
-                observer.observe_inspection(&mut db, &kind, queued_at, requester, |db| {
-                    let tx = db.transaction().map_err(sql_error)?;
-                    let page = crate::attachments::list_tx(&tx, &list_args)?;
-                    tx.commit().map_err(sql_error)?;
-                    Ok::<_, ApiError>(page)
-                })
+                observer
+                    .observe_inspection_with_cancel(
+                        &mut db,
+                        &kind,
+                        queued_at,
+                        requester,
+                        Some(interrupted),
+                        |db| {
+                            let tx = db.transaction().map_err(sql_error)?;
+                            #[cfg(test)]
+                            crate::storage::INSPECTION_SNAPSHOT_STARTED.set(true);
+                            let page = crate::attachments::list_tx(&tx, &list_args)?;
+                            tx.commit().map_err(sql_error)?;
+                            Ok(page)
+                        },
+                    )
+                    .map_err(StorageError::into_api_error)
             })
             .await??;
             let next_cursor = page.next_cursor;
-            let items = self
-                .instructions
-                .file_work(move || Ok(crate::attachments::observe_page(&page.items)))
-                .await?;
+            // The file worker finishes this finite projection on its own; the
+            // call stops waiting for it when the caller leaves.
+            let items = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    return Err(StorageError::ObservationCancelled.into_api_error());
+                }
+                items = self
+                    .instructions
+                    .file_work(move || Ok(crate::attachments::observe_page(&page.items))) => items?,
+            };
             return MutationResult::value(crate::protocol::Page { items, next_cursor });
         }
         if matches!(request.command, Command::ThreadActive(_)) {
@@ -7493,8 +7524,9 @@ pub(super) async fn inspect_read_only<T: Send + 'static>(
     .await?
 }
 
-/// The caller's cancellation drops a queued read with the call; a running
-/// read finishes and releases its worker.
+/// The caller's cancellation drops a queued read with the call. A read that a
+/// worker has started is interrupted through `observe_inspection_with_cancel`
+/// by its closure, then joined through SQLite cleanup.
 async fn inspection_work<T: Send + 'static>(
     cancel: &tokio_util::sync::CancellationToken,
     work: impl FnOnce() -> T + Send + 'static,
@@ -8098,6 +8130,107 @@ mod inspection_isolation_tests {
             "still queued after disconnect: {pending:?}"
         );
         drop(workers);
+        drop(dispatch);
+        dispatcher.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    /// #714: once a worker has started compact.preview or attachment.list,
+    /// the caller leaving interrupts SQLite through the progress hook; and
+    /// attachment.list stops waiting for a busy file worker with the call.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn disconnected_caller_interrupts_started_reads_and_file_work() {
+        use crate::{
+            ipc::Invocation,
+            protocol::{Command, Request},
+            storage::InspectionProgressProbe,
+            test_watchdog::watchdog,
+        };
+        let (_root, owner, control) = crate::tui_attached_fixture::unbound_fixture("en").await;
+        control.start().await.unwrap();
+        let (dispatch, receive) = tokio::sync::mpsc::channel(4);
+        let dispatcher = tokio::spawn(control.clone().serve(receive));
+        let compact = || {
+            Command::CompactPreview(Box::new(
+                serde_json::from_value(serde_json::json!({"thread_id":"thread"})).unwrap(),
+            ))
+        };
+        let attachments = || {
+            Command::AttachmentList(
+                serde_json::from_value(serde_json::json!({"thread_id":"thread"})).unwrap(),
+            )
+        };
+        let call = |command| {
+            let work = Arc::new(tokio::sync::Semaphore::new(1));
+            let (reply, settled) = tokio::sync::oneshot::channel();
+            let disconnected = tokio_util::sync::CancellationToken::new();
+            let invocation = Invocation {
+                request: Request::new(owner.operation_epoch.mint(), command),
+                reply,
+                disconnected: disconnected.clone(),
+                admission: work.clone().try_acquire_owned().unwrap(),
+            };
+            (invocation, settled, disconnected, work)
+        };
+        let cancelled = "Storage observation cancelled";
+        let mut failures = Vec::new();
+        for (kind, command) in [
+            ("CompactPreview", compact()),
+            ("AttachmentList", attachments()),
+        ] {
+            let (entered, in_sqlite) = tokio::sync::oneshot::channel();
+            let (release, held) = std::sync::mpsc::channel();
+            let (interrupted, acknowledged) = tokio::sync::oneshot::channel();
+            *owner.db.inspection_progress_probe().lock().unwrap() = Some(InspectionProgressProbe {
+                kind,
+                entered: Some(entered),
+                release: held,
+                interrupted: Some(interrupted),
+            });
+            let (invocation, settled, disconnected, work) = call(command);
+            dispatch.send(invocation).await.unwrap();
+            watchdog(kind, in_sqlite).await.unwrap().unwrap();
+            disconnected.cancel();
+            release.send(()).unwrap();
+            if watchdog(kind, acknowledged).await.unwrap().is_err() {
+                failures.push(format!("{kind}: running SQLite was not interrupted"));
+            }
+            let error = watchdog(kind, settled).await.unwrap().unwrap().error;
+            if error.as_ref().map(|error| error.message.as_str()) != Some(cancelled) {
+                failures.push(format!("{kind}: settled with {error:?}"));
+            }
+            drop(watchdog(kind, work.acquire_owned()).await.unwrap().unwrap());
+        }
+        let (files, file_wait) = control.store.instructions.file_work_queued_for_test();
+        let capacity = u32::try_from(files.available_permits()).unwrap();
+        let held = watchdog("hold every file worker", files.acquire_many_owned(capacity))
+            .await
+            .unwrap()
+            .unwrap();
+        let (invocation, settled, disconnected, work) = call(attachments());
+        dispatch.send(invocation).await.unwrap();
+        watchdog("attachment.list waits for a file worker", file_wait)
+            .await
+            .unwrap()
+            .unwrap();
+        disconnected.cancel();
+        let error = watchdog("attachment.list file wait", settled)
+            .await
+            .unwrap()
+            .unwrap()
+            .error;
+        if error.as_ref().map(|error| error.message.as_str()) != Some(cancelled) {
+            failures.push(format!("AttachmentList file wait: settled with {error:?}"));
+        }
+        drop(
+            watchdog("file wait permit", work.acquire_owned())
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        assert!(failures.is_empty(), "{failures:#?}");
+        drop(held);
         drop(dispatch);
         dispatcher.await.unwrap();
         control.shutdown().await.unwrap();
