@@ -463,7 +463,7 @@ fn commands_on_new_draft_preserve_configuration_and_resolve_paths_without_io() {
     enter(&mut ui);
     assert_eq!(
         ui.view().draft.attachments[0].path,
-        cwd().join("missing file.txt")
+        Some(cwd().join("missing file.txt"))
     );
     assert_eq!(ui.view().draft.text, "\u{fffc}");
     assert_eq!(ui.view().draft.attachments[0].position, Some(0));
@@ -486,7 +486,7 @@ fn clipboard_result_is_bound_to_draft_revision_and_does_not_follow_switch() {
         revision,
         attachment: Some(UiAttachment {
             id: "img".into(),
-            path: cwd().join("fixture.png"),
+            path: Some(cwd().join("fixture.png")),
             kind: "image".into(),
             state: "ready".into(),
             position: None,
@@ -502,7 +502,7 @@ fn clipboard_result_is_bound_to_draft_revision_and_does_not_follow_switch() {
         revision,
         attachment: Some(UiAttachment {
             id: "late".into(),
-            path: cwd().join("late.png"),
+            path: Some(cwd().join("late.png")),
             kind: "image".into(),
             state: "ready".into(),
             position: None,
@@ -3551,7 +3551,7 @@ fn editing_while_accepting_uses_next_inputs_own_byte_budget_and_preserves_frozen
         revision: ui.view().draft.revision,
         attachment: Some(UiAttachment {
             id: "image".into(),
-            path: cwd().join("image.png"),
+            path: Some(cwd().join("image.png")),
             kind: "image".into(),
             state: "ready".into(),
             position: None,
@@ -3604,7 +3604,7 @@ fn slash_rejection_restores_the_complete_input_without_relying_on_status_text() 
             revision: ui.view().draft.revision,
             attachment: Some(UiAttachment {
                 id: "attachment".into(),
-                path: cwd().join("not-read.png"),
+                path: Some(cwd().join("not-read.png")),
                 kind: "image".into(),
                 state: "ready".into(),
                 position: None,
@@ -3674,7 +3674,7 @@ fn late_slash_failure_preserves_new_text_and_clipboard_and_targets_its_own_view(
         revision: cleared.revision,
         attachment: Some(UiAttachment {
             id: "new-image".into(),
-            path: cwd().join("not-read.png"),
+            path: Some(cwd().join("not-read.png")),
             kind: "image".into(),
             state: "ready".into(),
             position: None,

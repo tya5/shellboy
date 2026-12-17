@@ -975,7 +975,7 @@ impl Control {
             thread,
             node,
             content,
-            files,
+            files.into_iter().map(Into::into).collect(),
             args,
             db::DraftSendOptions::default(),
         )
@@ -988,7 +988,7 @@ impl Control {
         thread: String,
         node: String,
         content: crate::attachments::DraftContent,
-        files: Vec<crate::attachments::AttachmentInput>,
+        files: Vec<crate::attachments::DraftFile>,
         args: ThreadCreateArgs,
         options: db::DraftSendOptions,
     ) -> Result<Value, ApiError> {
@@ -997,7 +997,7 @@ impl Control {
         let control = self.clone();
         let outcome=tokio::spawn(async move{
             let _guard=control.admit(true)?;
-            let references:Vec<Value>=files.iter().map(|file|json!({"path":file.path,"kind":file.kind})).collect();
+            let references:Vec<Value>=files.iter().map(crate::attachments::DraftFile::identity).collect();
             let mut intent=json!({"kind":"edit_request","thread_id":thread,"node_id":node,"text":content.text,"files":references,"args":args,"deliver":options.deliver,"selection_revision":options.expected_selection_revision,"expected_source_message":options.expected_source_message,"submission":options.submission});
             content.fingerprint_positions(&mut intent);
             let reservation=control.store.reserve_internal(operation_id.clone(),intent).await?;
@@ -1013,6 +1013,7 @@ impl Control {
                 let check=thread.clone();
                 let active=control.store.database.call(move|db|{use rusqlite::OptionalExtension;db.query_row("SELECT id FROM run WHERE thread_id=?1 AND state IN ('live','stopping')",[check],|r|r.get::<_,String>(0)).optional().map_err(Into::into)}).await.map_err(storage_error)?;
                 if let Some(run)=active{return Err(ApiError::new(ErrorCode::InvalidState,"A Run is active; stop it or wait until it finishes before editing").details(json!({"run_id":run})));}
+                let files=control.attachments.resolve_draft_files(Some(&thread),files).await?;
                 let target=thread.clone();let inherited_cwd=control.store.database.call(move|db|{use rusqlite::OptionalExtension;Ok(db.query_row("SELECT cwd FROM thread WHERE id=?1 AND deleted_at IS NULL",[target],|r|r.get::<_,String>(0)).optional()?)}).await.map_err(storage_error)?.ok_or_else(||ApiError::new(ErrorCode::ThreadNotFound,"Edited Thread was not found or was deleted"))?;
                 let base=PathBuf::from(inherited_cwd);let cwd=args.cwd.as_ref().map(PathBuf::from).map(|path|if path.is_absolute(){path}else{base.join(path)}).unwrap_or(base);
                 let file_limit=control.store.config.limits.attachment_file_bytes;let request_limit=control.store.config.limits.attachment_request_bytes;
@@ -1113,7 +1114,7 @@ impl Control {
             args,
             thread_id,
             content,
-            files,
+            files.into_iter().map(Into::into).collect(),
             db::DraftSendOptions::default(),
         )
         .await
@@ -1125,7 +1126,7 @@ impl Control {
         args: ThreadCreateArgs,
         thread_id: Option<String>,
         content: crate::attachments::DraftContent,
-        files: Vec<crate::attachments::AttachmentInput>,
+        files: Vec<crate::attachments::DraftFile>,
         options: db::DraftSendOptions,
     ) -> Result<Value, ApiError> {
         content.validate(files.len())?;
@@ -1152,7 +1153,7 @@ impl Control {
         args: ThreadCreateArgs,
         thread_id: Option<String>,
         content: crate::attachments::DraftContent,
-        files: Vec<crate::attachments::AttachmentInput>,
+        files: Vec<crate::attachments::DraftFile>,
         options: db::DraftSendOptions,
     ) -> Result<Value, ApiError> {
         let prepared = self
@@ -1168,7 +1169,7 @@ impl Control {
         args: ThreadCreateArgs,
         thread_id: Option<String>,
         content: crate::attachments::DraftContent,
-        files: Vec<crate::attachments::AttachmentInput>,
+        files: Vec<crate::attachments::DraftFile>,
         mut options: db::DraftSendOptions,
     ) -> Result<DraftSendPreparation, ApiError> {
         if self.stop.is_cancelled() {
@@ -1194,6 +1195,11 @@ impl Control {
                 .prepare_draft_submission(&operation_id, thread_id.as_deref(), submission, None)
                 .await?;
         }
+        // After the replay check: a retried submit replays rather than re-resolving.
+        let files = self
+            .attachments
+            .resolve_draft_files(thread_id.as_deref(), files)
+            .await?;
         let files = if let Some(thread) = &thread_id {
             let (plan, basis) = self
                 .attachments

@@ -4,6 +4,8 @@ use crate::protocol::ValidateArgument;
 pub mod clipboard;
 mod draft;
 mod draft_image;
+mod managed_draft;
+pub use managed_draft::DraftFile;
 mod registration;
 mod selection;
 use crate::runtime_pin::PinLease;

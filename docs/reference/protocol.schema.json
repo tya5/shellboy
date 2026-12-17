@@ -21400,13 +21400,18 @@
     "UiAttachment": {
       "properties": {
         "id": {
+          "description": "For a managed attachment, the ID Core returned for its own upload\n(`draft.image` commit) or saved managed attachment (`message.get` edit\nsource); Core resolves the file from it (#718).",
           "type": "string"
         },
         "kind": {
           "type": "string"
         },
         "path": {
-          "type": "string"
+          "description": "A client-named file (CLI, local terminal). Absent for a managed\nattachment: a client never names Core's managed file by path.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "position": {
           "description": "Byte position of the owned marker. Metadata awaiting marker placement\nuses explicit null; a sendable draft must contain a concrete position.",
@@ -21423,7 +21428,6 @@
       },
       "required": [
         "id",
-        "path",
         "kind",
         "state"
       ],

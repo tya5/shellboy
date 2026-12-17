@@ -544,7 +544,7 @@ fn failed_submissions_restore_only_an_unchanged_composer_including_attachment_me
             attachment: Some(UiAttachment {
                 id: "attachment".into(),
                 kind: "file".into(),
-                path: "/synthetic".into(),
+                path: Some("/synthetic".into()),
                 state: "ready".into(),
                 position: Some(8),
             }),

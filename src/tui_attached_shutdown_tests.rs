@@ -406,7 +406,7 @@ async fn send_preparation_failure_keeps_newer_input_and_the_original_snapshot() 
     ui.insert(shellboy_tui::draft_editor::MARKER, false);
     ui.view_mut().draft.attachments.push(UiAttachment {
         id: "invalid-kind".into(),
-        path: root.path().join("not-opened"),
+        path: Some(root.path().join("not-opened")),
         kind: "invalid".into(),
         state: "ready".into(),
         position: Some(attachment_position),

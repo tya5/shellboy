@@ -222,7 +222,7 @@ mod tests {
         ui.insert("\nnew draft\n".repeat(6).as_str(), true);
         ui.view_mut().draft.attachments.push(UiAttachment {
             id: "local".into(),
-            path: "kept-external-file".into(),
+            path: Some("kept-external-file".into()),
             kind: "file".into(),
             state: "ready".into(),
             position: None,
@@ -306,7 +306,7 @@ mod language_tests {
         draft.cursor = draft.text.len();
         draft.attachments.push(UiAttachment {
             id: "attachment-id".into(),
-            path: "picture.png".into(),
+            path: Some("picture.png".into()),
             kind: "image".into(),
             state: "ready".into(),
             position: Some(position),
@@ -370,7 +370,7 @@ mod language_tests {
                     }],
                     attachments: vec![UiAttachment {
                         id: "raw-id".into(),
-                        path: "原文·👩‍💻.png".into(),
+                        path: Some("原文·👩‍💻.png".into()),
                         kind: "image".into(),
                         state: "raw-state".into(),
                         position: Some(2 + raw.len()),

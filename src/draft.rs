@@ -21,7 +21,7 @@ pub(crate) fn submission_input(
 ) -> Result<
     (
         crate::attachments::DraftContent,
-        Vec<crate::attachments::AttachmentInput>,
+        Vec<crate::attachments::DraftFile>,
     ),
     ApiError,
 > {
@@ -33,9 +33,18 @@ pub(crate) fn submission_input(
                 crate::protocol::AttachmentKind::parse(&attachment.kind).ok_or_else(|| {
                     ApiError::new(ErrorCode::InvalidArgument, "Unknown draft attachment kind")
                 })?;
-            Ok(crate::attachments::AttachmentInput {
-                path: attachment.path,
-                kind,
+            // Without a path the ID names Core's managed file (#718).
+            Ok(match attachment.path {
+                Some(path) => {
+                    crate::attachments::DraftFile::Path(crate::attachments::AttachmentInput {
+                        path,
+                        kind,
+                    })
+                }
+                None => crate::attachments::DraftFile::Managed {
+                    id: attachment.id,
+                    kind,
+                },
             })
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
@@ -160,7 +169,7 @@ mod tests {
     fn attachment(id: &str, position: Option<usize>) -> UiAttachment {
         UiAttachment {
             id: id.into(),
-            path: format!("/{id}.png").into(),
+            path: Some(format!("/{id}.png").into()),
             kind: "image".into(),
             state: "active".into(),
             position,
