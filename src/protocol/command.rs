@@ -162,6 +162,8 @@ impl CommandPolicy for Command {
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
+            | Self::AgentTurnStart(_)
+            | Self::AgentBackgroundReport(_)
             | Self::AgentTurnFinish(_) => CommandRoute::Runtime,
         }
     }
@@ -175,6 +177,8 @@ impl CommandPolicy for Command {
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
+            | Self::AgentTurnStart(_)
+            | Self::AgentBackgroundReport(_)
             | Self::AgentTurnFinish(_) => false,
             Self::DraftImage(args) => matches!(args.action, super::DraftImageAction::Commit { .. }),
             _ => !self.is_read_only(),
@@ -195,6 +199,8 @@ impl CommandPolicy for Command {
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
+            | Self::AgentTurnStart(_)
+            | Self::AgentBackgroundReport(_)
             | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
@@ -330,6 +336,8 @@ impl CommandPolicy for Command {
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
+            | Self::AgentTurnStart(_)
+            | Self::AgentBackgroundReport(_)
             | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => true,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => false,
@@ -464,6 +472,8 @@ impl CommandPolicy for Command {
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
+            | Self::AgentTurnStart(_)
+            | Self::AgentBackgroundReport(_)
             | Self::AgentTurnFinish(_) => false,
             Self::LayerList(_) | Self::LayerGet(_) | Self::LayerRead(_) => false,
             Self::LayerAdd(_) | Self::LayerUpdate(_) | Self::LayerRemove(_) => true,

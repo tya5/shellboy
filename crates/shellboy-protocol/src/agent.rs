@@ -123,6 +123,25 @@ pub struct FinishArgs {
     pub usage: Option<AttemptUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_selection: Option<ReportedSelection>,
+    /// The agent still has background work that can start a cycle of its own
+    /// after this Turn (#713). Core keeps the Run live while this is true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background_pending: bool,
+}
+
+/// A change of the agent's pending background work between Turns (#713).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackgroundReportArgs {
+    pub handler: HandlerKey,
+    pub pending: bool,
+}
+
+/// The agent started a cycle on its own; ask Core for a Turn in the live Run (#713).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TurnStartArgs {
+    pub handler: HandlerKey,
 }
 
 /// Last values reported by the agent for this attempt, not the requested values.

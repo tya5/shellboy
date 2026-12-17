@@ -129,6 +129,8 @@ fn operation_result_schemas(
     opaque!("agent.turn.wait");
     opaque!("agent.turn.append");
     opaque!("agent.turn.finish");
+    opaque!("agent.turn.start");
+    opaque!("agent.background.report");
     opaque!("agent.check.finish");
     result!("agent.process.issue", shellboy_protocol::origin::Origin);
     opaque!("agent.process.retire");

@@ -762,6 +762,8 @@ If a disabled one-shot's time has passed, `schedule enable --schedule ID`
 returns `invalid_state` and leaves it disabled. Add a new schedule for a future
 time instead of retrying enable.
 
+In an external agent Thread, a Claude Code ScheduleWakeup or cron job does not survive the end of your Turn; use `shellboy schedule` instead.
+
 The scheduler (cron, 定期実行, スケジュール) belongs to the Thread. It runs shell commands without starting a model
 Turn. `schedule add` and `schedule set --schedule ID --description TEXT` take an optional description. To wake the owning Thread only when there is work, use a command such as:
 

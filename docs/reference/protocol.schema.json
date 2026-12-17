@@ -1147,6 +1147,23 @@
       ],
       "type": "object"
     },
+    "BackgroundReportArgs": {
+      "additionalProperties": false,
+      "description": "A change of the agent's pending background work between Turns (#713).",
+      "properties": {
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        },
+        "pending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "handler",
+        "pending"
+      ],
+      "type": "object"
+    },
     "BranchItem": {
       "properties": {
         "branch_kind": {
@@ -1494,6 +1511,38 @@
             },
             "command": {
               "const": "agent.turn.finish",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/TurnStartArgs"
+            },
+            "command": {
+              "const": "agent.turn.start",
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "args"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/BackgroundReportArgs"
+            },
+            "command": {
+              "const": "agent.background.report",
               "type": "string"
             }
           },
@@ -6065,6 +6114,10 @@
       "properties": {
         "attempt_id": {
           "type": "string"
+        },
+        "background_pending": {
+          "description": "The agent still has background work that can start a cycle of its own\nafter this Turn (#713). Core keeps the Run live while this is true.",
+          "type": "boolean"
         },
         "failure_reason": {
           "anyOf": [
@@ -12989,6 +13042,64 @@
             },
             "command": {
               "const": "agent.turn.finish",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/TurnStartArgs"
+            },
+            "command": {
+              "const": "agent.turn.start",
+              "type": "string"
+            },
+            "operation_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "origin": true,
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "args",
+            "command",
+            "operation_id",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "args": {
+              "$ref": "#/definitions/BackgroundReportArgs"
+            },
+            "command": {
+              "const": "agent.background.report",
               "type": "string"
             },
             "operation_id": {
@@ -21133,6 +21244,19 @@
       ],
       "type": "object"
     },
+    "TurnStartArgs": {
+      "additionalProperties": false,
+      "description": "The agent started a cycle on its own; ask Core for a Turn in the live Run (#713).",
+      "properties": {
+        "handler": {
+          "$ref": "#/definitions/HandlerKey"
+        }
+      },
+      "required": [
+        "handler"
+      ],
+      "type": "object"
+    },
     "TurnState": {
       "enum": [
         "preparing",
@@ -22880,6 +23004,7 @@
   },
   "opaque_result_note": "A true operation schema means the result is opaque JSON, not yet represented by a stable Rust result record.",
   "operation_results": {
+    "agent.background.report": true,
     "agent.check.finish": true,
     "agent.process.issue": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -22918,6 +23043,7 @@
     "agent.process.retire": true,
     "agent.turn.append": true,
     "agent.turn.finish": true,
+    "agent.turn.start": true,
     "agent.turn.wait": true,
     "artifact.add": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",

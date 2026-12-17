@@ -3096,6 +3096,8 @@ impl OperationId {
             | Command::ConnectionTest(_)
             | Command::AgentTurnWait(_)
             | Command::AgentTurnAppend(_)
+            | Command::AgentTurnStart(_)
+            | Command::AgentBackgroundReport(_)
             | Command::AgentTurnFinish(_)
             | Command::AgentCheckFinish(_)
             | Command::AgentProcessIssue(_)

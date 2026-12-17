@@ -905,6 +905,8 @@ async fn next_with_clients(
     let committed_wakes = wakes.clone();
     let clock = control.change_clock.clone();
     let wait_wakes = control.waits.keyed.clone();
+    // An agent's reported background work keeps the Run live like an owned shell (#713).
+    let agent_background = control.agent_background_pending(&thread_id).await;
     let result = control.store.database.call(move|db|{
         let tx=db.transaction()?;
         let mut keys = Vec::new();
@@ -941,7 +943,7 @@ async fn next_with_clients(
         if turn.is_none()&&(!events.is_empty()||attachment_count>0){turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);}
         if turn.is_none() {
             let owned:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE owner_run_id=?1 AND state IN ('starting','running','stopping'))",[&run],|r|r.get(0))?;
-            if owned{return Ok(Next::Idle);}
+            if owned || agent_background {return Ok(Next::Idle);}
             // During shutdown, waiting Revisit messages are handed off at the next start.
             if shutting_down.load(std::sync::atomic::Ordering::SeqCst) && super::revisit::has_pending(&tx,&thread)? { return Ok(Next::Done); }
             turn=super::revisit::release_tx(&tx,&thread,&run,&now())?;
@@ -1318,6 +1320,8 @@ async fn try_stop_without_driver(control: &Arc<Control>, run_id: &str) -> Result
 }
 
 async fn drain_and_stop(control: &Arc<Control>, run_id: &str, thread: &str) {
+    // Stopping a Run stops its shells; an agent's background work ends the same way (#713).
+    control.stop_agent_background(thread).await;
     if let Err(error) = try_drain_and_stop(control, run_id, Some(thread), None).await {
         control.record_stop_settlement_failure(run_id, error).await;
     }
