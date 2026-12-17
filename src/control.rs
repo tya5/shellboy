@@ -1384,22 +1384,45 @@ impl Control {
         match origin {
             None => Ok(None),
             Some(origin) => {
-                let issued = self.origins.lock().await;
-                if !issued.get(&origin.token).is_some_and(|entry| {
-                    entry.origin == *origin
-                        && entry
-                            .owner
-                            .as_ref()
-                            .is_none_or(|owner| owner.is_current(self))
-                }) || origin.instance_id != self.store.instance_id
-                {
-                    Err(ApiError::new(
+                let refused = || {
+                    ApiError::new(
                         ErrorCode::InvalidArgument,
                         "Origin was not issued by this owner instance",
-                    ))
-                } else {
-                    Ok(Some(origin.clone()))
+                    )
+                };
+                let owned = {
+                    let issued = self.origins.lock().await;
+                    let Some(entry) = issued.get(&origin.token).filter(|entry| {
+                        entry.origin == *origin
+                            && entry
+                                .owner
+                                .as_ref()
+                                .is_none_or(|owner| owner.is_current(self))
+                    }) else {
+                        return Err(refused());
+                    };
+                    entry.owner.is_some()
+                };
+                if origin.instance_id != self.store.instance_id {
+                    return Err(refused());
                 }
+                // An agent process origin is owned by the Thread's slot while its Run is live (#713).
+                if owned {
+                    let run = origin.run_id.clone();
+                    let live = db::read_only(&self.store.database, "AgentOriginRun", move |db| {
+                        Ok(db
+                            .query_row("SELECT state='live' FROM run WHERE id=?1", [run], |row| {
+                                row.get::<_, bool>(0)
+                            })
+                            .optional()?
+                            .unwrap_or(false))
+                    })
+                    .await?;
+                    if !live {
+                        return Err(refused());
+                    }
+                }
+                Ok(Some(origin.clone()))
             }
         }
     }

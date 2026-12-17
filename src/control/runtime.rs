@@ -930,7 +930,7 @@ impl Control {
                         "Handler IPC requires a handler origin",
                     ));
                 }
-                self.update_agent_turn(
+                self.finish_agent_turn(
                     args.handler,
                     &args.attempt_id,
                     driver::delegated::TurnCall::Finish(
@@ -940,8 +940,29 @@ impl Control {
                         args.failure_reason,
                         args.reported_selection,
                     ),
+                    args.background_pending,
                 )
                 .await
+            }
+            Command::AgentTurnStart(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.start_agent_turn(args.handler, request.operation_id)
+                    .await
+            }
+            Command::AgentBackgroundReport(args) => {
+                if caller.is_some() {
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidArgument,
+                        "Handler IPC requires a handler origin",
+                    ));
+                }
+                self.report_agent_background(args.handler, args.pending)
+                    .await
             }
             Command::AgentProcessIssue(args) => {
                 if caller.is_some() {

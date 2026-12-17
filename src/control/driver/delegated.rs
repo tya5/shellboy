@@ -604,7 +604,9 @@ pub(super) async fn drive(
         json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})
     }).collect::<Vec<_>>();
     let prepared = Arc::new(prepared);
-    let grant = json!({"kind":"turn","attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
+    // A Turn the handler opened for the agent's own cycle carries no prompt (#713).
+    let trigger = control.agent_turn_trigger(&slot, &snapshot.turn).await;
+    let grant = json!({"kind":"turn","trigger":trigger,"attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
     let admitted_grant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lane = TurnLane {
         attempt: attempt.clone(),

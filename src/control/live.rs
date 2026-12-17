@@ -163,6 +163,15 @@ impl LiveRegistry {
         Some(slot)
     }
 
+    /// Wake an active driver to decide again; a Thread without one has no Run to keep.
+    pub(super) async fn nudge_driver(&self, thread: &str) {
+        if let Some(slot) = self.drivers.lock().await.get(thread)
+            && slot.driver_active.load(Ordering::Acquire)
+        {
+            slot.nudge.notify_one();
+        }
+    }
+
     /// Keep absent/replacement driver publication fenced through the short DB commit.
     pub(super) async fn admit_turn_interrupt(
         &self,

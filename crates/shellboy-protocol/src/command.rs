@@ -18,6 +18,10 @@ pub enum Command {
     AgentTurnAppend(crate::agent::AppendArgs),
     #[serde(rename = "agent.turn.finish")]
     AgentTurnFinish(crate::agent::FinishArgs),
+    #[serde(rename = "agent.turn.start")]
+    AgentTurnStart(crate::agent::TurnStartArgs),
+    #[serde(rename = "agent.background.report")]
+    AgentBackgroundReport(crate::agent::BackgroundReportArgs),
     #[serde(rename = "agent.check.finish")]
     AgentCheckFinish(crate::agent::CheckFinishArgs),
     #[serde(rename = "agent.process.issue")]
@@ -304,6 +308,8 @@ impl Command {
             Self::AgentProcessRetire(_) => "agent.process.retire",
             Self::AgentTurnAppend(_) => "agent.turn.append",
             Self::AgentTurnFinish(_) => "agent.turn.finish",
+            Self::AgentTurnStart(_) => "agent.turn.start",
+            Self::AgentBackgroundReport(_) => "agent.background.report",
             Self::ThreadList(_) => "thread.list",
             Self::ThreadActive(_) => "thread.active",
             Self::ThreadGet(_) => "thread.get",
@@ -437,6 +443,8 @@ impl Command {
             | Self::AgentProcessIssue(_)
             | Self::AgentProcessRetire(_)
             | Self::AgentTurnAppend(_)
+            | Self::AgentTurnStart(_)
+            | Self::AgentBackgroundReport(_)
             | Self::AgentTurnFinish(_) => false,
             Self::ThreadPrune(args) => args.dry_run,
             Self::TurnInterrupt(_) | Self::ShellBackground(_) => false,

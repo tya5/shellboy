@@ -1809,6 +1809,8 @@ impl Validate for Command {
                 validate_agent_attempt(&a.handler, &a.attempt_id)?;
                 validate_agent_launch_id(&a.launch_id)
             }
+            Self::AgentTurnStart(a) => validate_handler(&a.handler),
+            Self::AgentBackgroundReport(a) => validate_handler(&a.handler),
             Self::AgentProcessRetire(a) => {
                 validate_handler(&a.handler)?;
                 validate_agent_launch_id(&a.launch_id)
