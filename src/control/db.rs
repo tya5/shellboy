@@ -2758,7 +2758,7 @@ impl Store {
             crate::compaction::a_state::scope_tx(tx, &id, profile, model)
                 .map_err(StorageError::into_api_error)?;
         }
-        let committed_revision: i64 = tx.query_row("UPDATE thread SET cwd=?2,profile_id=?3,backend_session=CASE WHEN profile_id<>?3 OR ?9 THEN NULL ELSE backend_session END,model_id=?4,effort=?5,detail_revision=detail_revision+(profile_id IS NOT ?3 OR model_id IS NOT ?4 OR effort IS NOT ?5),revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1 RETURNING profile_revision",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title,args.agent_session_reset], |row| row.get(0)).map_err(sql_error)?;
+        let committed_revision: i64 = tx.query_row("UPDATE thread SET cwd=?2,profile_id=?3,backend_session=CASE WHEN profile_id<>?3 OR ?9 THEN NULL ELSE backend_session END,model_id=?4,effort=?5,detail_revision=detail_revision+(cwd IS NOT ?2 OR profile_id IS NOT ?3 OR model_id IS NOT ?4 OR effort IS NOT ?5),revision=revision+1,profile_revision=profile_revision+1,reasoning_epoch=reasoning_epoch+?6,updated_at=?7,title=COALESCE(?8,title) WHERE id=?1 RETURNING profile_revision",params![id,cwd.to_string_lossy(),profile,model,effort,i64::from(changed),now,title,args.agent_session_reset], |row| row.get(0)).map_err(sql_error)?;
         if let Some(path) = &args.agents {
             self.set_agents_tx(tx, &id, path, caller, now)?;
         }

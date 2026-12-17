@@ -3025,9 +3025,13 @@ base_url="http://127.0.0.1:1"
         };
         let agents = root.path().join("custom.md");
         std::fs::write(&agents, "test instructions").unwrap();
+        let work = root.path().join("work");
+        std::fs::create_dir(&work).unwrap();
         let mut baseline = rpc(&control, list()).await;
         for (field, value, changed) in [
             ("title", json!("summary only"), false),
+            ("cwd", json!(work), true),
+            ("cwd", json!(work), false),
             ("connection", json!("second"), true),
             ("model", json!("another-model"), true),
             ("effort", json!("high"), true),

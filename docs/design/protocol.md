@@ -1072,7 +1072,7 @@ keeps one mark per key, so a newer hint replaces any older image. Other publishe
 stay hint-only. No DB reads run in `events.wait` or under the clock lock.
 
 `ThreadSummary.detail_revision` is a saved, per-Thread monotonic revision for
-Thread-only settings: connection, model, effort, agents path, and the five
+Thread-only settings: working folder (cwd), connection, model, effort, agents path, and the five
 compaction/output overrides (`auto_compact_at`, `auto_compact_target_percent`,
 `summary_max_chars`, `max_tokens`, `spill`). It advances on actual changes to
 those saved settings, not on summary-only edits or no-op writes. The exact-ID
