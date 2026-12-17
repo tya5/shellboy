@@ -709,7 +709,7 @@ pub(super) async fn drive(
                         Ok(grant.clone())
                     }
                 }
-                TurnCall::Append(Update::Session { session: update }) => {
+                TurnCall::Append(Update::Session { session: update, capabilities }) => {
                     if cancel.is_cancelled() {
                         Ok(cancellation())
                     } else if steps.is_none() || session_reported {
@@ -729,6 +729,7 @@ pub(super) async fn drive(
                                         match adoption::append_agent_session(control, snapshot, &attempt, session.saved.clone(), write).await {
                                             Ok(true) => {
                                                 session_reported = true;
+                                                control.record_agent_capabilities(&slot, &attempt, capabilities).await;
                                                 Ok(json!({"kind":"accepted"}))
                                             }
                                             Ok(false) => Ok(cancellation()),

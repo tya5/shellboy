@@ -21434,6 +21434,10 @@
         {
           "additionalProperties": false,
           "properties": {
+            "capabilities": {
+              "$ref": "#/definitions/Capabilities",
+              "description": "What the new process's own handshake declared (#721)."
+            },
             "kind": {
               "const": "session",
               "type": "string"
@@ -21444,7 +21448,8 @@
           },
           "required": [
             "kind",
-            "session"
+            "session",
+            "capabilities"
           ],
           "type": "object"
         },

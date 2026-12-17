@@ -1759,7 +1759,7 @@ impl Validate for Command {
             },
             Self::AgentTurnAppend(a) => {
                 validate_agent_attempt(&a.handler, &a.attempt_id)?;
-                if let shellboy_protocol::agent::Update::Session { session } = &a.update
+                if let shellboy_protocol::agent::Update::Session { session, .. } = &a.update
                     && (session.id().is_empty() || session.id().len() > 8192)
                 {
                     return Err(invalid("backend session ID must contain 1 to 8192 bytes"));

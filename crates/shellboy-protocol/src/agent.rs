@@ -53,6 +53,8 @@ pub struct AppendArgs {
 pub enum Update {
     Session {
         session: SessionUpdate,
+        /// What the new process's own handshake declared (#721).
+        capabilities: Capabilities,
     },
     Text {
         delta: String,
