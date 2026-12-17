@@ -169,11 +169,18 @@ pub enum AgentFailureReason {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AttemptUsage {
+    /// Total input tokens, including the cached (cache-read) and
+    /// cache-creation tokens below; not the uncached remainder.
     pub input_tokens: Option<u64>,
+    /// Output tokens, including `reasoning_tokens`.
     pub output_tokens: Option<u64>,
+    /// Input tokens read from a prompt cache; a part of `input_tokens`.
     pub cached_tokens: Option<u64>,
+    /// Input tokens written to a prompt cache; a part of `input_tokens`.
     pub cache_creation_tokens: Option<u64>,
+    /// Reasoning tokens; a part of `output_tokens`.
     pub reasoning_tokens: Option<u64>,
+    /// The total the agent reported. Core does not compute or repair it.
     pub total_tokens: Option<u64>,
 }
 

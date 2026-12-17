@@ -1074,6 +1074,7 @@
       "description": "Reported counters for this attempt only, never cumulative session totals.",
       "properties": {
         "cache_creation_tokens": {
+          "description": "Input tokens written to a prompt cache; a part of `input_tokens`.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1082,6 +1083,7 @@
           ]
         },
         "cached_tokens": {
+          "description": "Input tokens read from a prompt cache; a part of `input_tokens`.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1090,6 +1092,7 @@
           ]
         },
         "input_tokens": {
+          "description": "Total input tokens, including the cached (cache-read) and\ncache-creation tokens below; not the uncached remainder.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1098,6 +1101,7 @@
           ]
         },
         "output_tokens": {
+          "description": "Output tokens, including `reasoning_tokens`.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1106,6 +1110,7 @@
           ]
         },
         "reasoning_tokens": {
+          "description": "Reasoning tokens; a part of `output_tokens`.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1114,6 +1119,7 @@
           ]
         },
         "total_tokens": {
+          "description": "The total the agent reported. Core does not compute or repair it.",
           "format": "uint64",
           "minimum": 0,
           "type": [
