@@ -2145,11 +2145,13 @@ impl Control {
         if driver::stop_without_driver(self, &slot.run_id).await {
             self.notify_thread_changed(&thread_id, false);
         }
-        // A finished Run can release receipts (submitted-draft copies) and
-        // the raw output of its shells to retention.
+        // A finished Run can release receipts (submitted-draft copies and its
+        // operation receipts) and the raw output of its shells to retention.
+        // This is also the next natural trigger after a failed receipt pass.
         let signals = self.store.database.signals();
         signals.mark_all(&[
             crate::maintenance::Work::Drafts,
+            crate::maintenance::Work::Receipts,
             crate::maintenance::Work::Raw,
         ]);
         signals.run_ended(&slot.run_id);
@@ -2425,6 +2427,85 @@ mod failure_tests {
             .await
             .unwrap();
         assert_eq!(states, ("stopped".into(), "stopped".into()));
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_receipt_collection_runs_again_when_the_next_run_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:1/v1'\n").unwrap();
+        let owner = DataOwner::start(
+            Some(config),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let emitted = owner.diagnostics.observe_emitted();
+        let control = Control::new(&owner, root.path().into());
+        owner.db.call(|db| {
+            db.execute_batch(concat!(
+                "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');",
+                "INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');",
+                "INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at) VALUES('old:expired','old','null','hash','completed','2000-01-01');",
+            ))?;
+            Ok(())
+        }).await.unwrap();
+        let expired = || {
+            owner.db.call(|db| {
+                Ok(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM operation_receipt WHERE operation_id='old:expired')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )?)
+            })
+        };
+        let full = rusqlite::ffi::SQLITE_FULL;
+        owner
+            .db
+            .inject_sqlite_error_once("control::db::Store::collect_receipts", full);
+        // Startup marks every kind once, so the first receipt pass hits the fault.
+        control.start().await.unwrap();
+        let failure = crate::test_watchdog::watchdog(
+            "scoped receipt collection failure",
+            tokio::task::spawn_blocking(move || {
+                emitted
+                    .iter()
+                    .find(|record| record["event"] == "receipt_sweep_storage_failed")
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+        assert_eq!(failure["sqlite_primary_code"], full);
+        assert!(control.storage_failure.get().is_none());
+        assert!(expired().await.unwrap());
+
+        let slot = control
+            .live
+            .register_live_run_driver(&control.store.database, "t", &control.stop)
+            .await
+            .unwrap()
+            .unwrap();
+        owner
+            .db
+            .call(|db| {
+                db.execute("UPDATE run SET state='stopped' WHERE id='r'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        control.retire_driver("t".into(), slot).await;
+        crate::test_watchdog::watchdog("receipts collected after the Run ended", async {
+            while expired().await.unwrap() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     }
 
