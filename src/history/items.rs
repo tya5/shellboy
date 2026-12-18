@@ -86,6 +86,10 @@ pub fn project(
             .pointer("/attachment_operation/origin")
             .and_then(Value::as_str)
             != Some("legacy_unknown");
+    // Native calls take display facts from their execution links; only a delegated
+    // step's saved calls carry them on the item (#729).
+    let delegated = kind == "assistant_response"
+        && payload.get("delegated_step").and_then(Value::as_bool) == Some(true);
     let mut result = Vec::new();
     while let Some(Task::Value(value, path)) = tasks.pop() {
         let key = identity(node, &path);
@@ -143,6 +147,7 @@ pub fn project(
                         execution_ids,
                         descriptor,
                         detail_availability,
+                        display: delegated.then(|| call_display(value)).flatten(),
                     }
                 } else {
                     HistoryItem::ToolResult {
@@ -236,6 +241,22 @@ pub fn project(
     result
 }
 
+/// A delegated call's display facts from its saved arguments, through the display
+/// outline's one extraction owner and the native row bounds. Absent, never guessed,
+/// when the arguments do not parse or name none of the facts.
+fn call_display(value: &Value) -> Option<shellboy_protocol::history_reply::ToolCallDisplay> {
+    let arguments = value.get("arguments").and_then(Value::as_str)?;
+    let arguments = shellboy_protocol::history_display::fields::parse_envelope(arguments)?;
+    let facts = crate::display_outline::argument_facts(&arguments);
+    let display = shellboy_protocol::history_reply::ToolCallDisplay {
+        description: crate::tool_description::label(facts.description),
+        argument_excerpt: facts
+            .main
+            .map(|main| crate::history::command_excerpt(main).0),
+    };
+    (display.description.is_some() || display.argument_excerpt.is_some()).then_some(display)
+}
+
 /// Only the two adopted saved structural fields qualify; no body traversal.
 fn tool_descriptor(value: &Value, call: bool) -> shellboy_protocol::history_reply::ToolDescriptor {
     use shellboy_protocol::history_reply::ToolDescriptor;
@@ -280,8 +301,19 @@ pub fn projection_bytes(items: &[HistoryItem]) -> usize {
         .iter()
         .map(|item| match item {
             HistoryItem::Text { text, .. } | HistoryItem::ReasoningText { text, .. } => text.len(),
-            HistoryItem::ToolCall { descriptor, .. }
-            | HistoryItem::ToolResult { descriptor, .. } => {
+            HistoryItem::ToolCall {
+                descriptor,
+                display,
+                ..
+            } => {
+                descriptor.call_id.as_ref().map_or(0, String::len)
+                    + descriptor.name.as_ref().map_or(0, String::len)
+                    + display.as_ref().map_or(0, |display| {
+                        display.description.as_ref().map_or(0, String::len)
+                            + display.argument_excerpt.as_ref().map_or(0, String::len)
+                    })
+            }
+            HistoryItem::ToolResult { descriptor, .. } => {
                 descriptor.call_id.as_ref().map_or(0, String::len)
                     + descriptor.name.as_ref().map_or(0, String::len)
             }

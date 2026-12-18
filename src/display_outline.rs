@@ -260,6 +260,31 @@ fn source_ids(payload: &Value, budget: &mut Budget) -> Vec<String> {
         .collect()
 }
 
+/// Arguments that name what a call works on, in precedence order (#729).
+const MAIN_ARGUMENTS: [&str; 5] = ["command", "file_path", "pattern", "url", "query"];
+
+/// The one owner that turns a saved tool envelope (a `function_call`'s parsed
+/// `arguments`, or a tool result envelope) into display facts. The display outline
+/// and the `history.window` tool call item both read these; neither parses again.
+#[derive(Default)]
+pub(crate) struct ArgumentFacts<'a> {
+    pub(crate) command: Option<&'a str>,
+    pub(crate) description: Option<&'a str>,
+    /// The first non-blank of [`MAIN_ARGUMENTS`].
+    pub(crate) main: Option<&'a str>,
+}
+
+pub(crate) fn argument_facts(envelope: &Value) -> ArgumentFacts<'_> {
+    let text = |key: &str| envelope.get(key).and_then(Value::as_str);
+    ArgumentFacts {
+        command: text("command"),
+        description: text("description"),
+        main: MAIN_ARGUMENTS
+            .iter()
+            .find_map(|key| text(key).filter(|value| !value.trim().is_empty())),
+    }
+}
+
 fn tool(
     call: Option<&Value>,
     envelope: Option<&Value>,
@@ -268,13 +293,15 @@ fn tool(
     budget: &mut Budget,
 ) -> Tool {
     let get = |key| envelope.and_then(|value| value.get(key));
-    let mut text = |key, size| {
-        detail_text(get(key), size)
+    let facts = envelope.map(argument_facts).unwrap_or_default();
+    let mut text = |value: Option<&str>, size| {
+        value
+            .map(|value| bounded_plain(value, size))
             .filter(|value| budget.admit(value.text.len() + size_of::<Text>()))
     };
-    let command = text("command", 512);
-    let description = text("description", 256);
-    let status = text("status", 128);
+    let command = text(facts.command, 512);
+    let description = text(facts.description, 256);
+    let status = text(get("status").and_then(Value::as_str), 128);
     Tool {
         call_id: exact(
             call.and_then(|call| call.get("call_id"))
