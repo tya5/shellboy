@@ -2,8 +2,8 @@
 use super::*;
 use crate::model::http::AgentGeneration;
 use shellboy_protocol::agent::{
-    AgentFailureReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection, SessionUpdate,
-    Update,
+    AgentFailureReason, AgentStopReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection,
+    SessionUpdate, Update,
 };
 use std::{collections::BTreeMap, sync::OnceLock};
 use tokio::sync::oneshot;
@@ -102,19 +102,35 @@ fn finish_digest(
 }
 
 fn reported_failure(reason: Option<AgentFailureReason>) -> ApiError {
-    let message = match reason {
-        Some(AgentFailureReason::NotSignedIn) => "The agent is not signed in.",
+    let message: String = match reason {
+        Some(AgentFailureReason::NotSignedIn) => "The agent is not signed in.".into(),
         Some(AgentFailureReason::SelectionRefused) => {
-            "The agent did not accept the selected model or effort."
+            "The agent did not accept the selected model or effort.".into()
         }
         Some(AgentFailureReason::SessionResumeFailed) => {
-            "The agent could not load the saved session. No new session was started."
+            "The agent could not load the saved session. No new session was started.".into()
         }
-        Some(AgentFailureReason::AgentExited) => "The agent exited before finishing the Turn.",
-        Some(AgentFailureReason::Refused) => "The agent refused the request.",
-        None => "Agent reported an unsuccessful Turn",
+        Some(AgentFailureReason::AgentExited) => {
+            "The agent exited before finishing the Turn.".into()
+        }
+        Some(AgentFailureReason::Refused) => "The agent refused the request.".into(),
+        Some(AgentFailureReason::InputUnsupported) => {
+            "The agent cannot accept this Turn's input.".into()
+        }
+        Some(AgentFailureReason::AgentStopped { stop_reason }) => match stop_reason {
+            AgentStopReason::MaxTokens => "The agent stopped at its output token limit.",
+            AgentStopReason::MaxTurnRequests => {
+                "The agent stopped at its limit of requests for one Turn."
+            }
+            AgentStopReason::Refusal => "The agent refused to continue the Turn.",
+        }
+        .into(),
+        Some(AgentFailureReason::AgentError { code }) => {
+            format!("The agent returned an error (code {code}).")
+        }
+        None => "Agent reported an unsuccessful Turn".into(),
     };
-    let error = invalid(message);
+    let error = invalid(&message);
     match reason {
         Some(reason) => error.details(json!({"agent_failure_reason":reason})),
         None => error,

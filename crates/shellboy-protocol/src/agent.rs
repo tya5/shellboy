@@ -170,13 +170,32 @@ pub struct ReportedSelection {
 
 /// A classified agent failure; handlers omit this when they cannot classify it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentFailureReason {
     NotSignedIn,
     SelectionRefused,
     SessionResumeFailed,
     AgentExited,
     Refused,
+    /// The handler cannot give the granted input to this agent.
+    InputUnsupported,
+    /// The agent ended the prompt with a stop reason that is not a completion.
+    AgentStopped {
+        stop_reason: AgentStopReason,
+    },
+    /// The agent answered the prompt with a JSON-RPC error. Only its code is kept.
+    AgentError {
+        code: i64,
+    },
+}
+
+/// The agent's own reason for ending a prompt unfinished.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStopReason {
+    MaxTokens,
+    MaxTurnRequests,
+    Refusal,
 }
 
 /// Reported counters for this attempt only, never cumulative session totals.

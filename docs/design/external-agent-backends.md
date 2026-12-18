@@ -69,6 +69,10 @@ This table specifies transitions, not a second durable state machine. `preparing
 | Prior owner left active work | Owner restarts | Existing startup interruption recovery (Core); no live claim inherited | Invalidate old owner authority, keep committed facts and session reference, and leave handlers inert until use. Never resubmit an uncertain old prompt or treat an old PID as owned. Use ordinary shell cleanup and startup interruption recovery before ordinary next-use admission. Do not add a durable claim marker, a per-Thread fail-closed lock, a separate termination receipt, or an explicit recovery action. |
 | Fenced, terminal, or different owner/Thread | Late append, stale finish, repeated finish | Unchanged (Core) | Refuse stale work; an exact already-committed completion can be observed without re-applying it. No second answer or next Turn. |
 
+### Failure reasons (#620, #726)
+
+A failed finish may carry one typed `failure_reason` that the handler takes from a typed source, never from vendor text: `not_signed_in`, `selection_refused`, `session_resume_failed`, `agent_exited`, `refused`, `input_unsupported` (the handler cannot give the granted input to the agent), `agent_stopped` with the agent's `stop_reason` (`max_tokens`, `max_turn_requests` or `refusal`), or `agent_error` with the JSON-RPC error `code` of the agent's prompt reply. Core saves it with the Turn's recovery reason and writes the message itself; one value has one message. A handler that cannot classify a failure omits the field, and the Turn shows the generic message. Core neither retries by reason nor reads reasons out of agent text.
+
 ## Config shape and validation
 
 ```toml
