@@ -562,18 +562,19 @@ pub(super) async fn drive(
                 "SELECT EXISTS(SELECT 1 FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND (n.turn_id<>?2 OR n.kind='summary'))",
                 params![thread, turn], |row| row.get(0),
             )?;
-            let mut query = db.prepare("SELECT n.payload_json FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND n.kind IN ('user','event','attachment') ORDER BY p.ordinal")?;
+            // Which saved nodes are this Turn's input; their model items come
+            // from the same replay projection the native request sends (#725).
+            let mut query = db.prepare("SELECT n.id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND n.kind IN ('user','event','attachment') ORDER BY p.ordinal")?;
             let mut rows = query.query(params![thread, turn])?;
-            let mut input = Vec::new();
+            let mut nodes = Vec::new();
             let mut bytes = 0usize;
             while let Some(row) = rows.next()? {
-                let raw = row.get_ref(0)?.as_str().map_err(|_| invalid("Agent input is not text"))?;
-                // Bound assembly before parsing or growing the input vector.
-                bytes = bytes.saturating_add((raw.len() + 1).max(std::mem::size_of::<Value>()));
+                let id: String = row.get(0)?;
+                bytes = bytes.saturating_add(id.len() + std::mem::size_of::<String>());
                 if bytes > crate::protocol::MAX_FRAME_BYTES {
                     return Err(ApiError::new(ErrorCode::InputLimit, "Agent Turn input exceeds the assembly limit").into());
                 }
-                input.push(serde_json::from_str::<Value>(raw).map_err(|_| invalid("Agent input is not JSON"))?);
+                nodes.push(id);
             }
             let mut steps = db.prepare("SELECT n.id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal")?;
             let mut rows = steps.query(params![thread, turn])?;
@@ -586,13 +587,21 @@ pub(super) async fn drive(
                 }
                 settled.push(id);
             }
-            Ok((session, history, input, settled))
+            Ok((session, history, nodes, settled))
         }).await
     };
-    let (session, history, mut input, settled) = match loaded {
-        Ok(input) => input,
-        Err(error) => return fail_turn(control, snapshot, error).await,
-    };
+    let (session, history, mut input, settled) =
+        match loaded.and_then(|(session, history, nodes, settled)| {
+            let input = snapshot
+                .input
+                .as_ref()
+                .and_then(|replay| replay.node_items(&nodes))
+                .ok_or_else(|| invalid("Agent Turn input is not in the prepared replay"))?;
+            Ok((session, history, input, settled))
+        }) {
+            Ok(loaded) => loaded,
+            Err(error) => return fail_turn(control, snapshot, error).await,
+        };
     let session = SessionGrant::new(session, history, &snapshot.thread, connection, &generation);
     let instructions = match super::request::agent_instructions(
         &snapshot.agents,

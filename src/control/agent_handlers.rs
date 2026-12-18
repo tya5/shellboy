@@ -2210,6 +2210,271 @@ mod tests {
             });
     }
 
+    /// #725 handler: scripted by the newest user text of each grant.
+    #[test]
+    fn grant_settle_child() {
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, SessionUpdate, Update};
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let key = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let diagnostic = data.join("grant-settle-child-panic.txt");
+        std::panic::set_hook(Box::new(move |failure| {
+            let _ = std::fs::write(&diagnostic, failure.to_string());
+        }));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let invoke = |command| crate::ipc::call(&data, command, None, None);
+                loop {
+                    let pulled = invoke(Command::AgentTurnWait(WaitArgs {
+                        handler: key.clone(),
+                        attempt_id: None,
+                    }))
+                    .await
+                    .unwrap();
+                    let grant = pulled
+                        .result
+                        .unwrap_or_else(|| panic!("{:?}", pulled.error));
+                    assert_eq!(grant["kind"], "turn");
+                    let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                    let input = grant["input"].as_array().unwrap();
+                    // Every granted item is model input; History notices are not (#725).
+                    assert!(
+                        input
+                            .iter()
+                            .all(|item| item.get("role").is_some() || item.get("type").is_some()),
+                        "{input:?}"
+                    );
+                    let text = input
+                        .iter()
+                        .rev()
+                        .filter(|item| item["role"] == "user")
+                        .find_map(|item| item.pointer("/content/0/text").and_then(Value::as_str))
+                        .unwrap()
+                        .to_owned();
+                    let append = |update| {
+                        invoke(Command::AgentTurnAppend(AppendArgs {
+                            handler: key.clone(),
+                            attempt_id: attempt_id.clone(),
+                            update,
+                        }))
+                    };
+                    let session = match &grant["session"]["mode"] {
+                        mode if mode == "continue" => SessionUpdate::Loaded {
+                            id: grant["session"]["id"].as_str().unwrap().into(),
+                        },
+                        mode if mode == "fresh" => SessionUpdate::Fresh {
+                            id: "settle-session".into(),
+                        },
+                        mode => panic!("unexpected session mode {mode}"),
+                    };
+                    let opened = append(Update::Session {
+                        session,
+                        capabilities: shellboy_protocol::agent::SessionCapabilities {
+                            load_session: true,
+                        },
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        opened
+                            .result
+                            .unwrap_or_else(|| panic!("{:?}", opened.error))["kind"],
+                        "accepted"
+                    );
+                    let outcome = match text.as_str() {
+                        "fail after a fresh session" if grant["session"]["mode"] == "fresh" => {
+                            Outcome::Failed
+                        }
+                        _ => Outcome::Completed,
+                    };
+                    if outcome == Outcome::Completed {
+                        let answered = append(Update::Text {
+                            delta: format!("answer to {text}"),
+                        })
+                        .await
+                        .unwrap();
+                        assert_eq!(answered.result.unwrap()["kind"], "accepted");
+                    }
+                    let finished = invoke(Command::AgentTurnFinish(FinishArgs {
+                        background_pending: false,
+                        reported_selection: None,
+                        failure_reason: None,
+                        handler: key.clone(),
+                        attempt_id,
+                        outcome,
+                        usage: None,
+                    }))
+                    .await
+                    .unwrap();
+                    assert_eq!(
+                        finished
+                            .result
+                            .unwrap_or_else(|| panic!("{:?}", finished.error))["kind"],
+                        "reported"
+                    );
+                }
+            });
+    }
+
+    async fn grant_settle_owner(
+        root: &std::path::Path,
+    ) -> (
+        DataOwner,
+        Arc<Control>,
+        crate::ipc::LocalServer,
+        tokio::task::JoinHandle<()>,
+        PathBuf,
+        String,
+    ) {
+        let config = root.join("config.toml");
+        let data = root.join("data");
+        let argv = [
+            std::env::current_exe()
+                .unwrap()
+                .into_os_string()
+                .into_string()
+                .unwrap(),
+            "--exact".into(),
+            "control::agent_handlers::tests::grant_settle_child".into(),
+        ];
+        std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+        let owner = DataOwner::start(Some(config), Some(data.clone()), root.into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, root.into());
+        let (rpc, receive) = tokio::sync::mpsc::channel(8);
+        let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        let dispatch = tokio::spawn(control.clone().serve(receive));
+        control.start().await.unwrap();
+        let created = crate::ipc::call(
+            &data,
+            Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None,
+                connection: None,
+                cwd: None,
+                model: None,
+                effort: None,
+                parent_thread_id: None,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let thread = created
+            .result
+            .unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        (owner, control, server, dispatch, data, thread)
+    }
+
+    async fn grant_settle_send(data: &std::path::Path, thread: &str, text: &str) -> Value {
+        let sent = crate::ipc::call(
+            data,
+            Command::MessageSend(crate::protocol::MessageSendArgs {
+                max_model_requests: None,
+                resume_recovery: false,
+                human: true,
+                sender_label: None,
+                deliver: crate::protocol::Deliver::Next,
+                thread_id: Some(thread.into()),
+                text: text.into(),
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        sent.result.unwrap_or_else(|| panic!("{:?}", sent.error))
+    }
+
+    async fn grant_settle_run_end(data: &std::path::Path, run: &str) -> Value {
+        let waited = crate::ipc::call(
+            data,
+            Command::Wait(crate::protocol::WaitArgs {
+                conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.into() }],
+                timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
+                settlement_cursor: None,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let waited = waited
+            .result
+            .unwrap_or_else(|| panic!("{:?}", waited.error));
+        assert!(
+            !std::fs::exists(data.join("grant-settle-child-panic.txt")).unwrap(),
+            "{}",
+            std::fs::read_to_string(data.join("grant-settle-child-panic.txt")).unwrap_or_default()
+        );
+        waited
+    }
+
+    #[tokio::test]
+    async fn a_retried_delegated_turn_is_not_granted_its_session_notice() {
+        crate::test_watchdog::watchdog("retried delegated Turn", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "fail after a fresh session").await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "recovery_wait"
+            );
+            // The fresh session's History notice now belongs to this Turn.
+            assert_eq!(
+                saved_session(&owner, &thread, "fixture").await.1,
+                vec![json!(["fresh", "no_saved"])]
+            );
+            let retried = crate::ipc::call(
+                &data,
+                Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.clone())),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(retried.ok, "{:?}", retried.error);
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            let turn = crate::ipc::call(
+                &data,
+                Command::TurnGet(crate::protocol::TurnTarget {
+                    turn_id: sent["turn_id"].as_str().unwrap().into(),
+                }),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                turn.result.unwrap_or_else(|| panic!("{:?}", turn.error))["state"],
+                "completed"
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn native_handler_adopts_an_ordinary_turn() {
         crate::test_watchdog::watchdog("native delegated Turn", async {

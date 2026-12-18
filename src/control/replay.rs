@@ -497,6 +497,19 @@ impl ReplayLease {
     pub fn materialize(&self) -> Vec<Value> {
         self.items().cloned().collect()
     }
+    /// Converted items of the named saved nodes, in this lease's path order.
+    /// `None` when a named node is not part of the lease.
+    pub(crate) fn node_items(&self, nodes: &[String]) -> Option<Vec<Value>> {
+        let mut wanted: std::collections::HashSet<&str> =
+            nodes.iter().map(String::as_str).collect();
+        let mut items = Vec::new();
+        for frame in &self.0.frames {
+            if wanted.remove(frame.stamp.id.as_str()) {
+                items.extend(frame.items.iter().cloned());
+            }
+        }
+        wanted.is_empty().then_some(items)
+    }
 }
 struct Entry {
     context: Context,
