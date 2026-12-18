@@ -1174,7 +1174,8 @@ duty remain recorded as human.
 
 For applicable received messages, replay and request inspection derive one developer
 preamble from the exact body's admission receipt in its creation Thread. It comes
-immediately before the body and is not stored as a separate history node. It reports
+immediately before the body and is not stored as a separate history node. An external
+agent Thread receives the same preamble in its Turn input. It reports
 sender kind, the saved model `Sender Thread` ID when available, an unverified label
 when supplied by a non-human sender, and the reply command or original `Reply to`
 message ID when applicable. IDs and labels are escaped so they cannot add lines.
