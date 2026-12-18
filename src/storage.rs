@@ -4398,6 +4398,56 @@ mod lane_budget_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn budget_hit_does_not_hide_a_failed_cleanup_rollback() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperation};
+        crate::test_watchdog::watchdog("background unit with denied cleanup", async {
+            let root = tempfile::tempdir().unwrap();
+            let db = open(&root).await;
+            let (started_tx, started_rx) = oneshot::channel();
+            let (go_tx, go_rx) = sync_mpsc::channel::<()>();
+            let background = {
+                let db = db.clone();
+                tokio::spawn(async move {
+                    db.call_background(move |conn| {
+                        conn.execute_batch("BEGIN; INSERT INTO marker VALUES(1);")?;
+                        conn.authorizer(Some(|context: AuthContext<'_>| {
+                            if matches!(
+                                context.action,
+                                AuthAction::Transaction {
+                                    operation: TransactionOperation::Rollback
+                                }
+                            ) {
+                                Authorization::Deny
+                            } else {
+                                Authorization::Allow
+                            }
+                        }))?;
+                        let _ = started_tx.send(());
+                        go_rx.recv().unwrap();
+                        // The budget interrupts this read; the unit swallows it.
+                        let swallowed = conn.query_row(ENDLESS, [], |r| r.get::<_, i64>(0));
+                        assert!(swallowed.is_err());
+                        Ok(())
+                    })
+                    .await
+                })
+            };
+            started_rx.await.unwrap();
+            let foreground = db.try_call(|_| Ok(())).unwrap();
+            go_tx.send(()).unwrap();
+            let result = background.await.unwrap();
+            assert!(
+                matches!(result, Err(StorageError::CleanupRollback(_))),
+                "a failed cleanup must not be reported as a deferral"
+            );
+            drop(foreground);
+            assert!(db.shutdown().await.is_err());
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn foreground_waits_for_at_most_one_background_unit_and_nothing_commits_after_the_hit() {
         crate::test_watchdog::watchdog("foreground behind heavy background", async {
             let root = tempfile::tempdir().unwrap();
