@@ -44,6 +44,9 @@ pub(crate) fn held_hint(reason: Option<&str>) -> &'static str {
         Some("run_completion") => {
             "Wait for the target Run to finish; the message is already saved."
         }
+        Some(super::revisit::AGENT_TURN) => {
+            "The agent's current Turn keeps its prompt; this saved message starts the next Turn."
+        }
         Some("recovery_wait") => {
             "Inspect the parked Turn with shellboy turn get --turn ID before deciding how to resume."
         }
