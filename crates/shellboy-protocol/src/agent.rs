@@ -72,6 +72,12 @@ pub enum Update {
         call_id: String,
         output: String,
     },
+    /// The handler gave these held messages to the agent's running prompt
+    /// (#730). A send-order prefix of the Thread's held messages, by message
+    /// ID; Core then joins them to this Turn.
+    Input {
+        message_ids: Vec<String>,
+    },
 }
 
 /// Only the facts a Turn handler's own ACP `initialize` gives for the process
@@ -84,6 +90,10 @@ pub struct SessionCapabilities {
     /// ACP `agentCapabilities.loadSession`: the agent can load this session
     /// again after its process ends.
     pub load_session: bool,
+    /// The handler can give a message to this session's running prompt (#730).
+    /// Absent means it cannot: messages wait for the next Turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mid_turn_input: bool,
 }
 
 /// The handler's observation of how it opened the granted session.
@@ -299,5 +309,4 @@ pub struct Capabilities {
     /// Selectable model IDs for this connection, in handler preference order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
-    pub mid_turn_input: bool,
 }

@@ -207,6 +207,32 @@ pub(crate) struct SelectedAppend {
     predecessor_node_id: Option<String>,
 }
 
+impl SelectedAppend {
+    /// The cut one existing node takes when it is appended at the selected
+    /// tail next; its image is published only for that exact node.
+    pub(crate) fn next(tx: &Transaction<'_>, thread_id: &str) -> Result<Self, StorageError> {
+        let (cursor, revision): (Option<String>, i64) = tx.query_row(
+            "SELECT cursor_node_id,selection_revision FROM thread WHERE id=?1 AND deleted_at IS NULL",
+            [thread_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let tail: Option<i64> = tx.query_row(
+            "SELECT MAX(ordinal) FROM thread_path WHERE thread_id=?1",
+            [thread_id],
+            |row| row.get(0),
+        )?;
+        Ok(Self {
+            base_revision: u64::try_from(revision)
+                .map_err(|_| StorageError::Schema("Negative selection revision".into()))?,
+            ordinal: tail
+                .map_or(Some(0), |ordinal| ordinal.checked_add(1))
+                .and_then(|ordinal| u64::try_from(ordinal).ok())
+                .ok_or_else(|| StorageError::Schema("selected path ordinal overflow".into()))?,
+            predecessor_node_id: cursor,
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn append_node_with_cut(
     tx: &Transaction<'_>,

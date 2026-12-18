@@ -291,6 +291,38 @@ fn failure(message: &'static str) -> ApiError {
     ApiError::new(ErrorCode::InvalidState, message)
 }
 
+/// The Thread's messages held for its agent's next Turn, in send order and
+/// projected as the grant projects input, bounded by one frame (#730).
+async fn held_turn_input(control: &Control, thread: &str) -> Result<Vec<Value>, ApiError> {
+    let thread = thread.to_owned();
+    crate::control::db::read_only(&control.store.database, "AgentHeldInput", move |db| {
+        let epoch: i64 = db.query_row(
+            "SELECT reasoning_epoch FROM thread WHERE id=?1",
+            [&thread],
+            |row| row.get(0),
+        )?;
+        let mut held = db.prepare(
+            "SELECT message_node_id FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state='held' AND hold_reason=?2 ORDER BY created_at,rowid",
+        )?;
+        let mut rows = held.query(rusqlite::params![thread, crate::control::revisit::AGENT_TURN])?;
+        let mut messages = Vec::new();
+        let mut bytes = 0usize;
+        while let Some(row) = rows.next()? {
+            let node: String = row.get(0)?;
+            let input = crate::control::replay::project_message_node(db, &thread, &node, epoch)?;
+            let message = json!({"message_id":node,"input":input});
+            bytes = bytes.saturating_add(message.to_string().len());
+            // Later messages wait for the next wait; order is never skipped.
+            if bytes > crate::protocol::MAX_FRAME_BYTES / 2 && !messages.is_empty() {
+                break;
+            }
+            messages.push(message);
+        }
+        Ok(messages)
+    })
+    .await
+}
+
 pub(super) fn wake(slot: &Slot) -> wait::wakes::Key {
     wait::wakes::Key::AgentHandler(slot.connection.clone(), slot.thread.clone())
 }
@@ -1119,6 +1151,16 @@ impl Control {
         }
     }
 
+    /// Whether the slot's session declared that its running prompt can take
+    /// more input (#730). Only the session's own report counts, never a check.
+    pub(super) async fn agent_session_mid_turn_input(&self, slot: &Slot) -> bool {
+        let entries = self.agent_handlers.entries.lock().await;
+        entries
+            .get(slot)
+            .and_then(|handler| handler.capabilities.as_ref())
+            .is_some_and(|capabilities| capabilities.mid_turn_input)
+    }
+
     /// Whether this Turn was opened for the agent's own cycle (#713).
     pub(super) async fn is_agent_wake_turn(&self, thread: &str, turn: &str) -> bool {
         let entries = self.agent_handlers.entries.lock().await;
@@ -1406,6 +1448,10 @@ impl Control {
                 if let Some(retired) = handler.retired.exact(attempt) {
                     return Ok(retired.observation());
                 }
+                let mid_turn_input = handler
+                    .capabilities
+                    .as_ref()
+                    .is_some_and(|capabilities| capabilities.mid_turn_input);
                 let turn = handler
                     .turns
                     .iter()
@@ -1413,13 +1459,26 @@ impl Control {
                     .ok_or_else(|| failure("Agent Turn was not granted to this handler"))?;
                 let cancel = turn.cancel.clone();
                 let sender = turn.commands.clone();
+                let thread = turn.scope[0].clone();
+                let admitted = turn.admitted.load(std::sync::atomic::Ordering::Acquire);
                 drop(entries);
-                return tokio::select! {
+                // A session that can steer sees the Thread's held messages in
+                // send order; nothing is claimed until its ack joins them (#730).
+                if mid_turn_input && admitted && !cancel.is_cancelled() {
+                    let messages = held_turn_input(self, &thread).await?;
+                    if !messages.is_empty() {
+                        return Ok(
+                            json!({"kind":"input","attempt_id":attempt,"messages":messages}),
+                        );
+                    }
+                }
+                tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => Ok(json!({"kind":"cancelled","attempt_id":attempt})),
-                    _ = sender.closed() => Ok(json!({"kind":"retired","attempt_id":attempt})),
-                    _ = tokio::time::sleep_until(deadline) => Ok(json!({"kind":"timeout","attempt_id":attempt})),
-                };
+                    _ = cancel.cancelled() => return Ok(json!({"kind":"cancelled","attempt_id":attempt})),
+                    _ = sender.closed() => return Ok(json!({"kind":"retired","attempt_id":attempt})),
+                    _ = tokio::time::sleep_until(deadline) => return Ok(json!({"kind":"timeout","attempt_id":attempt})),
+                    _ = subscription.notify.notified(), if mid_turn_input => continue,
+                }
             }
             if let Some(replay) = handler.retired.pull(&pull) {
                 return Ok(replay);
@@ -1868,6 +1927,7 @@ mod tests {
                                     session,
                                     capabilities: shellboy_protocol::agent::SessionCapabilities {
                                         load_session: false,
+                                        mid_turn_input: false,
                                     },
                                 },
                             }),
@@ -2257,7 +2317,8 @@ mod tests {
                         .rev()
                         .filter(|item| item["role"] == "user")
                         .find_map(|item| item.pointer("/content/0/text").and_then(Value::as_str))
-                        .unwrap()
+                        // A Turn that carries interrupted input may grant no user text.
+                        .unwrap_or_default()
                         .to_owned();
                     let append = |update| {
                         invoke(Command::AgentTurnAppend(AppendArgs {
@@ -2279,6 +2340,8 @@ mod tests {
                         session,
                         capabilities: shellboy_protocol::agent::SessionCapabilities {
                             load_session: true,
+                            // #730 scenarios: only a "steer" session declares mid-turn input.
+                            mid_turn_input: text.starts_with("steer"),
                         },
                     })
                     .await
@@ -2290,7 +2353,131 @@ mod tests {
                         "accepted"
                     );
                     let mut background_pending = false;
+                    let send_held = |body: &'static str| {
+                        let thread = grant["thread_id"].as_str().map(str::to_owned);
+                        async move {
+                            let sent =
+                                invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                                    max_model_requests: None,
+                                    resume_recovery: false,
+                                    human: true,
+                                    sender_label: None,
+                                    deliver: crate::protocol::Deliver::Next,
+                                    thread_id: thread,
+                                    text: body.into(),
+                                }))
+                                .await
+                                .unwrap();
+                            let sent = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error));
+                            assert_eq!(sent["delivery_status"], "held", "{sent}");
+                            sent["message_id"].as_str().unwrap().to_owned()
+                        }
+                    };
+                    let wait_input = || async {
+                        let waited = invoke(Command::AgentTurnWait(WaitArgs {
+                            handler: key.clone(),
+                            attempt_id: Some(attempt_id.clone()),
+                        }))
+                        .await
+                        .unwrap();
+                        waited
+                            .result
+                            .unwrap_or_else(|| panic!("{:?}", waited.error))
+                    };
+                    let ack = |message_ids: Vec<String>| append(Update::Input { message_ids });
                     let outcome = match text.as_str() {
+                        // #730: two messages join the running Turn between its steps.
+                        "steer: join two messages between steps" => {
+                            let first = append(Update::Text {
+                                delta: "first step".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(first.result.unwrap()["kind"], "accepted");
+                            let one = send_held("joined one").await;
+                            let two = send_held("joined two").await;
+                            let input = wait_input().await;
+                            assert_eq!(input["kind"], "input", "{input}");
+                            let listed = input["messages"].as_array().unwrap();
+                            assert_eq!(
+                                listed
+                                    .iter()
+                                    .map(|m| m["message_id"].as_str().unwrap())
+                                    .collect::<Vec<_>>(),
+                                [one.as_str(), two.as_str()]
+                            );
+                            assert!(
+                                listed[0]["input"].to_string().contains("joined one"),
+                                "{input}"
+                            );
+                            // Not a send-order prefix: refused, nothing joins.
+                            let skipped = ack(vec![two.clone()]).await.unwrap();
+                            assert_eq!(
+                                skipped.error.unwrap().code,
+                                crate::protocol::ErrorCode::InvalidArgument
+                            );
+                            let joined = ack(vec![one.clone(), two.clone()]).await.unwrap();
+                            assert_eq!(
+                                joined
+                                    .result
+                                    .unwrap_or_else(|| panic!("{:?}", joined.error))["kind"],
+                                "accepted"
+                            );
+                            // A lost reply is repeated safely.
+                            let repeated = ack(vec![one]).await.unwrap();
+                            assert_eq!(repeated.result.unwrap()["kind"], "accepted");
+                            Outcome::Completed
+                        }
+                        // #730: a session that did not declare the capability keeps today's hold.
+                        "plain: a mid-turn ack is refused" => {
+                            let held = send_held("held for the next Turn").await;
+                            let refused = ack(vec![held]).await.unwrap();
+                            assert_eq!(
+                                refused.error.unwrap().code,
+                                crate::protocol::ErrorCode::OperationConflict
+                            );
+                            Outcome::Completed
+                        }
+                        // #730 crash row 2: the agent saw it, the handler dies before the ack.
+                        "steer then exit before the ack" => {
+                            send_held("seen by the dead process").await;
+                            assert_eq!(wait_input().await["kind"], "input");
+                            std::process::exit(0);
+                        }
+                        // #730 rows 7 and 11: acked while a tool step is open, so the
+                        // message waits for that step's result before it joins the path.
+                        "steer during a tool step" => {
+                            let call = append(Update::ToolCall {
+                                call_id: "open".into(),
+                                name: "fixture".into(),
+                                arguments: "{}".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(call.result.unwrap()["kind"], "accepted");
+                            let held = send_held("acked during the tool step").await;
+                            assert_eq!(wait_input().await["kind"], "input");
+                            let joined = ack(vec![held]).await.unwrap();
+                            assert_eq!(
+                                joined
+                                    .result
+                                    .unwrap_or_else(|| panic!("{:?}", joined.error))["kind"],
+                                "accepted"
+                            );
+                            std::fs::write(
+                                data.join("steer-acked"),
+                                grant["turn_id"].as_str().unwrap(),
+                            )
+                            .unwrap();
+                            loop {
+                                let waited = wait_input().await;
+                                match waited["kind"].as_str() {
+                                    Some("cancelled") => break Outcome::Cancelled,
+                                    Some("retired") => std::process::exit(0),
+                                    _ => continue,
+                                }
+                            }
+                        }
                         "fail after a fresh session" if grant["session"]["mode"] == "fresh" => {
                             Outcome::Failed
                         }
@@ -2384,7 +2571,11 @@ mod tests {
                         finished
                             .result
                             .unwrap_or_else(|| panic!("{:?}", finished.error))["kind"],
-                        "reported"
+                        if outcome == Outcome::Cancelled {
+                            "cancelled"
+                        } else {
+                            "reported"
+                        }
                     );
                 }
             });
@@ -2615,6 +2806,247 @@ mod tests {
         .unwrap();
     }
 
+    /// (state, hold_reason, turn, path_admission, delivery reason, on the path) of one message.
+    async fn mid_turn_receipt(
+        owner: &DataOwner,
+        thread: &str,
+        text: &str,
+    ) -> (
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        Option<String>,
+        bool,
+    ) {
+        let (thread, text) = (thread.to_owned(), text.to_owned());
+        owner.db.call(move |db| {
+            Ok(db.query_row(
+                "SELECT r.state,r.hold_reason,r.turn_id,r.path_admission,json_extract(r.result_json,'$.delivery_context.reason'),EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=r.target_thread_id AND p.node_id=r.message_node_id) FROM receipt r JOIN node n ON n.id=r.message_node_id WHERE r.target_thread_id=?1 AND json_extract(n.payload_json,'$.content[0].text')=?2",
+                rusqlite::params![thread, text],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            )?)
+        }).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn mid_turn_input_joins_the_running_agent_turn_between_its_steps() {
+        crate::test_watchdog::watchdog("mid-turn input joins the agent Turn", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "steer: join two messages between steps").await;
+            let (run, turn) = (sent["run_id"].as_str().unwrap().to_owned(), sent["turn_id"].as_str().unwrap().to_owned());
+            assert_eq!(grant_settle_run_end(&data, &run).await["status"], "satisfied");
+            for text in ["joined one", "joined two"] {
+                let (state, hold, joined_turn, admission, reason, on_path) = mid_turn_receipt(&owner, &thread, text).await;
+                assert_eq!((state.as_str(), hold, joined_turn.as_deref(), admission.as_str(), reason.as_deref(), on_path),
+                    ("applied", None, Some(turn.as_str()), "admitted", Some("mid_turn_input"), true), "{text}");
+            }
+            // Inside the one Turn, between the agent's steps; a reload reads this order.
+            let path = owner.db.call({
+                let thread = thread.clone();
+                move |db| {
+                    let mut query = db.prepare("SELECT n.kind,n.turn_id,COALESCE(json_extract(n.payload_json,'$.content[0].text'),json_extract(n.payload_json,'$.output[0].content[0].text')) FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.kind IN ('user','assistant_response') ORDER BY p.ordinal")?;
+                    let rows = query.query_map([thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(rows)
+                }
+            }).await.unwrap();
+            let text = |kind: &str, body: &str| (kind.to_owned(), Some(turn.clone()), Some(body.to_owned()));
+            assert_eq!(path, vec![
+                text("user", "steer: join two messages between steps"),
+                text("assistant_response", "first step"),
+                text("user", "joined one"),
+                text("user", "joined two"),
+                text("assistant_response", "answer to steer: join two messages between steps"),
+            ]);
+            let turns = owner.db.call(move |db| Ok(db.query_row("SELECT count(*) FROM turn WHERE run_id=?1", [run], |r| r.get::<_, i64>(0))?)).await.unwrap();
+            assert_eq!(turns, 1, "the messages joined the running Turn instead of starting one");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mid_turn_ack_is_refused_without_the_session_capability() {
+        crate::test_watchdog::watchdog("mid-turn ack without the capability", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "plain: a mid-turn ack is refused").await;
+            let (run, turn) = (
+                sent["run_id"].as_str().unwrap().to_owned(),
+                sent["turn_id"].as_str().unwrap().to_owned(),
+            );
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            // Today's behaviour: the held message starts the next Turn.
+            let (state, _, next_turn, _, reason, on_path) =
+                mid_turn_receipt(&owner, &thread, "held for the next Turn").await;
+            assert_eq!(
+                (state.as_str(), reason.as_deref(), on_path),
+                ("applied", Some("agent_turn"), true)
+            );
+            assert_ne!(next_turn.as_deref(), Some(turn.as_str()));
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_handler_that_dies_after_the_steer_leaves_the_message_held_on_its_turn() {
+        crate::test_watchdog::watchdog("mid-turn crash row 2", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "steer then exit before the ack").await;
+            let (run, turn) = (
+                sent["run_id"].as_str().unwrap().to_owned(),
+                sent["turn_id"].as_str().unwrap().to_owned(),
+            );
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "recovery_wait"
+            );
+            // Visible on the parked Turn and sent again on resume: a duplicate, never a loss.
+            let (state, hold, held_turn, admission, _, on_path) =
+                mid_turn_receipt(&owner, &thread, "seen by the dead process").await;
+            assert_eq!(
+                (
+                    state.as_str(),
+                    hold.as_deref(),
+                    held_turn.as_deref(),
+                    admission.as_str(),
+                    on_path
+                ),
+                (
+                    "held",
+                    Some("recovery_wait"),
+                    Some(turn.as_str()),
+                    "unadmitted",
+                    false
+                )
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn acked_during_a_tool_step(
+        owner: &DataOwner,
+        data: &std::path::Path,
+        thread: &str,
+    ) -> String {
+        let acked = data.join("steer-acked");
+        let turn = crate::test_watchdog::wait_for_condition(
+            "the handler acked during its tool step",
+            async || std::fs::read_to_string(&acked).ok(),
+        )
+        .await
+        .unwrap();
+        // Assigned to the running Turn, waiting for the tool step's result to join the path.
+        let (state, hold, joined_turn, admission, reason, on_path) =
+            mid_turn_receipt(owner, thread, "acked during the tool step").await;
+        assert_eq!(
+            (
+                state.as_str(),
+                hold,
+                joined_turn.as_deref(),
+                admission.as_str(),
+                reason.as_deref(),
+                on_path
+            ),
+            (
+                "accepted",
+                None,
+                Some(turn.as_str()),
+                "unadmitted",
+                Some("mid_turn_input"),
+                false
+            )
+        );
+        turn
+    }
+
+    #[tokio::test]
+    async fn owner_loss_after_the_ack_before_the_path_keeps_the_message_visible() {
+        crate::test_watchdog::watchdog("mid-turn crash row 7", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            grant_settle_send(&data, &thread, "steer during a tool step").await;
+            acked_during_a_tool_step(&owner, &data, &thread).await;
+            // The owner goes away here. Shutdown, stop drain and startup share one
+            // classification of accepted input that never reached the path.
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            let (state, hold, _, admission, _, on_path) =
+                mid_turn_receipt(&owner, &thread, "acked during the tool step").await;
+            assert_eq!(
+                (state.as_str(), hold.as_deref(), admission.as_str(), on_path),
+                (
+                    "held",
+                    Some("terminal_before_path_admission"),
+                    "unadmitted",
+                    false
+                )
+            );
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_after_the_ack_before_the_path_keeps_the_message() {
+        crate::test_watchdog::watchdog("mid-turn row 11", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "steer during a tool step").await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            let turn = acked_during_a_tool_step(&owner, &data, &thread).await;
+            let interrupted = crate::ipc::call(
+                &data,
+                Command::TurnInterrupt(crate::protocol::TurnTarget {
+                    turn_id: turn.clone(),
+                }),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(interrupted.ok, "{:?}", interrupted.error);
+            grant_settle_run_end(&data, &run).await;
+            let (state, hold, _, _, _, on_path) =
+                mid_turn_receipt(&owner, &thread, "acked during the tool step").await;
+            // The interrupt carries it into the next Turn, as it carries native input.
+            assert_eq!(
+                (state.as_str(), hold.as_deref(), on_path),
+                ("applied", Some("carried_after_turn_interruption"), true)
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn native_handler_adopts_an_ordinary_turn() {
         crate::test_watchdog::watchdog("native delegated Turn", async {
@@ -2787,6 +3219,7 @@ mod tests {
                 },
                 capabilities: shellboy_protocol::agent::SessionCapabilities {
                     load_session: false,
+                    mid_turn_input: false,
                 },
             },
         });
@@ -2992,6 +3425,7 @@ mod tests {
                                 session,
                                 capabilities: shellboy_protocol::agent::SessionCapabilities {
                                     load_session: false,
+                                    mid_turn_input: false,
                                 },
                             },
                         }))
@@ -4417,7 +4851,7 @@ mod tests {
                     handler: key.clone(), attempt_id: attempt_id.clone(),
                     update: Update::Session {
                         session: SessionUpdate::Fresh { id: format!("session-{resume}") },
-                        capabilities: shellboy_protocol::agent::SessionCapabilities { load_session: resume },
+                        capabilities: shellboy_protocol::agent::SessionCapabilities { load_session: resume, mid_turn_input: false },
                     },
                 })).await["kind"], "accepted");
                 assert_eq!(invoke(Command::AgentTurnFinish(FinishArgs {

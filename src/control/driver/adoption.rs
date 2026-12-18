@@ -314,6 +314,119 @@ pub(super) async fn settle_delegated_step(
     Ok(saved)
 }
 
+/// Assign held messages the handler gave the running prompt to this Turn (#730),
+/// as native open-Turn admission assigns a message: `accepted`, `existing_turn`.
+/// `message_ids` must be the Thread's held agent messages from the first, in
+/// send order. Returns the assigned (receipt, node) pairs, or None when the
+/// attempt no longer owns the Turn.
+pub(super) async fn assign_mid_turn_input(
+    control: &Control,
+    current: &Snapshot,
+    message_ids: Vec<String>,
+) -> Result<Option<Vec<(String, String)>>, ApiError> {
+    let current = current.clone();
+    let thread = current.thread.clone();
+    let assigned = control.store.database.call(move |db| {
+        let tx = db.transaction()?;
+        if !live_outcome_generation(&tx, &current)? { return Ok(None); }
+        let held = tx.prepare("SELECT id,message_node_id FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state='held' AND hold_reason=?2 ORDER BY created_at,rowid LIMIT ?3")?
+            .query_map(params![current.thread, crate::control::revisit::AGENT_TURN, message_ids.len() as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if held.len() != message_ids.len() || held.iter().zip(&message_ids).any(|((_, node), id)| node != id) {
+            return Err(ApiError::new(ErrorCode::InvalidArgument, "Mid-turn input must be the earliest held messages, in send order").into());
+        }
+        let at = now();
+        let context = json!({"reason":"mid_turn_input","run_id":current.run,"turn_id":current.turn,"admitted_at":at}).to_string();
+        for (receipt, node) in &held {
+            tx.execute("UPDATE receipt SET state='accepted',hold_reason=NULL,run_id=?2,turn_id=?3,updated_at=?4,result_json=json_set(COALESCE(result_json,'{}'),'$.assignment','existing_turn','$.delivery_status','accepted','$.run_id',?2,'$.turn_id',?3,'$.delivery_context',json(?5)) WHERE id=?1",
+                params![receipt, current.run, current.turn, at, context])?;
+            tx.execute("UPDATE node SET turn_id=?2 WHERE id=?1 AND turn_id IS NULL", params![node, current.turn])?;
+        }
+        tx.commit()?;
+        Ok(Some(held))
+    }).await.map_err(storage_error)?;
+    if assigned.is_some() {
+        control.notify_thread_changed(&thread, false);
+    }
+    Ok(assigned)
+}
+
+/// Join one assigned mid-turn message to the selected path at the delegated
+/// step boundary: native path admission, then `applied`, in one transaction.
+/// An open reply keeps its ID and moves after the message (#730). None: the
+/// attempt no longer owns the Turn; `Some(false)`: an earlier question still
+/// blocks it, so it stays assigned and joins at a later boundary.
+pub(super) async fn admit_mid_turn_input(
+    control: &Control,
+    current: &Snapshot,
+    receipt: &str,
+    node: &str,
+) -> Result<Option<bool>, ApiError> {
+    let current = current.clone();
+    let thread = current.thread.clone();
+    let (receipt, node) = (receipt.to_owned(), node.to_owned());
+    let clock = control.change_clock.clone();
+    let wakes = control.waits.keyed.clone();
+    let saved = control
+        .store
+        .database
+        .call(move |db| {
+            let tx = db.transaction()?;
+            if !live_outcome_generation(&tx, &current)? {
+                return Ok(None);
+            }
+            let at = now();
+            let revision =
+                history::selection_revision(&tx, &current.thread, history::ThreadScope::Live)?
+                    as u64;
+            let cut = history::SelectedAppend::next(&tx, &current.thread)?;
+            let plan = crate::control::message_delivery::plan_admission_tx(
+                &tx,
+                &current.thread,
+                std::slice::from_ref(&node),
+                &at,
+            )?;
+            if plan.admitted_callers != [node.clone()] {
+                // A question before it still waits for its answer.
+                return Ok(Some(false));
+            }
+            crate::control::message_delivery::append_admission_plan_tx(
+                &tx,
+                &current.thread,
+                revision,
+                &plan,
+                &at,
+            )?;
+            tx.execute(
+                "UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",
+                params![receipt, at],
+            )?;
+            let single = (plan.admitted_nodes == [node.clone()]).then_some(cut);
+            let mutation = clock.prepare_selected_path(&tx, &current.thread)?;
+            tx.commit()?;
+            clock.record_with_history(
+                [current.thread.as_str()],
+                |id| super::super::db::committed_summary(db, id),
+                None,
+                Some(mutation),
+                None,
+                |display| single.as_ref()?.image(db, &current.thread, &node, display),
+                None,
+            );
+            wakes.publish([crate::control::wait::wakes::Key::CallerInput(
+                current.thread.clone(),
+            )]);
+            Ok(Some(true))
+        })
+        .await
+        .map_err(storage_error)?;
+    if saved == Some(true) {
+        control.index.wake();
+        control.notify_thread_changed(&thread, false);
+    }
+    Ok(saved)
+}
+
 pub(super) async fn append_agent_session(
     control: &Control,
     current: &Snapshot,

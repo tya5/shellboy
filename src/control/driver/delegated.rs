@@ -5,7 +5,10 @@ use shellboy_protocol::agent::{
     AgentFailureReason, AgentStopReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection,
     SessionUpdate, Update,
 };
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::OnceLock,
+};
 use tokio::sync::oneshot;
 
 // Charge only the open step.
@@ -231,7 +234,9 @@ impl Output {
                 .any(|result| result.call_id == call_id)
         };
         let valid = match &update {
-            Update::Session { .. } => unreachable!("session observations bypass output"),
+            Update::Session { .. } | Update::Input { .. } => {
+                unreachable!("session observations and mid-turn input bypass output")
+            }
             Update::Text { .. } => true,
             Update::ToolCall {
                 call_id,
@@ -283,7 +288,9 @@ impl Output {
         live: Option<&change_clock::LiveTextGuard<'_>>,
     ) {
         match update {
-            Update::Session { .. } => unreachable!("session observations bypass output"),
+            Update::Session { .. } | Update::Input { .. } => {
+                unreachable!("session observations and mid-turn input bypass output")
+            }
             Update::Text { delta } => {
                 if self.kind == StepKind::Empty {
                     self.kind = StepKind::Text;
@@ -407,6 +414,38 @@ impl Steps<'_> {
             }
         }
     }
+}
+
+/// Join assigned mid-turn messages to the path at the current step boundary
+/// (#730): open text closes first; an open tool step keeps them until its
+/// results settle, so a call and its result are never split. False: the
+/// attempt no longer owns the Turn.
+async fn join_mid_turn_input(
+    steps: &mut Steps<'_>,
+    joining: &mut VecDeque<(String, String)>,
+) -> Result<bool, StepRefusal> {
+    while let Some((receipt, node)) = joining.front() {
+        match steps.output.kind {
+            StepKind::Tools { .. } => return Ok(true),
+            StepKind::Text => {
+                if !steps.settle(true).await? {
+                    return Ok(false);
+                }
+            }
+            StepKind::Empty => {}
+        }
+        match adoption::admit_mid_turn_input(steps.control, steps.snapshot, receipt, node)
+            .await
+            .map_err(StepRefusal::Storage)?
+        {
+            None => return Ok(false),
+            Some(false) => return Ok(true),
+            Some(true) => {
+                joining.pop_front();
+            }
+        }
+    }
+    Ok(true)
 }
 
 async fn reserve_next_text(
@@ -665,6 +704,10 @@ pub(super) async fn drive(
         let mut steps = None;
         let mut interrupted = false;
         let mut session_reported = false;
+        // Held messages this lane joined to the Turn (#730), and those still
+        // waiting for a step boundary to reach the path.
+        let mut mid_turn: Vec<String> = Vec::new();
+        let mut joining: VecDeque<(String, String)> = VecDeque::new();
         loop {
             let (request, reply) = tokio::select! { biased;
                 _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
@@ -773,11 +816,52 @@ pub(super) async fn drive(
                         }
                     }
                 }
+                TurnCall::Append(Update::Input { message_ids }) => {
+                    if cancel.is_cancelled() {
+                        Ok(cancellation())
+                    } else if let Some(steps) = &mut steps {
+                        // A repeated ack of messages this lane already joined is accepted again.
+                        let known = message_ids.iter().take_while(|id| mid_turn.contains(id)).count();
+                        let fresh = message_ids[known..].to_vec();
+                        if message_ids.is_empty() || fresh.iter().any(|id| mid_turn.contains(id)) {
+                            Err(ApiError::new(ErrorCode::InvalidArgument, "Mid-turn input must be the earliest held messages, in send order"))
+                        } else if fresh.is_empty() {
+                            Ok(json!({"kind":"accepted"}))
+                        } else if !control.agent_session_mid_turn_input(&slot).await {
+                            Err(conflict("This agent session did not declare mid-turn input"))
+                        } else {
+                            match adoption::assign_mid_turn_input(control, snapshot, fresh.clone()).await {
+                                Ok(Some(assigned)) => {
+                                    mid_turn.extend(fresh);
+                                    joining.extend(assigned);
+                                    match join_mid_turn_input(steps, &mut joining).await {
+                                        Ok(true) => Ok(json!({"kind":"accepted"})),
+                                        Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                                        Err(StepRefusal::Invalid(error)) => Err(error),
+                                        Err(StepRefusal::Recover(error)) => {
+                                            let _ = reply.send(Err(error.clone()));
+                                            return recover(control, snapshot, error, Some(attempt.clone())).await;
+                                        }
+                                        Err(StepRefusal::Storage(error)) => return Err(error),
+                                    }
+                                }
+                                Ok(None) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                                Err(error) => Err(error),
+                            }
+                        }
+                    } else {
+                        Err(conflict("Agent Turn is not admitted"))
+                    }
+                }
                 TurnCall::Append(update) => {
                     if cancel.is_cancelled() {
                         Ok(cancellation())
                     } else if let Some(steps) = &mut steps {
-                        match steps.apply(StepInput::Append(update)).await {
+                        let applied = match steps.apply(StepInput::Append(update)).await {
+                            Ok(true) if !joining.is_empty() => join_mid_turn_input(steps, &mut joining).await,
+                            other => other,
+                        };
+                        match applied {
                             Ok(true) => Ok(json!({"kind":"accepted"})),
                             Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
                             Err(StepRefusal::Invalid(error)) => Err(error),
@@ -833,7 +917,17 @@ pub(super) async fn drive(
                     } else {
                         let _config = control.config_write.lock().await;
                         control.require_agent_generation(connection, &generation)?;
-                        match steps.apply(StepInput::Finish).await {
+                        // Joined messages reach the path before the Turn settles (#730).
+                        let joined = if joining.is_empty() || steps.output.has_tools() {
+                            Ok(true)
+                        } else {
+                            join_mid_turn_input(steps, &mut joining).await
+                        };
+                        let finished = match joined {
+                            Ok(true) => steps.apply(StepInput::Finish).await,
+                            other => other,
+                        };
+                        match finished {
                             Ok(true) => {}
                             Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
                             Err(StepRefusal::Invalid(_)) => unreachable!(),
