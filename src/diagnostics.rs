@@ -32,7 +32,6 @@ pub enum DiagnosticEvent {
     ScheduleReservationFailed,
     ReplySweepStorageFailed,
     ReceiptSweepStorageFailed,
-    RunDriverReadFailed,
     CompactionTakeFailed,
     AttachmentRestartCleanupFailed,
     ProactiveGcStorageFailed,

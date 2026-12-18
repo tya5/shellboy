@@ -2115,13 +2115,6 @@ impl Control {
             {
                 Ok(Some(slot)) => slot,
                 Ok(None) => return,
-                Err(error) if error.is_operation_scoped() => {
-                    control.diagnostics.record_storage_error(
-                        crate::diagnostics::DiagnosticEvent::RunDriverReadFailed,
-                        error.sqlite_primary_code(),
-                    );
-                    return;
-                }
                 Err(error) => {
                     control.fail_storage(error.sqlite_primary_code()).await;
                     return;
@@ -2167,10 +2160,6 @@ impl Control {
             let pending=self.store.database.call(move|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM turn t JOIN run r ON r.id=t.run_id WHERE t.thread_id=?1 AND r.state='live' AND (t.state IN ('preparing','running','waiting') OR (t.state='recovery_wait' AND t.interrupt_requested_at IS NOT NULL)))",[thread],|row|row.get::<_,bool>(0))?)).await;
             match pending {
                 Ok(true) => self.kick_quiet(thread_id).await,
-                Err(error) if error.is_operation_scoped() => self.diagnostics.record_storage_error(
-                    crate::diagnostics::DiagnosticEvent::RunDriverReadFailed,
-                    error.sqlite_primary_code(),
-                ),
                 Err(error) => self.fail_storage(error.sqlite_primary_code()).await,
                 _ => {}
             }
@@ -2388,6 +2377,54 @@ mod failure_tests {
             .unwrap_err();
         assert_eq!(fresh.code, ErrorCode::ThreadNotFound);
         control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sqlite_full_registering_a_live_run_driver_stops_the_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let owner = DataOwner::start(None, Some(data.clone()), root.path().into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        owner.db.call(|db| {
+            db.execute_batch(concat!(
+                "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now');",
+                "INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');",
+                "INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','running','now');",
+            ))?;
+            Ok(())
+        }).await.unwrap();
+        let full = rusqlite::ffi::SQLITE_FULL;
+        owner.db.inject_sqlite_error_once(
+            "control::live::LiveRegistry::register_live_run_driver",
+            full,
+        );
+        // The Turn is committed live; without a driver nothing would settle it.
+        control.kick_quiet("t".into()).await;
+        assert_eq!(control.storage_failure.get(), Some(&Some(full)));
+        assert_eq!(
+            control.shutdown().await.unwrap_err().code,
+            ErrorCode::SaveFailed
+        );
+        owner.shutdown().await.unwrap();
+
+        let owner = DataOwner::start(None, Some(data), root.path().into())
+            .await
+            .unwrap();
+        let states = owner
+            .db
+            .call(|db| {
+                Ok(db.query_row(
+                    "SELECT t.state,r.state FROM turn t JOIN run r ON r.id=t.run_id WHERE t.id='u'",
+                    [],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(states, ("stopped".into(), "stopped".into()));
         owner.shutdown().await.unwrap();
     }
 
