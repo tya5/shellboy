@@ -187,106 +187,87 @@ def render_snapshot(migrations, read, preview, snapshot):
 
 
 # Upgrade reads (#727): a pending migration that reads existing rows of an existing table must say why
-# in `upgrade_reads`. The gate looks only at statement kinds against the schema before the migration,
-# never at data or query plans, so it asks for a reason on every existing table a row-reading statement
-# touches; the reason carries the judgement.
-REFUSED = re.compile(r'(VACUUM|REINDEX|ANALYZE)\b', re.I)
-CREATE_INDEX = re.compile(r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[\w."]+\s+ON\s+"?(\w+)"?', re.I)
-ADD_COLUMN = re.compile(r'ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?(.*)', re.I | re.S)
-DROP_COLUMN = re.compile(r'ALTER\s+TABLE\s+"?(\w+)"?\s+DROP\s+', re.I)
-DROP_TABLE = re.compile(r'DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?', re.I)
-CONSTANT_DEFAULT = re.compile(r"\bDEFAULT\s+(?:[-+]?[\d.]+|'[^']*'|NULL|TRUE|FALSE|CURRENT_\w+)", re.I)
+# in `upgrade_reads`. SQLite itself parses each statement: the gate runs it on an in-memory copy of the
+# schema before the migration and marks tables from the actions SQLite's authorizer reports, including
+# actions coded from triggers. It never looks at data or query plans; the reason carries the judgement.
+ACTIONS = {sqlite3.SQLITE_INSERT: 'INSERT', sqlite3.SQLITE_UPDATE: 'UPDATE', sqlite3.SQLITE_DELETE: 'DELETE',
+           sqlite3.SQLITE_READ: 'SELECT', sqlite3.SQLITE_DROP_TABLE: 'DROP TABLE'}
+SECOND_ARGUMENT = {sqlite3.SQLITE_CREATE_INDEX: 'CREATE INDEX', sqlite3.SQLITE_ALTER_TABLE: 'ALTER TABLE'}
+REFUSED = {sqlite3.SQLITE_REINDEX: 'REINDEX', sqlite3.SQLITE_ANALYZE: 'ANALYZE'}
+INTERNAL = re.compile(r'sqlite_(?:master|temp_master|schema|temp_schema|stat\d*)$')
 
 
 def statements(sql):
-    """Split a script the way SQLite does, keeping trigger bodies whole."""
+    """Yield the script's statements as SQLite completes them, trigger bodies included."""
     pending = ''
     for piece in sql.split(';'):
         pending += piece + ';'
         if sqlite3.complete_statement(pending):
-            body = re.sub(r'^(?:\s*--[^\n]*\n)*', '', pending.strip() + '\n').strip()
+            if pending.strip(' \t\r\n;'):
+                yield pending
             pending = ''
-            if body.rstrip(';').strip():
-                yield body
-    if re.sub(r'--[^\n]*', '', pending[:-1]).strip():
-        raise ValueError('migration ends inside an unfinished statement')
-
-
-def top_level_access(db, statement):
-    """Compile without running and return the statement's own writes and reads (not its triggers')."""
-    views = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='view'")}
-    access = {'insert': set(), 'update': set(), 'delete': set(), 'read': set(), 'create': False}
-
-    def authorize(action, first, _second, _database, inner):
-        if inner is None or inner in views:
-            if action == sqlite3.SQLITE_INSERT:
-                access['insert'].add(first)
-            elif action == sqlite3.SQLITE_UPDATE:
-                access['update'].add(first)
-            elif action == sqlite3.SQLITE_DELETE:
-                access['delete'].add(first)
-            elif action == sqlite3.SQLITE_READ and first != 'sqlite_master':
-                access['read'].add(first)
-            elif action == sqlite3.SQLITE_CREATE_TABLE:
-                access['create'] = True
-        return sqlite3.SQLITE_OK
-
-    db.set_authorizer(authorize)
-    try:
-        db.execute('EXPLAIN ' + statement).fetchall()
-    finally:
-        db.set_authorizer(None)
-    return access
+    if pending[:-1].strip():
+        yield pending[:-1]  # SQLite reports the unfinished statement when it runs
 
 
 def upgrade_reads(schema_sql, migration_sql):
-    """Map each existing table that the migration reads row by row to the statement kinds that do.
+    """Map each existing table the migration touches row by row to what touches it.
 
-    Returns (marked, triggers): triggers lists the existing triggers on a table an UPDATE or DELETE marks.
+    Returns (marked, triggers): marked maps a table (or `PRAGMA name`) to its action kinds, and
+    triggers maps a table to the existing triggers whose coded actions touched it or that its write fired.
     """
     marked, triggers = {}, {}
-    with closing(sqlite3.connect(':memory:')) as db:
+    with closing(sqlite3.connect(':memory:', isolation_level=None)) as db:
         db.executescript(schema_sql)
         existing = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-
-        def mark(table, kind):
-            if table in existing and kind not in marked.setdefault(table, []):
-                marked[table].append(kind)
-
-        def mark_write(table, kind):
-            mark(table, kind)
-            if table in existing:
-                triggers[table] = [name for (name,) in db.execute(
-                    "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name", (table,))]
-
         for statement in statements(migration_sql):
-            if refused := REFUSED.match(statement):
-                raise ValueError(f'forward migrations may not run {refused[1].upper()}')
-            keyword = statement.split(None, 1)[0].upper()
-            if keyword == 'CREATE' and (index := CREATE_INDEX.match(statement)):
-                mark(index[1], 'CREATE INDEX, partial or not')
-            elif keyword == 'ALTER' and (column := ADD_COLUMN.match(statement)):
-                definition = column[2]
-                if re.search(r'\bCHECK\b|\bREFERENCES\b|\bSTORED\b', definition, re.I) or (
-                        re.search(r'\bNOT\s+NULL\b', definition, re.I) and not CONSTANT_DEFAULT.search(definition)):
-                    mark(column[1], 'ADD COLUMN checked against existing rows')
-            elif keyword == 'ALTER' and (column := DROP_COLUMN.match(statement)):
-                mark(column[1], 'DROP COLUMN')
-            elif keyword == 'DROP' and (table := DROP_TABLE.match(statement)):
-                mark(table[1], 'DROP TABLE')
-            elif keyword in ('INSERT', 'REPLACE', 'UPDATE', 'DELETE', 'WITH', 'CREATE'):
-                access = top_level_access(db, statement)
-                for table in sorted(access['update']):
-                    mark_write(table, 'UPDATE')
-                for table in sorted(access['delete']):
-                    mark_write(table, 'DELETE')
-                if keyword == 'CREATE' and access['create']:
-                    for table in sorted(access['read']):
-                        mark(table, 'CREATE TABLE ... AS SELECT')
-                elif access['insert']:
-                    for table in sorted(access['read']):
-                        mark(table, 'INSERT ... SELECT')
-            db.executescript(statement if statement.endswith(';') else statement + ';')
+            seen = []
+            # The fifth authorizer argument names a trigger, a view or a CTE; only a trigger is coded apart.
+            trigger_names = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+
+            def authorize(action, first, second, _database, trigger):
+                seen.append((action, first, second, trigger))
+                return sqlite3.SQLITE_OK
+
+            db.set_authorizer(authorize)
+            try:
+                db.execute(statement)
+            except sqlite3.Error as error:
+                raise ValueError(f'migration statement fails on the schema before it: {statement.strip()}: {error}') from None
+            finally:
+                db.set_authorizer(None)
+            seen = [(action, first, second, inner if inner in trigger_names else None)
+                    for action, first, second, inner in seen]
+            fired = sorted({trigger for *_, trigger in seen if trigger})
+            # SQLite authorizes building a new index as a REINDEX of it; only a REINDEX statement is refused.
+            builds_index = any(action == sqlite3.SQLITE_CREATE_INDEX for action, *_ in seen)
+            # ALTER TABLE checks existing rows with an internal PRAGMA; only a PRAGMA statement is marked.
+            alters = any(action == sqlite3.SQLITE_ALTER_TABLE for action, *_ in seen)
+            for action, first, second, trigger in seen:
+                if action == sqlite3.SQLITE_REINDEX and builds_index:
+                    continue
+                if action in REFUSED:
+                    raise ValueError(f'forward migrations may not run {REFUSED[action]}: {statement.strip()}')
+                if action == sqlite3.SQLITE_ATTACH and not first:
+                    raise ValueError(f'forward migrations may not run VACUUM: {statement.strip()}')
+                if action == sqlite3.SQLITE_PRAGMA:
+                    if alters:
+                        continue
+                    kind, table = 'PRAGMA', f'PRAGMA {first}'
+                elif action in ACTIONS:
+                    kind, table = ACTIONS[action], first
+                elif action in SECOND_ARGUMENT:
+                    kind, table = SECOND_ARGUMENT[action], second
+                else:
+                    continue
+                if not table.startswith('PRAGMA ') and (table not in existing or INTERNAL.match(table)):
+                    continue
+                kinds = marked.setdefault(table, [])
+                if kind not in kinds:
+                    kinds.append(kind)
+                names = {trigger} if trigger else set(fired) if action != sqlite3.SQLITE_READ else set()
+                if names:
+                    triggers[table] = sorted(set(triggers.get(table, [])) | names)
     return marked, triggers
 
 
@@ -297,7 +278,7 @@ def check_upgrade_reads(migration, schema_sql, read):
     declared = migration.metadata.get('upgrade_reads', {})
     meta = Path(migration.path).with_suffix('.json').as_posix()
     for table in sorted(marked.keys() - declared.keys()):
-        fired = f'; it fires the existing triggers {", ".join(triggers[table])}' if triggers.get(table) else ''
+        fired = f'; with the existing triggers {", ".join(triggers[table])}' if triggers.get(table) else ''
         raise ValueError(
             f'{migration.path} reads existing rows of {table} ({", ".join(marked[table])}{fired}). Declare '
             f'"upgrade_reads": {{"{table}": "..."}} in {meta}: why the read is bounded by live work, or '

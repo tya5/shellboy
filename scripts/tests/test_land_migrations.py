@@ -195,7 +195,7 @@ class LandMigrationTests(unittest.TestCase):
                        'DEFERRABLE INITIALLY DEFERRED);'
                        'INSERT INTO a VALUES(1,7);')
         self.commit('first deferred reference')
-        self.migration('cycle_b', 'INSERT INTO b VALUES(7,1);')
+        self.migration('cycle_b', 'INSERT INTO b VALUES(7,1);', upgrade_reads={'b': 'one seed row'})
         self.commit('close the deferred cycle')
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -211,15 +211,18 @@ class LandMigrationTests(unittest.TestCase):
                              [(1, 7)])
 
     def test_fresh_body_can_read_but_not_change_fk_policy(self):
-        self.migration('read_fk', 'PRAGMA foreign_keys; PRAGMA defer_foreign_keys; CREATE TABLE probe(x);')
+        reads = {'PRAGMA foreign_keys': 'reads the policy', 'PRAGMA defer_foreign_keys': 'reads the policy'}
+        self.migration('read_fk', 'PRAGMA foreign_keys; PRAGMA defer_foreign_keys; CREATE TABLE probe(x);', upgrade_reads=reads)
         self.commit('read-only FK pragmas')
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.git('branch', 'with_probe')
-        self.migration('change_fk', 'PRAGMA defer_foreign_keys=ON;')
+        self.migration('change_fk', 'PRAGMA defer_foreign_keys=ON;', upgrade_reads={'PRAGMA defer_foreign_keys': 'policy'})
         self.commit('attempt to change the bootstrap FK policy')
         before = self.git('rev-parse', 'HEAD')
-        self.assertNotEqual(self.land('with_probe').returncode, 0)
+        result = self.land('with_probe')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('upgrade_reads', result.stderr)
         self.assertEqual(self.git('rev-parse', 'HEAD'), before)
         self.assertEqual(self.git('status', '--porcelain'), '')
 

@@ -273,23 +273,24 @@ If needed, add `migrations/next_<slug>.json` with only the applicable fields:
   (see below).
 
 Upgrade reads (#727). Upgrade migrations run before ready, so a statement that
-reads existing rows makes startup scale with history. A migration may read rows
+reads existing rows makes startup scale with history. A migration may touch rows
 of a table that already exists only with a reason in `upgrade_reads`: either the
-read is bounded (say by what, not by history), or the result is needed on the
+work is bounded (say by what, not by history), or the result is needed on the
 path to ready (name the read, file:line, and why no existing index serves it).
 A partial index is never a reason: SQLite reads every row of the table to build
-any index. The schema generator checks this by statement kind against the schema
-before the migration, in Cargo previews, `--check` and landing: `CREATE INDEX`,
-`UPDATE`, `DELETE`, `INSERT … SELECT` and `CREATE TABLE … AS SELECT` from an
-existing table, an `ADD COLUMN` with `CHECK`, `REFERENCES`, `STORED` or
-`NOT NULL` without a constant default, `DROP COLUMN` and `DROP TABLE` mark their
-table; a rebuild marks the table it copies and drops. Tables created by the same
-migration, `CREATE TRIGGER`, `DROP INDEX` and renames mark nothing, and
-`VACUUM`, `REINDEX` and `ANALYZE` are refused. A missing reason fails with
-`reads existing rows of TABLE (KIND; it fires the existing triggers …). Declare
-"upgrade_reads": {"TABLE": "..."}`, which lists the triggers an `UPDATE` or
-`DELETE` fires; a declaration for an unmarked table fails with `declares
-upgrade_reads for TABLE, but the migration reads no existing rows of it`.
+any index. The schema generator checks this in Cargo previews, `--check` and
+landing by running each statement on an in-memory copy of the schema before the
+migration and reading SQLite's authorizer actions, so comments, quoting, CTEs
+and triggers are parsed by SQLite. An existing table is marked when a statement
+or a trigger it fires inserts into, updates, deletes from, reads, indexes,
+alters (any `ALTER TABLE`, `ADD COLUMN` included) or drops it; a `PRAGMA`
+statement is marked as `PRAGMA name`. Tables created by the same migration,
+`CREATE TRIGGER` and `DROP INDEX` mark nothing; `VACUUM`, `REINDEX` and
+`ANALYZE` are refused, and a statement that fails on that schema fails the
+check. A missing reason fails with `reads existing rows of TABLE (KINDS; with the
+existing triggers …). Declare "upgrade_reads": {"TABLE": "..."}`; a declaration
+for an unmarked table fails with `declares upgrade_reads for TABLE, but the
+migration reads no existing rows of it`.
 
 Commit the new inputs before building so the generator can determine their
 order. Cargo generates an isolated preview under its build directory when
