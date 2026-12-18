@@ -86,7 +86,7 @@ context通知は、それ自体ではdeliveryを作らず、既に実行可能�
 | GC batch | root snapshot/revision/pin確認→有限batchで回収/進捗保存 | 新root/共有/fork/未完了回答の保護を省略しない。revision変化は再評価 | 原文回収はtombstone理由。rawとcanonical索引の寿命を区別 |
 | draft送信/返信 | 本文/添付/revision snapshot→commit成功で同revisionだけ解除 | 古い成功/拒否で次draftを消さない。queue拒否も元内容を保持 | 受付/準備/失敗を視覚識別。Thread切替も世代付き返信 |
 | アプリ通常終了 | Quit受付成立→新規受付停止→所有回収→DB drain/close→lock解放 | queue拒否ならquitting表示へ進めない。終了処理を重ねない | 復旧待ちの原因/不確実情報を停止理由だけで上書きしない |
-| アプリ保存障害 | 最初の確定保存失敗→受付停止/所有停止→可能な診断と終了 | 一般操作エラー/queue満杯/lateを正本保存障害に昇格しない | 未保存本文と保存済み受付を区別。通常成功として終了しない |
+| アプリ保存障害 | 未決着の確定保存の失敗、またはcleanup `ROLLBACK` 失敗→受付停止/所有停止→可能な診断と終了 | 一般操作エラー/queue満杯/lateを正本保存障害に昇格しない。transactionがrollback済みで外部効果のない操作の `SQLITE_FULL/BUSY/LOCKED/INTERRUPT` はその操作の失敗に留める（[SQLite failure scope](storage.md#sqlite-failure-scope)） | 未保存本文と保存済み受付を区別。通常成功として終了しない |
 | アプリ強制終了 | 猶予超過→F→Yの明示確定→端末復元/終了 | 通常Quitへ不要な同意を増やさない。古いPIDを停止しない | 未保存/配下未回収の可能性を通知。孤児完全回収は保証外 |
 | 次回起動 | 所有lock取得→DB/版確認→旧未終端snapshot保存→中断/結果未確認の終端化 | 自動API/shell再実行なし。旧receiptの割当を書き換えない | 新指示時に新Run/Turn。旧子/待機/未反映/復旧理由は原文へ到達可能 |
 
