@@ -111,6 +111,13 @@ async fn messages_during_an_open_agent_turn_start_exactly_one_next_turn_in_order
         })
         .await
         .unwrap();
+    // Sent after Finish settled the Turn but before the driver's next pass.
+    let gap = send(&owner, &control, "agent-t", "between Finish and next").await;
+    assert_eq!(
+        receipt(&control, &gap).await,
+        ("held".into(), Some("agent_turn".into()), None),
+        "a later message does not open a Turn ahead of the held ones"
+    );
     let Next::Ready(snapshot) = next(&control, "agent-t", "agent-r").await.unwrap() else {
         panic!("held messages must open the next Turn");
     };
@@ -135,7 +142,7 @@ async fn messages_during_an_open_agent_turn_start_exactly_one_next_turn_in_order
         .await
         .unwrap();
     assert_eq!(turns, 2, "one next Turn");
-    assert_eq!(carried, vec![preparing, running]);
+    assert_eq!(carried, vec![preparing, running, gap]);
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }

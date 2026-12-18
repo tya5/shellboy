@@ -3213,11 +3213,21 @@ fn assign_message(
             reason = Some(super::revisit::RUN_COMPLETION);
         } else {
             let turn:Option<(String,String,i64)>=tx.query_row("SELECT id,state,generation FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait')",[&run_id],|row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional().map_err(sql_error)?;
-            if agent
-                && turn
-                    .as_ref()
-                    .is_some_and(|(_, state, _)| state != "recovery_wait")
-            {
+            // An agent Turn's prompt is fixed, and earlier messages still held for
+            // the next Turn keep send order: the driver's release is the one owner
+            // that assigns them (#725).
+            let hold_for_agent = agent
+                && match &turn {
+                    Some((_, state, _)) => state != "recovery_wait",
+                    None => tx
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state='held' AND hold_reason=?2)",
+                            params![id, super::revisit::AGENT_TURN],
+                            |row| row.get(0),
+                        )
+                        .map_err(sql_error)?,
+                };
+            if hold_for_agent {
                 // Held unassigned; the next Turn of this Run takes it (#725).
                 status = DeliveryStatus::Held;
                 reason = Some(super::revisit::AGENT_TURN);
