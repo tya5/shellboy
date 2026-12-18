@@ -142,6 +142,7 @@ mod usage;
 
 pub mod usage_totals;
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[path = "../tests/support/child_ready.rs"]
 pub(crate) mod child_ready;

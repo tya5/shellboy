@@ -26,6 +26,7 @@ pub(super) fn retire_after_vacuum(db: &Connection) -> Result<usize> {
     if installed(db)? { retire(db) } else { Ok(0) }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -196,6 +196,7 @@ impl InstructionLoader {
     }
     /// The file workers, and a signal sent when the next `file_work` call
     /// finds every worker busy and starts waiting.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn file_work_queued_for_test(
         &self,
