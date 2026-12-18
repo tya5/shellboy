@@ -66,8 +66,12 @@ def inventory(root, paths, read, base=None, head='HEAD'):
             if meta:
                 raise ValueError(f'{path}: duplicate historical migration metadata')
             meta = {'foreign_keys': historical.pop(file.stem)}
-        if not isinstance(meta, dict) or meta.keys() - {'foreign_keys', 'order', 'fresh_sql'}:
+        if not isinstance(meta, dict) or meta.keys() - {'foreign_keys', 'order', 'fresh_sql', 'upgrade_reads'}:
             raise ValueError(f'{meta_path}: unexpected migration metadata')
+        reads = meta.get('upgrade_reads')
+        if 'upgrade_reads' in meta and not (isinstance(reads, dict) and reads and all(
+                isinstance(t, str) and isinstance(why, str) and why.strip() for t, why in reads.items())):
+            raise ValueError(f'{meta_path}: upgrade_reads must map each table to a nonempty reason')
         order = meta.get('order', 0)
         if type(order) is not int or order < 0:
             raise ValueError(f'{meta_path}: order must be a nonnegative integer')
@@ -182,6 +186,134 @@ def render_snapshot(migrations, read, preview, snapshot):
     return rendered
 
 
+# Upgrade reads (#727): a pending migration that reads existing rows of an existing table must say why
+# in `upgrade_reads`. The gate looks only at statement kinds against the schema before the migration,
+# never at data or query plans, so it asks for a reason on every existing table a row-reading statement
+# touches; the reason carries the judgement.
+REFUSED = re.compile(r'(VACUUM|REINDEX|ANALYZE)\b', re.I)
+CREATE_INDEX = re.compile(r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:IF\s+NOT\s+EXISTS\s+)?[\w."]+\s+ON\s+"?(\w+)"?', re.I)
+ADD_COLUMN = re.compile(r'ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+(?:COLUMN\s+)?(.*)', re.I | re.S)
+DROP_COLUMN = re.compile(r'ALTER\s+TABLE\s+"?(\w+)"?\s+DROP\s+', re.I)
+DROP_TABLE = re.compile(r'DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?"?(\w+)"?', re.I)
+CONSTANT_DEFAULT = re.compile(r"\bDEFAULT\s+(?:[-+]?[\d.]+|'[^']*'|NULL|TRUE|FALSE|CURRENT_\w+)", re.I)
+
+
+def statements(sql):
+    """Split a script the way SQLite does, keeping trigger bodies whole."""
+    pending = ''
+    for piece in sql.split(';'):
+        pending += piece + ';'
+        if sqlite3.complete_statement(pending):
+            body = re.sub(r'^(?:\s*--[^\n]*\n)*', '', pending.strip() + '\n').strip()
+            pending = ''
+            if body.rstrip(';').strip():
+                yield body
+    if re.sub(r'--[^\n]*', '', pending[:-1]).strip():
+        raise ValueError('migration ends inside an unfinished statement')
+
+
+def top_level_access(db, statement):
+    """Compile without running and return the statement's own writes and reads (not its triggers')."""
+    views = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='view'")}
+    access = {'insert': set(), 'update': set(), 'delete': set(), 'read': set(), 'create': False}
+
+    def authorize(action, first, _second, _database, inner):
+        if inner is None or inner in views:
+            if action == sqlite3.SQLITE_INSERT:
+                access['insert'].add(first)
+            elif action == sqlite3.SQLITE_UPDATE:
+                access['update'].add(first)
+            elif action == sqlite3.SQLITE_DELETE:
+                access['delete'].add(first)
+            elif action == sqlite3.SQLITE_READ and first != 'sqlite_master':
+                access['read'].add(first)
+            elif action == sqlite3.SQLITE_CREATE_TABLE:
+                access['create'] = True
+        return sqlite3.SQLITE_OK
+
+    db.set_authorizer(authorize)
+    try:
+        db.execute('EXPLAIN ' + statement).fetchall()
+    finally:
+        db.set_authorizer(None)
+    return access
+
+
+def upgrade_reads(schema_sql, migration_sql):
+    """Map each existing table that the migration reads row by row to the statement kinds that do.
+
+    Returns (marked, triggers): triggers lists the existing triggers on a table an UPDATE or DELETE marks.
+    """
+    marked, triggers = {}, {}
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.executescript(schema_sql)
+        existing = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+        def mark(table, kind):
+            if table in existing and kind not in marked.setdefault(table, []):
+                marked[table].append(kind)
+
+        def mark_write(table, kind):
+            mark(table, kind)
+            if table in existing:
+                triggers[table] = [name for (name,) in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name", (table,))]
+
+        for statement in statements(migration_sql):
+            if refused := REFUSED.match(statement):
+                raise ValueError(f'forward migrations may not run {refused[1].upper()}')
+            keyword = statement.split(None, 1)[0].upper()
+            if keyword == 'CREATE' and (index := CREATE_INDEX.match(statement)):
+                mark(index[1], 'CREATE INDEX, partial or not')
+            elif keyword == 'ALTER' and (column := ADD_COLUMN.match(statement)):
+                definition = column[2]
+                if re.search(r'\bCHECK\b|\bREFERENCES\b|\bSTORED\b', definition, re.I) or (
+                        re.search(r'\bNOT\s+NULL\b', definition, re.I) and not CONSTANT_DEFAULT.search(definition)):
+                    mark(column[1], 'ADD COLUMN checked against existing rows')
+            elif keyword == 'ALTER' and (column := DROP_COLUMN.match(statement)):
+                mark(column[1], 'DROP COLUMN')
+            elif keyword == 'DROP' and (table := DROP_TABLE.match(statement)):
+                mark(table[1], 'DROP TABLE')
+            elif keyword in ('INSERT', 'REPLACE', 'UPDATE', 'DELETE', 'WITH', 'CREATE'):
+                access = top_level_access(db, statement)
+                for table in sorted(access['update']):
+                    mark_write(table, 'UPDATE')
+                for table in sorted(access['delete']):
+                    mark_write(table, 'DELETE')
+                if keyword == 'CREATE' and access['create']:
+                    for table in sorted(access['read']):
+                        mark(table, 'CREATE TABLE ... AS SELECT')
+                elif access['insert']:
+                    for table in sorted(access['read']):
+                        mark(table, 'INSERT ... SELECT')
+            db.executescript(statement if statement.endswith(';') else statement + ';')
+    return marked, triggers
+
+
+def check_upgrade_reads(migration, schema_sql, read):
+    """Return the schema after the migration; fail on an undeclared or stale table."""
+    sql = read(migration.path)
+    marked, triggers = upgrade_reads(schema_sql, sql)
+    declared = migration.metadata.get('upgrade_reads', {})
+    meta = Path(migration.path).with_suffix('.json').as_posix()
+    for table in sorted(marked.keys() - declared.keys()):
+        fired = f'; it fires the existing triggers {", ".join(triggers[table])}' if triggers.get(table) else ''
+        raise ValueError(
+            f'{migration.path} reads existing rows of {table} ({", ".join(marked[table])}{fired}). Declare '
+            f'"upgrade_reads": {{"{table}": "..."}} in {meta}: why the read is bounded by live work, or '
+            f'which read (file:line) needs it before ready and why no existing index serves that read')
+    for table in sorted(declared.keys() - marked.keys()):
+        raise ValueError(f'{meta} declares upgrade_reads for {table}, but the migration reads no existing rows of it')
+    return schema_sql + '\n' + sql
+
+
+def check_pending_reads(migrations, read, snapshot):
+    schema = snapshot
+    for m in migrations:
+        if m.pending:
+            schema = check_upgrade_reads(m, schema, read)
+
+
 def generate(migrations, read, snapshot, preview=False):
     outputs = rust_files(migrations, preview)
     outputs[CURRENT] = render_snapshot(migrations, read, preview, snapshot)
@@ -285,6 +417,7 @@ def validated_plan(root, paths, read, base, preview=False):
     pending = tuple(m for m in migrations if m.pending)
     if not pending:
         return SchemaPlan((), (), {}, {})
+    check_pending_reads(migrations, read, snapshot)
     if preview:
         outputs = generate(migrations, read, snapshot, preview=True)
         outputs.update({m.path: m.sql(read) for m in pending})

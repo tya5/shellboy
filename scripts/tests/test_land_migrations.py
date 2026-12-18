@@ -285,6 +285,19 @@ class LandMigrationTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT name FROM schema_migration ORDER BY version').fetchall(),
                              [('0001_initial',), ('0002_zeta',), ('0003_alpha',)])
 
+    def test_an_undeclared_read_of_existing_rows_is_rejected_and_a_declared_one_lands(self):
+        self.migration('original_y', 'CREATE INDEX original_y ON original(x) WHERE x IS NOT NULL;')
+        self.commit('undeclared read')
+        result = self.land()
+        self.assertIn('reads existing rows of original', result.stderr)
+        self.assert_rejected()
+        self.migration('original_y', 'CREATE INDEX original_y ON original(x) WHERE x IS NOT NULL;',
+                       upgrade_reads={'original': 'witness'})
+        self.commit('declared read')
+        result = self.land()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.read('migrations/0002_original_y.json')), {'upgrade_reads': {'original': 'witness'}})
+
     def test_hand_numbered_input_is_rejected_before_writing(self):
         self.write('migrations/0002_partial.sql', 'CREATE TABLE partial(x);')
         self.commit('manually numbered SQL without generated footer')
