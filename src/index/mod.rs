@@ -181,8 +181,10 @@ impl EmbeddingConnections {
 }
 
 type RecoveryStatus = tokio::sync::watch::Receiver<bool>;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 type RecoveryPageFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 type RecoveryPageHook = Box<dyn FnMut(usize) -> Option<RecoveryPageFuture> + Send>;
 
@@ -552,6 +554,7 @@ impl IndexService {
         }
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn observe_recovery_waiter(&self) -> tokio::sync::oneshot::Receiver<()> {
         let (send, receive) = tokio::sync::oneshot::channel();
@@ -571,6 +574,7 @@ impl IndexService {
         }
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn set_recovery_page_hook(
         &self,
@@ -585,6 +589,7 @@ impl IndexService {
         );
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     async fn observe_recovery_page(
         &self,

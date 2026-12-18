@@ -1015,6 +1015,7 @@ impl DbWorker {
 
     /// Observe an inspection connection without interfering with the writer queue.
     /// Owner reads use [`Self::observe_inspection_with_cancel`] with their caller's token.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn observe_inspection<T>(
         &self,

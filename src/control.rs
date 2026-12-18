@@ -644,6 +644,7 @@ impl Control {
     /// The admission probe belongs to one request. A wait that ends before it
     /// registers (refusal, early page, caller or owner cancellation) closes the
     /// probe instead of leaving its observer waiting for an edge that is gone.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn close_events_wait_admission(&self, args: Option<&EventsWaitArgs>) {
         let Some(args) = args else { return };
@@ -652,6 +653,7 @@ impl Control {
             registered.take();
         }
     }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     fn probed_events_wait(command: &Command) -> Option<EventsWaitArgs> {
         match command {

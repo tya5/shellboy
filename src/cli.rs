@@ -3756,6 +3756,7 @@ mod typed_ask_cli_tests {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod layer_registration_cli_tests {
     use super::*;
