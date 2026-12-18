@@ -1855,7 +1855,7 @@ impl Control {
     }
 
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) async fn reapply_shell_intent(
         &self,
         execution: &str,

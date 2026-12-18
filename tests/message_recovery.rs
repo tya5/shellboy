@@ -369,6 +369,9 @@ async fn killed_owner_distinguishes_admitted_input_from_held_and_recovers_once_o
             .await
             .unwrap();
     }
+    // Only Unix witnesses the closed stderr after SIGKILL; elsewhere the relay stays detached as before.
+    #[cfg(not(unix))]
+    drop(stderr);
     let owner = open(root.path()).await;
     let control = Control::new(&owner, root.path().into());
     control.start().await.unwrap();
