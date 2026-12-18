@@ -945,13 +945,19 @@ async fn next_with_clients(
         // the originating group's completion nudges this driver again.
         if attachment_blocked { return Ok(Next::Idle); }
         let mut events:Vec<(String,String)>=tx.prepare("SELECT e.id,json_object('event_id',e.id,'kind',e.kind,'payload',json(e.payload_ref_json)) FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND e.kind<>'context_changed' ORDER BY e.created_at,e.id")?.query_map([&run],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
+        // Messages held while an agent Turn was open start the next Turn, ahead of
+        // background idling and Revisit; deliveries then join that Turn (#725).
+        if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
+            turn=super::revisit::release_tx(&tx,&thread,&run,&now(),super::revisit::AGENT_TURN)?;
+            if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
+        }
         if turn.is_none()&&(!events.is_empty()||attachment_count>0){turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);}
         if turn.is_none() {
             let owned:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE owner_run_id=?1 AND state IN ('starting','running','stopping'))",[&run],|r|r.get(0))?;
             if owned || agent_background {return Ok(Next::Idle);}
             // During shutdown, waiting Revisit messages are handed off at the next start.
             if shutting_down.load(std::sync::atomic::Ordering::SeqCst) && super::revisit::has_pending(&tx,&thread)? { return Ok(Next::Done); }
-            turn=super::revisit::release_tx(&tx,&thread,&run,&now())?;
+            turn=super::revisit::release_tx(&tx,&thread,&run,&now(),super::revisit::RUN_COMPLETION)?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
                 && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys, (&mut committed, &mut execution))? {
@@ -1896,6 +1902,10 @@ mod recovery_notification_tests;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod revisit_tests;
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod agent_hold_tests;
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]

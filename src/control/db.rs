@@ -3014,7 +3014,17 @@ impl Store {
                 unarchived_parent: None,
             }
         } else {
-            assign_message(tx, &id, caller, args, now, input_operation_id)?
+            // An agent connection's prompt is fixed for its open Turn (#725).
+            let agent = tx
+                .query_row(
+                    "SELECT profile_id FROM thread WHERE id=?1 AND deleted_at IS NULL",
+                    [&id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(sql_error)?
+                .is_some_and(|profile| self.clients.snapshot().agent(&profile).is_some());
+            assign_message(tx, &id, caller, args, now, input_operation_id, agent)?
         };
         let message_id = uuid::Uuid::new_v4().to_string();
         let role = if named { "assistant" } else { "user" };
@@ -3144,6 +3154,7 @@ fn assign_message(
     args: &MessageSendArgs,
     now: &str,
     input_operation_id: Option<&str>,
+    agent: bool,
 ) -> Result<MessageAssignment> {
     let MessageSendArgs {
         deliver,
@@ -3201,9 +3212,17 @@ fn assign_message(
             status = DeliveryStatus::Held;
             reason = Some(super::revisit::RUN_COMPLETION);
         } else {
-            assigned_run = Some(run_id.clone());
             let turn:Option<(String,String,i64)>=tx.query_row("SELECT id,state,generation FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait')",[&run_id],|row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional().map_err(sql_error)?;
-            if let Some((turn_id, state, generation)) = turn {
+            if agent
+                && turn
+                    .as_ref()
+                    .is_some_and(|(_, state, _)| state != "recovery_wait")
+            {
+                // Held unassigned; the next Turn of this Run takes it (#725).
+                status = DeliveryStatus::Held;
+                reason = Some(super::revisit::AGENT_TURN);
+            } else if let Some((turn_id, state, generation)) = turn {
+                assigned_run = Some(run_id.clone());
                 assignment = Assignment::ExistingTurn;
                 if state == "recovery_wait" && !human && !resume_recovery {
                     status = DeliveryStatus::Held;
@@ -3247,6 +3266,7 @@ fn assign_message(
                 }
                 assigned_turn = Some(turn_id);
             } else {
+                assigned_run = Some(run_id.clone());
                 let turn_id =
                     super::state::create_turn_tx(tx, id, &run_id, now, now, input_operation_id)
                         .map_err(sql_error)?;
@@ -6572,6 +6592,7 @@ mod interrupted_message_assignment_tests {
                 },
                 "resume",
                 None,
+                false,
             )
             .unwrap();
             assert_eq!(assigned.assignment, Assignment::NewRun);

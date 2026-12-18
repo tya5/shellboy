@@ -2293,6 +2293,52 @@ mod tests {
                         "fail after a fresh session" if grant["session"]["mode"] == "fresh" => {
                             Outcome::Failed
                         }
+                        // services#99: a message arrives during the Turn, which then fails.
+                        "fail with a message waiting" if grant["session"]["mode"] == "fresh" => {
+                            let sent =
+                                invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                                    max_model_requests: None,
+                                    resume_recovery: false,
+                                    human: true,
+                                    sender_label: None,
+                                    deliver: crate::protocol::Deliver::Next,
+                                    thread_id: grant["thread_id"].as_str().map(str::to_owned),
+                                    text: "waiting behind the failure".into(),
+                                }))
+                                .await
+                                .unwrap();
+                            let sent = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error));
+                            assert_eq!(sent["delivery_status"], "held", "{sent}");
+                            Outcome::Failed
+                        }
+                        // The retry carries the held message; another arrives while it runs.
+                        "waiting behind the failure" => {
+                            let sent =
+                                invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                                    max_model_requests: None,
+                                    resume_recovery: false,
+                                    human: true,
+                                    sender_label: None,
+                                    deliver: crate::protocol::Deliver::Next,
+                                    thread_id: grant["thread_id"].as_str().map(str::to_owned),
+                                    text: "arrived during the retry".into(),
+                                }))
+                                .await
+                                .unwrap();
+                            let sent = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error));
+                            assert_eq!(sent["delivery_status"], "held", "{sent}");
+                            Outcome::Completed
+                        }
+                        "arrived during the retry" => {
+                            // A fresh Turn: the answered input is not granted again.
+                            let granted = grant["input"].to_string();
+                            assert!(!granted.contains("waiting behind the failure"), "{granted}");
+                            assert!(
+                                !granted.contains("fail with a message waiting"),
+                                "{granted}"
+                            );
+                            Outcome::Completed
+                        }
                         _ => Outcome::Completed,
                     };
                     if outcome == Outcome::Completed {
@@ -2473,6 +2519,45 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_services_99_sequence_completes() {
+        crate::test_watchdog::watchdog("services#99 sequence", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "fail with a message waiting").await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            assert_eq!(grant_settle_run_end(&data, &run).await["status"], "recovery_wait");
+            let retried = crate::ipc::call(
+                &data,
+                Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.clone())),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(retried.ok, "{:?}", retried.error);
+            assert_eq!(grant_settle_run_end(&data, &run).await["status"], "satisfied");
+            let open = owner.db.call(move |db| {
+                Ok(db.query_row(
+                    "SELECT (SELECT count(*) FROM turn WHERE run_id=?1 AND state<>'completed'),(SELECT count(*) FROM receipt WHERE target_thread_id=?2 AND state IN ('accepted','held'))",
+                    rusqlite::params![run, thread],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+                )?)
+            }).await.unwrap();
+            assert_eq!(open, (0, 0), "every Turn settled and no input was stranded");
+            let turns = owner.db.call({
+                let run = sent["run_id"].as_str().unwrap().to_owned();
+                move |db| Ok(db.query_row("SELECT count(*) FROM turn WHERE run_id=?1", [run], |r| r.get::<_, i64>(0))?)
+            }).await.unwrap();
+            assert_eq!(turns, 2, "the message sent during the retry started one next Turn");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
     }
 
     #[tokio::test]
