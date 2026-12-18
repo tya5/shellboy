@@ -205,6 +205,7 @@ type HeaderBarrier = (
     tokio::sync::oneshot::Receiver<()>,
 );
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 enum ScheduleRefresh {
@@ -213,6 +214,7 @@ enum ScheduleRefresh {
     ScopedFailure { sqlite_primary_code: Option<i32> },
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 type ScheduleRefreshSender = mpsc::UnboundedSender<ScheduleRefresh>;
 

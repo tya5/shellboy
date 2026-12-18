@@ -530,6 +530,7 @@ pub(crate) struct InspectionProgressProbe {
     pub interrupted: Option<oneshot::Sender<()>>,
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 type InjectedSqliteErrors = Arc<Mutex<HashMap<&'static str, i32>>>;
 
@@ -1304,6 +1305,7 @@ impl DbWorker {
     }
 
     /// The owner observes the worker without acquiring a request slot or polling.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(crate) fn inject_sqlite_error_once(&self, job: &'static str, code: i32) {
         assert!(
