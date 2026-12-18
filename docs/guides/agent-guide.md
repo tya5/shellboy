@@ -74,6 +74,7 @@ The JSON's `result.text` contains the text; use `next_cursor` to continue. The f
 | Deliver a result to the person (a report, a generated file, a document, or a built page) | `shellboy artifact add --thread "$SHELLBOY_THREAD_ID" --uri PATH_OR_URI --title TITLE` | Revise with `shellboy artifact update` to keep versions. See [Thread artifacts](#thread-artifacts). |
 | Wait for a shell or read its output | [Waiting for a shell](#waiting-for-a-shell-and-leaving-shells-behind) | Use the work execution ID, not the ID of the wait command |
 | Run a command once or periodically | `shellboy schedule --help` | [Scheduled checks](#scheduled-checks) |
+| Run a command longer than your own tool allows, and be told when it ends | `shellboy schedule add --thread "$SHELLBOY_THREAD_ID" --in 1s --command 'LONG_COMMAND; shellboy message send --thread "$SHELLBOY_THREAD_ID" --text "done: $?"'` | [A long one-shot command](#a-long-one-shot-command-from-an-external-agent) |
 | Keep a watcher running independently of a Run | `shellboy service --help` | [Services](#services-for-long-running-commands) |
 | Command meaning and examples | `shellboy --help` / `shellboy docs search --query 'background'` | `docs get` using the returned guide ID |
 | Current work state | `shellboy status --thread THREAD_ID` | get the target returned by each item; this is saved state, not an inference of OS process liveness |
@@ -92,6 +93,8 @@ If a new native agent session receives a handoff line, open the earlier Thread H
 In an external agent Thread, a message sent while your Turn is open is not added to that Turn: it stays held (`delivery_status: held`, `held_by: response_generation`) and becomes your next prompt, in a new Turn, after you finish. A message sent with `--deliver next` to such a Thread therefore never changes the prompt you are answering.
 
 In an external agent Thread, your process keeps the Shellboy identity it was launched with for as long as it runs, across Turns and Runs. During a Turn, `shellboy` commands act in that Turn. Between Turns, after you end your reply, only read commands work (for example `history`, `thread get`, `message get`, `message list`, `shell get`); a write such as `message send`, `ask`, `reply` or `wait` is refused with `invalid_state` and `details.reason: between_turns`. Make the write in a Turn: your next prompt, or the cycle you start yourself when your own background work ends. Other refusals name their cause in `details.reason`: `revoked` (your process, its handler or the Thread's connection ended), `other_instance` (the owner restarted), `other_thread`. Report them; do not retry under another identity.
+
+A command that outlasts your own tool's time limit is not background work of your process: run it as a one-shot schedule that ends with `shellboy message send` to the Thread; see [A long one-shot command from an external agent](#a-long-one-shot-command-from-an-external-agent).
 
 For a received ask, History's `provenance.message.expect_reply: true` identifies the ask, and its `node_id` is the message ID even after a reply. Read current reply state with `shellboy message get --message MESSAGE_ID`; History does not report reply state or the reply node for the ask.
 
@@ -804,6 +807,17 @@ Scheduled commands and model shells receive the selected owner's
 `SHELLBOY_DATA_DIR`, `SHELLBOY_THREAD_ID`, and `SHELLBOY_SOCKET`. You do not need
 `--data-dir` to call `shellboy` from these shells. Scheduled commands do not
 receive a model shell Origin.
+
+### A long one-shot command from an external agent
+
+A command that runs longer than your own tool allows (for example a full check) is a one-shot schedule, not a service. End the command with `shellboy message send` to your own Thread:
+
+```sh
+shellboy schedule add --thread "$SHELLBOY_THREAD_ID" --in 1s --command \
+  'sh /tmp/checks.sh; shellboy message send --thread "$SHELLBOY_THREAD_ID" --text "checks done: $?"'
+```
+
+`--in` takes a positive duration; `1s` is the smallest, and `0s` and `0` are refused with `invalid_argument`. The outer single quotes keep `$SHELLBOY_THREAD_ID` and `$?` literal until the schedule runs; `$?` is the exit status of the command before it. The message is an ordinary input to the Thread: it wakes the Thread and starts a new Turn, so you can end your Turn after registering the schedule. To stay in the Turn instead, wait with `shellboy wait` and `shell_ended` on the execution (see [Waiting for a shell](#waiting-for-a-shell-and-leaving-shells-behind)). The schedule leaves `schedule list` when it settles; find the run with `shell list --thread THREAD`, then `shell get` and `shell read`. Do not register a service for a command that runs once and ends: a finished service stays listed, disabled, until someone removes it.
 
 ### Services for long-running commands
 
