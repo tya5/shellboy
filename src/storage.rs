@@ -1014,20 +1014,6 @@ impl DbWorker {
     }
 
     /// Observe an inspection connection without interfering with the writer queue.
-    /// Owner reads use [`Self::observe_inspection_with_cancel`] with their caller's token.
-    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-    #[cfg(test)]
-    pub(crate) fn observe_inspection<T>(
-        &self,
-        connection: &mut Connection,
-        kind: &str,
-        queued_at: Instant,
-        requester: Option<&'static str>,
-        operation: impl FnOnce(&mut Connection) -> T,
-    ) -> T {
-        self.observe_inspection_progress(connection, kind, queued_at, requester, None, operation)
-    }
-
     pub(crate) fn observe_inspection_with_cancel<T>(
         &self,
         connection: &mut Connection,
@@ -3578,7 +3564,7 @@ mod slow_job_tests {
                 },
             )
             .unwrap();
-        db.observe_inspection(&mut connection, "HistoryList", crate::test_clock::std_now(), Some("shell"), |conn| {
+        db.observe_inspection_progress(&mut connection, "HistoryList", crate::test_clock::std_now(), Some("shell"), None, |conn| {
             conn.query_row("SELECT test_pause()", [], |r| r.get::<_, i64>(0)).unwrap();
             conn.query_row("WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<10000) SELECT sum(x) FROM n", [], |r| r.get::<_, i64>(0)).unwrap();
             conn.query_row("SELECT test_pause()", [], |r| r.get::<_, i64>(0)).unwrap();
@@ -3628,11 +3614,12 @@ mod slow_job_tests {
         db.attach_diagnostics(diagnostics.clone());
         let mut connection = Connection::open_in_memory().unwrap();
         let queued = crate::test_clock::std_now() - SLOW_JOB_THRESHOLD;
-        let value: String = db.observe_inspection(
+        let value: String = db.observe_inspection_progress(
             &mut connection,
             "HistoryRead",
             queued,
             Some("external"),
+            None,
             |conn| {
                 conn.query_row("SELECT ?1", ["private inspection marker"], |row| row.get(0))
                     .unwrap()
@@ -3683,11 +3670,12 @@ mod slow_job_tests {
             .unwrap();
         let message = "private_message_body_marker";
         let sql = format!("SELECT test_delay() || '{message}'");
-        let value = db.observe_inspection(
+        let value = db.observe_inspection_progress(
             &mut connection,
             "HistoryRead",
             crate::test_clock::std_now() - SLOW_JOB_THRESHOLD,
             Some("shell"),
+            None,
             |conn| {
                 conn.query_row(&sql, [], |row| row.get::<_, String>(0))
                     .unwrap()
