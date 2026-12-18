@@ -596,7 +596,7 @@ rewindow mechanism. There is no new operation, item cursor or reconstruction API
 Opt-in nodes expose `items`, an ordered array of saved typed items, or null with
 `items_unavailable_reason: "response_budget"`. Text items carry opaque canonical
 `item_identity`, authoritative `text` and required `text_complete`. Tool call/result
-items expose verified `execution_ids`, never argument/output JSON as prose. A delegated step's tool call also carries an optional bounded `display { description?, argument_excerpt? }` from the display outline's argument extraction; native calls and all results do not ([#729](protocol-versions/next-729.md)). Readable reasoning (#299) uses `reasoning_text { item_identity, text,
+items expose verified `execution_ids`, never argument/output JSON as prose. A delegated step's tool call also carries an optional bounded `display { description?, argument_excerpt? }` from the display outline's argument extraction; native calls and all results do not ([#729](protocol-versions/131.md)). Readable reasoning (#299) uses `reasoning_text { item_identity, text,
 text_complete }` only for non-whitespace strings in exact saved
 `assistant_response.output[].type = reasoning` leaves: `summary[]` parts tagged
 `summary_text`, then `content[]` parts tagged `reasoning_text`, preserving order
