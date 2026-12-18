@@ -394,6 +394,15 @@ record!(ToolDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")] name: Option<String>,
     name_state: ToolFieldAvailability
 });
+// Display facts of a delegated (external agent) call, read from its saved arguments
+// when the item is built (#729). Each field is absent when the arguments lack it.
+record!(ToolCallDisplay {
+    /// The call's `description`, bounded like a native shell description.
+    #[serde(default, skip_serializing_if = "Option::is_none")] description: Option<String>,
+    /// The first of `command`, `file_path`, `pattern`, `url`, `query`, bounded like a
+    /// native shell `command_excerpt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")] argument_excerpt: Option<String>
+});
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -413,6 +422,9 @@ pub enum HistoryItem {
         execution_ids: Vec<String>,
         descriptor: ToolDescriptor,
         detail_availability: ToolDetailAvailability,
+        /// Only on delegated Turns' calls; native calls take theirs from execution links.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display: Option<ToolCallDisplay>,
     },
     ToolResult {
         item_identity: String,

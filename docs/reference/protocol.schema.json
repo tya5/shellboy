@@ -7332,6 +7332,17 @@
             "detail_availability": {
               "$ref": "#/definitions/ToolDetailAvailability"
             },
+            "display": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ToolCallDisplay"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only on delegated Turns' calls; native calls take theirs from execution links."
+            },
             "execution_ids": {
               "items": {
                 "type": "string"
@@ -21235,6 +21246,25 @@
         "node_id",
         "at"
       ],
+      "type": "object"
+    },
+    "ToolCallDisplay": {
+      "properties": {
+        "argument_excerpt": {
+          "description": "The first of `command`, `file_path`, `pattern`, `url`, `query`, bounded like a\nnative shell `command_excerpt`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "The call's `description`, bounded like a native shell description.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "ToolDescriptor": {

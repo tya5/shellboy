@@ -693,3 +693,100 @@ fn attachment_id_bytes_share_the_whole_node_projection_budget() {
     assert!(omitted["items"].is_null());
     assert_eq!(omitted["items_unavailable_reason"], "response_budget");
 }
+
+#[test]
+fn delegated_tool_calls_carry_display_facts_and_native_calls_do_not() {
+    let mut db = db();
+    let long = format!("printf '{}'", "界".repeat(100));
+    let calls = [
+        (
+            "bash-described",
+            "Bash",
+            json!({"command":"rg -n detail web","description":"Find detail policy uses"}),
+        ),
+        (
+            "bash-plain",
+            "Bash",
+            json!({"command":"git log --oneline -3"}),
+        ),
+        (
+            "read",
+            "Read",
+            json!({"file_path":"/synthetic/src/history/items.rs"}),
+        ),
+        ("long", "Bash", json!({ "command": long })),
+        ("other", "Task", json!({"prompt":"no main argument"})),
+    ];
+    let mut output: Vec<Value> = calls
+        .iter()
+        .map(|(call, name, arguments)| {
+            json!({"type":"function_call","call_id":call,"name":name,"arguments":arguments.to_string()})
+        })
+        .collect();
+    output.push(
+        json!({"type":"function_call","call_id":"broken","name":"Bash","arguments":"{not json"}),
+    );
+    // The payload shape `settle_delegated_step` saves.
+    append(
+        &mut db,
+        "delegated",
+        "assistant_response",
+        json!({"output":output,"reasoning_epoch":0,"group_id":"g","delegated_step":true}),
+    );
+    for (call, _, _) in calls {
+        append(
+            &mut db,
+            &format!("result-{call}"),
+            "tool_result",
+            json!({"item":{"type":"function_call_output","call_id":call,"output":"synthetic output"},"group_id":"g"}),
+        );
+    }
+    let native_payload = json!({"output":[{"type":"function_call","call_id":"native","name":"shell",
+        "arguments":json!({"command":"git status","description":"Show status"}).to_string()}]});
+    append(&mut db, "native", "assistant_response", native_payload);
+
+    let result = serde_json::to_value(window(&db, &args()).unwrap()).unwrap();
+    let nodes = result["items"].as_array().unwrap();
+    let delegated = &nodes[0]["items"];
+    assert_eq!(
+        delegated[0]["display"],
+        json!({"description":"Find detail policy uses","argument_excerpt":"rg -n detail web"})
+    );
+    assert_eq!(
+        delegated[1]["display"],
+        json!({"argument_excerpt":"git log --oneline -3"})
+    );
+    assert_eq!(
+        delegated[2]["display"],
+        json!({"argument_excerpt":"/synthetic/src/history/items.rs"})
+    );
+    // The native shell row's command_excerpt bound.
+    let excerpt = delegated[3]["display"]["argument_excerpt"]
+        .as_str()
+        .unwrap();
+    assert_eq!(excerpt.chars().count(), 80);
+    assert!(long.starts_with(excerpt));
+    for absent in [4, 5] {
+        assert!(delegated[absent].get("display").is_none(), "{absent}");
+        assert_eq!(delegated[absent]["kind"], "tool_call");
+    }
+    // Results never carry display facts or output.
+    for node in &nodes[1..6] {
+        assert_eq!(node["items"][0]["kind"], "tool_result");
+        assert!(node["items"][0].get("display").is_none());
+        assert!(!node["items"].to_string().contains("synthetic output"));
+    }
+    // Native calls: exactly the pre-#729 encoding, with no display.
+    assert_eq!(
+        nodes[6]["items"],
+        json!([{
+            "kind":"tool_call",
+            "item_identity":"[\"native\",\"/output/0\"]",
+            "execution_ids":[],
+            "descriptor":{"call_id":"native","call_id_state":"available","name":"shell","name_state":"available"},
+            "detail_availability":"unavailable"
+        }])
+    );
+    let decoded: HistoryWindow = serde_json::from_value(result.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), result);
+}

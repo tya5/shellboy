@@ -769,8 +769,9 @@ const EXECUTION_RELATION: &str = concat!(
 #[doc(hidden)]
 pub fn execution_links_statement_for_tests() -> String {
     format!(
-        "SELECT c.group_id,c.call_id,c.ordinal,c.state,s.id,s.state,s.cwd,substr(COALESCE(json_extract(s.shell_json,'$.command'),''),1,81),(SELECT tr.node_id FROM tool_result tr WHERE tr.group_id=c.group_id AND tr.call_id=c.call_id),(SELECT CASE WHEN COUNT(DISTINCT o.node_id)=1 THEN MIN(o.node_id) END FROM output_item o WHERE o.attempt_id=g.attempt_id AND {request}),CASE WHEN json_valid(s.shell_json) THEN CASE WHEN json_type(s.shell_json,'$.description')='text' THEN substr(json_extract(s.shell_json,'$.description'),1,80) END END {EXECUTION_RELATION} ORDER BY g.rowid,c.ordinal LIMIT 8",
+        "SELECT c.group_id,c.call_id,c.ordinal,c.state,s.id,s.state,s.cwd,substr(COALESCE(json_extract(s.shell_json,'$.command'),''),1,{read}),(SELECT tr.node_id FROM tool_result tr WHERE tr.group_id=c.group_id AND tr.call_id=c.call_id),(SELECT CASE WHEN COUNT(DISTINCT o.node_id)=1 THEN MIN(o.node_id) END FROM output_item o WHERE o.attempt_id=g.attempt_id AND {request}),CASE WHEN json_valid(s.shell_json) THEN CASE WHEN json_type(s.shell_json,'$.description')='text' THEN substr(json_extract(s.shell_json,'$.description'),1,80) END END {EXECUTION_RELATION} ORDER BY g.rowid,c.ordinal LIMIT 8",
         request = tool_request_item!("o"),
+        read = COMMAND_EXCERPT_CHARS + 1,
     )
 }
 fn execution_links(
@@ -794,14 +795,23 @@ fn execution_links(
     Ok((rows, count))
 }
 
-fn execution_link_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryExecutionLink> {
-    let command: String = row.get(7)?;
-    let command_truncated = command.chars().count() > 80;
-    let command_excerpt = command
+/// Characters of a command shown beside a tool row; the SQL reads one more to see truncation.
+pub(crate) const COMMAND_EXCERPT_CHARS: usize = 80;
+
+/// The one bound for a tool row's argument excerpt: native shell links and delegated
+/// tool call items (#729) both use it. Returns the excerpt and whether it was cut.
+pub(crate) fn command_excerpt(command: &str) -> (String, bool) {
+    let excerpt = command
         .chars()
-        .take(80)
+        .take(COMMAND_EXCERPT_CHARS)
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
+    (excerpt, command.chars().count() > COMMAND_EXCERPT_CHARS)
+}
+
+fn execution_link_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryExecutionLink> {
+    let command: String = row.get(7)?;
+    let (command_excerpt, command_truncated) = command_excerpt(&command);
     Ok(HistoryExecutionLink {
         group_id: row.get(0)?,
         call_id: row.get(1)?,
