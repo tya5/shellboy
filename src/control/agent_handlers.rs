@@ -2289,6 +2289,7 @@ mod tests {
                             .unwrap_or_else(|| panic!("{:?}", opened.error))["kind"],
                         "accepted"
                     );
+                    let mut background_pending = false;
                     let outcome = match text.as_str() {
                         "fail after a fresh session" if grant["session"]["mode"] == "fresh" => {
                             Outcome::Failed
@@ -2329,6 +2330,25 @@ mod tests {
                             assert_eq!(sent["delivery_status"], "held", "{sent}");
                             Outcome::Completed
                         }
+                        // The Turn ends with background work still pending (#713).
+                        "finish with background pending" => {
+                            let sent =
+                                invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                                    max_model_requests: None,
+                                    resume_recovery: false,
+                                    human: true,
+                                    sender_label: None,
+                                    deliver: crate::protocol::Deliver::Next,
+                                    thread_id: grant["thread_id"].as_str().map(str::to_owned),
+                                    text: "arrived before the background ended".into(),
+                                }))
+                                .await
+                                .unwrap();
+                            let sent = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error));
+                            assert_eq!(sent["delivery_status"], "held", "{sent}");
+                            background_pending = true;
+                            Outcome::Completed
+                        }
                         "arrived during the retry" => {
                             // A fresh Turn: the answered input is not granted again.
                             let granted = grant["input"].to_string();
@@ -2350,7 +2370,7 @@ mod tests {
                         assert_eq!(answered.result.unwrap()["kind"], "accepted");
                     }
                     let finished = invoke(Command::AgentTurnFinish(FinishArgs {
-                        background_pending: false,
+                        background_pending,
                         reported_selection: None,
                         failure_reason: None,
                         handler: key.clone(),
@@ -2558,6 +2578,41 @@ mod tests {
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
         }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn held_input_starts_the_next_turn_while_agent_background_is_pending() {
+        crate::test_watchdog::watchdog("held input with agent background", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "finish with background pending").await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            // The second Turn reports no background work, so the Run can end.
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            let turns = owner
+                .db
+                .call(move |db| {
+                    let mut query =
+                        db.prepare("SELECT state FROM turn WHERE run_id=?1 ORDER BY rowid")?;
+                    let rows = query
+                        .query_map([run], |r| r.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(rows)
+                })
+                .await
+                .unwrap();
+            assert_eq!(turns, vec!["completed".to_owned(), "completed".to_owned()]);
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

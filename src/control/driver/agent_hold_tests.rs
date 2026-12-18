@@ -166,3 +166,36 @@ async fn stopping_an_agent_run_hands_off_its_held_messages() {
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
 }
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test]
+async fn a_restart_rehold_takes_agent_turn_messages_outside_the_revisit_summary() {
+    let root = tempfile::tempdir().unwrap();
+    let (owner, control) = owner(root.path()).await;
+    let held = send(&owner, &control, "agent-t", "held at a crash").await;
+    let summary = control
+        .store
+        .database
+        .call(|db| Ok(super::super::revisit::summary_for_run(db, "agent-r")?))
+        .await
+        .unwrap();
+    assert_eq!(summary, None, "an agent-Turn hold is not a Revisit message");
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+    // Startup settles the previous owner's work and re-holds waiting input.
+    let owner = DataOwner::start(None, Some(root.path().join("data")), root.path().into())
+        .await
+        .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    assert_eq!(
+        receipt(&control, &held).await,
+        (
+            "held".into(),
+            Some("previous_instance_interrupted".into()),
+            None
+        ),
+        "no message stays waiting for a Turn that no longer exists"
+    );
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
