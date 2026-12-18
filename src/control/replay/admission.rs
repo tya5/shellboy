@@ -9,14 +9,33 @@ pub(super) fn preamble(
     node: &str,
     selected_thread: &str,
 ) -> rusqlite::Result<Option<String>> {
+    preamble_where(db, node, selected_thread, "r.path_admission='admitted'")
+}
+
+/// The same preamble for a message still held for the agent's next Turn,
+/// whose receipt facts are already fixed at send (#730).
+pub(super) fn held_preamble(
+    db: &Connection,
+    node: &str,
+    thread: &str,
+) -> rusqlite::Result<Option<String>> {
+    preamble_where(db, node, thread, "r.state='held'")
+}
+
+fn preamble_where(
+    db: &Connection,
+    node: &str,
+    selected_thread: &str,
+    admission: &str,
+) -> rusqlite::Result<Option<String>> {
     // Resolve inherited bodies to their creation Thread, not the selected fork.
     let row: Option<(String, bool, Option<String>)> = db.query_row(
-        "SELECT r.sender_json, COALESCE(json_extract(r.result_json,'$.expect_reply')=1,0),
+        &format!("SELECT r.sender_json, COALESCE(json_extract(r.result_json,'$.expect_reply')=1,0),
             CASE WHEN json_type(r.result_json,'$.reply_to')='text' AND length(CAST(json_extract(r.result_json,'$.reply_to') AS BLOB))<=256 THEN json_extract(r.result_json,'$.reply_to') END
          FROM receipt r JOIN node n ON n.id=r.message_node_id LEFT JOIN turn t ON t.id=n.turn_id
          WHERE r.message_node_id=?1 AND r.target_thread_id=COALESCE(t.thread_id,?2)
-           AND r.path_admission='admitted' AND json_extract(r.result_json,'$.to_human') IS NOT 1
-           AND length(CAST(r.sender_json AS BLOB))<=8192",
+           AND {admission} AND json_extract(r.result_json,'$.to_human') IS NOT 1
+           AND length(CAST(r.sender_json AS BLOB))<=8192"),
         [node, selected_thread], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
     ).optional()?;
     Ok(row.and_then(|(sender, expect, reply)| {

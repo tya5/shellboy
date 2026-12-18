@@ -1408,10 +1408,6 @@
           "default": false,
           "type": "boolean"
         },
-        "mid_turn_input": {
-          "default": false,
-          "type": "boolean"
-        },
         "model_options": {
           "default": false,
           "type": "boolean"
@@ -17897,6 +17893,10 @@
         "load_session": {
           "description": "ACP `agentCapabilities.loadSession`: the agent can load this session\nagain after its process ends.",
           "type": "boolean"
+        },
+        "mid_turn_input": {
+          "description": "The handler can give a message to this session's running prompt (#730).\nAbsent means it cannot: messages wait for the next Turn.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -21651,6 +21651,27 @@
             "kind",
             "call_id",
             "output"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The handler gave these held messages to the agent's running prompt\n(#730). A send-order prefix of the Thread's held messages, by message\nID; Core then joins them to this Turn.",
+          "properties": {
+            "kind": {
+              "const": "input",
+              "type": "string"
+            },
+            "message_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "message_ids"
           ],
           "type": "object"
         }

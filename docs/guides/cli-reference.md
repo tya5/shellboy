@@ -189,7 +189,10 @@ using the epoch from that request connection's Welcome. For exact replay, send
 the qualified ID from the response with the same payload. The relay preserves
 qualified IDs verbatim, so Core can refuse a stale ID. To observe cancellation or retirement without claiming
 new work, send `agent.turn.wait` with the claimed `args.attempt_id` on a
-separate relay from any concurrent requests. Omit that field to pull work.
+separate relay from any concurrent requests. When the session declared
+`mid_turn_input`, that wait also returns `{kind: input, messages}` with the
+Thread's held messages; acknowledge the ones given to the running prompt with
+`agent.turn.append` `{kind: input, message_ids}`. Omit that field to pull work.
 To launch a Thread's agent process, call `agent.process.issue` with the live
 claim's `attempt_id` and a new plain UUID `launch_id`. The relay qualifies both
 IDs on the issue request's connection. The successful response includes the

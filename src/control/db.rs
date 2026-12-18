@@ -2993,6 +2993,7 @@ impl Store {
                 .with_recovery_hint());
             }
         }
+        let mut agent_connection = None;
         let MessageAssignment {
             run: assigned_run,
             turn: assigned_turn,
@@ -3015,7 +3016,7 @@ impl Store {
             }
         } else {
             // An agent connection's prompt is fixed for its open Turn (#725).
-            let agent = tx
+            agent_connection = tx
                 .query_row(
                     "SELECT profile_id FROM thread WHERE id=?1 AND deleted_at IS NULL",
                     [&id],
@@ -3023,8 +3024,16 @@ impl Store {
                 )
                 .optional()
                 .map_err(sql_error)?
-                .is_some_and(|profile| self.clients.snapshot().agent(&profile).is_some());
-            assign_message(tx, &id, caller, args, now, input_operation_id, agent)?
+                .filter(|profile| self.clients.snapshot().agent(profile).is_some());
+            assign_message(
+                tx,
+                &id,
+                caller,
+                args,
+                now,
+                input_operation_id,
+                agent_connection.is_some(),
+            )?
         };
         let message_id = uuid::Uuid::new_v4().to_string();
         let role = if named { "assistant" } else { "user" };
@@ -3118,6 +3127,15 @@ impl Store {
             result
                 .wait_keys
                 .extend(Key::recovery(id.clone(), run, turn));
+        }
+        // The running agent Turn's handler can give a held message to its
+        // prompt when its session declared mid-turn input (#730).
+        if reason == Some(super::revisit::AGENT_TURN)
+            && let Some(connection) = agent_connection
+        {
+            result
+                .wait_keys
+                .push(Key::AgentHandler(connection, Some(id.clone())));
         }
         if wake {
             result.quiet_wake_threads.push(id);

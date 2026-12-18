@@ -774,6 +774,36 @@ impl ReplayCache {
         state.compact_metadata();
     }
 }
+/// One saved message that is not on the selected path yet, projected as a
+/// grant projects its input: the sender preamble, then the converted items (#730).
+pub(crate) fn project_message_node(
+    db: &Connection,
+    thread: &str,
+    node: &str,
+    epoch: i64,
+) -> Result<Vec<Value>, StorageError> {
+    let (kind, body): (String, String) = db.query_row(
+        "SELECT kind,payload_json FROM node WHERE id=?1",
+        [node],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let value: Value =
+        serde_json::from_str(&body).map_err(|error| StorageError::Schema(error.to_string()))?;
+    let mut items = convert_source(value, epoch, false, false);
+    let preamble = if kind == "user" {
+        admission::held_preamble(db, node, thread)?
+    } else {
+        None
+    };
+    if let Some(text) = preamble.filter(|_| !items.is_empty()) {
+        items.insert(
+            0,
+            serde_json::json!({"role":"developer","content":[{"type":"input_text","text":text}]}),
+        );
+    }
+    Ok(items)
+}
+
 pub(crate) fn convert(value: Value, epoch: i64) -> Vec<Value> {
     convert_source(value, epoch, false, false)
 }
