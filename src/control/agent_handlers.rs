@@ -3863,6 +3863,51 @@ mod tests {
             let reason = &detail["context"]["recovery_reason"];
             assert!(reason["details"].get("agent_failure_reason").is_none());
             assert!(reason["message"].as_str().is_some_and(|message| !message.trim().is_empty()));
+            let generic_message = reason["message"].as_str().unwrap().to_owned();
+
+            // #726: each typed reason reaches the attempt end, Turn recovery and
+            // `thread get` as that same typed value, each with its own message.
+            use shellboy_protocol::agent::{AgentFailureReason, AgentStopReason};
+            let mut messages = std::collections::BTreeSet::new();
+            for (typed, wire) in [
+                (AgentFailureReason::InputUnsupported, json!("input_unsupported")),
+                (AgentFailureReason::AgentStopped { stop_reason: AgentStopReason::MaxTokens }, json!({"agent_stopped":{"stop_reason":"max_tokens"}})),
+                (AgentFailureReason::AgentStopped { stop_reason: AgentStopReason::MaxTurnRequests }, json!({"agent_stopped":{"stop_reason":"max_turn_requests"}})),
+                (AgentFailureReason::AgentStopped { stop_reason: AgentStopReason::Refusal }, json!({"agent_stopped":{"stop_reason":"refusal"}})),
+                (AgentFailureReason::AgentError { code: -32603 }, json!({"agent_error":{"code":-32603}})),
+            ] {
+                let thread = create().await;
+                let (baseline, _) = invoke(events(&thread, None), None).await;
+                let publication = subscribe(&thread);
+                let run = send(&thread, "report a typed failure").await;
+                publication.notify.notified().await;
+                let handler = key_of(Slot::turn("fixture", &thread)).await;
+                let (grant, _) = invoke(pull(&handler, None), None).await;
+                assert_eq!(grant["run_id"], run);
+                let mut typed_finish = finish(&handler, &grant, Outcome::Failed);
+                if let Command::AgentTurnFinish(args) = &mut typed_finish {
+                    args.failure_reason = Some(typed);
+                }
+                assert_eq!(invoke(typed_finish, None).await.0["kind"], "reported");
+                let (page, _) = invoke(events(&thread, Some(baseline["change_cursor"].as_str().unwrap().into())), None).await;
+                assert!(page["attempt_ends"].as_array().unwrap().iter().any(|event| {
+                    event["attempt_id"] == grant["attempt_id"] && event["agent_failure_reason"] == wire
+                }));
+                let (detail, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
+                    turn_id: grant["turn_id"].as_str().unwrap().into(),
+                }), None).await;
+                assert_eq!(detail["state"], "recovery_wait");
+                let reason = &detail["context"]["recovery_reason"];
+                assert_eq!(reason["details"]["agent_failure_reason"], wire);
+                let (thread_read, _) = invoke(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    include_execution: false, thread_id: Some(thread.clone()), display: false,
+                }), None).await;
+                let saved: Value = serde_json::from_str(thread_read["recovery_reason"].as_str().unwrap()).unwrap();
+                assert_eq!(saved["details"]["agent_failure_reason"], wire);
+                assert_eq!(saved["message"], reason["message"]);
+                assert!(messages.insert(reason["message"].as_str().unwrap().to_owned()));
+            }
+            assert!(!messages.contains(generic_message.as_str()));
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();

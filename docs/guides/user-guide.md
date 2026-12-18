@@ -508,7 +508,9 @@ Core if you want to validate the file, then use `config get` to confirm the owne
   a confirmed response; Shellboy does not retry it automatically.
 - If a Turn fails, `shellboy run get --run RUN_ID` can show whether the agent is
   not signed in, refused the selected model or effort, exited before finishing,
-  or refused the request. Sign in to the agent or choose a supported model or
+  refused the request, could not accept the Turn's input, stopped at its output
+  token limit or its request limit for one Turn, refused to continue, or
+  returned an error code. Sign in to the agent or choose a supported model or
   effort before deciding whether to retry. Unclassified failures still show the
   generic message.
 - Use `/models local_agent` to see the model IDs currently published for the loaded agent

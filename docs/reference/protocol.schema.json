@@ -285,12 +285,75 @@
     },
     "AgentFailureReason": {
       "description": "A classified agent failure; handlers omit this when they cannot classify it.",
+      "oneOf": [
+        {
+          "enum": [
+            "not_signed_in",
+            "selection_refused",
+            "session_resume_failed",
+            "agent_exited",
+            "refused"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "input_unsupported",
+          "description": "The handler cannot give the granted input to this agent.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The agent ended the prompt with a stop reason that is not a completion.",
+          "properties": {
+            "agent_stopped": {
+              "additionalProperties": false,
+              "properties": {
+                "stop_reason": {
+                  "$ref": "#/definitions/AgentStopReason"
+                }
+              },
+              "required": [
+                "stop_reason"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "agent_stopped"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The agent answered the prompt with a JSON-RPC error. Only its code is kept.",
+          "properties": {
+            "agent_error": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "agent_error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentStopReason": {
+      "description": "The agent's own reason for ending a prompt unfinished.",
       "enum": [
-        "not_signed_in",
-        "selection_refused",
-        "session_resume_failed",
-        "agent_exited",
-        "refused"
+        "max_tokens",
+        "max_turn_requests",
+        "refusal"
       ],
       "type": "string"
     },

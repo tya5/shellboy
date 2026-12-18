@@ -213,9 +213,12 @@ facts for its 256 most recently retired claims. An older
 pull returns `operation_expired` rather than accepting new work under that ID.
 The relay does not retry or rewrite requests.
 For `agent.turn.finish` with `outcome: "failed"`, supply `failure_reason`
-only when it is one of `not_signed_in`, `selection_refused`, `agent_exited`, or
-`refused`. Omit it for an unclassified failure. Core rejects unknown reasons
-and supplies the display message itself.
+only when it is one of `not_signed_in`, `selection_refused`,
+`session_resume_failed`, `agent_exited`, `refused`, `input_unsupported`,
+`{"agent_stopped":{"stop_reason":R}}` with R `max_tokens`, `max_turn_requests`
+or `refusal`, or `{"agent_error":{"code":N}}` with the integer JSON-RPC code of
+the agent's prompt reply. Omit it for an unclassified failure. Core rejects
+unknown reasons and supplies the display message itself.
 Check `ok` on every response; if a line cannot be decoded far enough to
 identify its operation, the error has an empty `operation_id`. Close stdin
 to end the relay. Do not log tokens or raw handler frames.
@@ -413,8 +416,10 @@ are omitted. This read has no cursor or usage totals.
 For a classified external-agent failure, `run get` and `turn get` include
 `context.recovery_reason.details.agent_failure_reason` and a Core-authored
 `context.recovery_reason.message`. Reasons are `not_signed_in`,
-`selection_refused`, `agent_exited`, and `refused`. Unclassified failures keep
-the generic message. No agent output or process diagnostics are relayed here.
+`selection_refused`, `session_resume_failed`, `agent_exited`, `refused`,
+`input_unsupported`, `{"agent_stopped":{"stop_reason":R}}` (R is `max_tokens`,
+`max_turn_requests` or `refusal`) and `{"agent_error":{"code":N}}`.
+Unclassified failures keep the generic message. No agent output or process diagnostics are relayed here.
 
 `run get` and `turn get` also include `usage_totals`. Counts use saved
 completed/failed/incomplete model attempts, not proof of client transmission.
