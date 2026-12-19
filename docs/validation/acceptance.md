@@ -1,5 +1,20 @@
 # Validation record
 
+## Core v0.30.0 release readiness
+
+The approved source cut is Core main `df291db700ddb4b47dd58b08a4023dc1471e0bd7`.
+Use the [publication policy](../development/publication.md#release-validation-gates-57)
+to verify the release commit separately; do not carry results forward to another SHA.
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Source cut | Verified, untagged | Native IPC 132, owner DB schema 105, CLI contract 1. |
+| Hosted CI on the source cut | Passed | [Run 50459474649](https://github.com/tya5/shellboy/actions/runs/50459474649) passed quality, both native shards on Ubuntu and Windows, three native shards on macOS, and macOS DB observation. [Run 50463449486](https://github.com/tya5/shellboy/actions/runs/50463449486) reused that evidence. |
+| Third-party notice generation | Passed on source cut | The quality job in run 50459474649 generated `THIRD-PARTY-NOTICES.html` from the locked checkout with the checked-in generator; release archives were not checked. |
+| Release commit qualification and publication | Not done | No release commit qualification, tag or publication is recorded. |
+| Archives, installation, upgrade and rollback | Not done | No release archive, installed binary, v0.29.0 owner-data upgrade or rollback verified here. |
+| Physical-host and real-provider checks | Not done | No physical-host or live-provider qualification is recorded. |
+
 ## Core v0.29.0 release readiness
 
 The approved source cut is Core main `0d509bac7eb5e07b07e45cab204ce1a44bd68af7`.
