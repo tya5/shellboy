@@ -22602,6 +22602,10 @@
         },
         "handler": {
           "$ref": "#/definitions/HandlerKey"
+        },
+        "input": {
+          "description": "With `attempt_id`: also return the Thread's held messages when the\nsession declared `mid_turn_input` (#730). A handler turns this off for\nthe rest of the attempt after a steer fails, so send order holds.",
+          "type": "boolean"
         }
       },
       "required": [

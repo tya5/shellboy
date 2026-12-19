@@ -22,6 +22,11 @@ pub struct WaitArgs {
     /// Observe only this claimed attempt; never accept fresh work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt_id: Option<String>,
+    /// With `attempt_id`: also return the Thread's held messages when the
+    /// session declared `mid_turn_input` (#730). A handler turns this off for
+    /// the rest of the attempt after a steer fails, so send order holds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub input: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -1421,6 +1421,7 @@ impl Control {
         key: HandlerKey,
         pull: String,
         attempt: Option<&str>,
+        input: bool,
     ) -> Result<Value, ApiError> {
         #[cfg(test)]
         if let Some(cut) = self.agent_handlers.pull_cut.lock().await.as_mut()
@@ -1448,10 +1449,12 @@ impl Control {
                 if let Some(retired) = handler.retired.exact(attempt) {
                     return Ok(retired.observation());
                 }
-                let mid_turn_input = handler
-                    .capabilities
-                    .as_ref()
-                    .is_some_and(|capabilities| capabilities.mid_turn_input);
+                // Asked for, and declared by this session (#730).
+                let mid_turn_input = input
+                    && handler
+                        .capabilities
+                        .as_ref()
+                        .is_some_and(|capabilities| capabilities.mid_turn_input);
                 let turn = handler
                     .turns
                     .iter()
@@ -1799,6 +1802,7 @@ mod tests {
                 let first = crate::ipc::call(
                     &data,
                     Command::AgentTurnWait(WaitArgs {
+                        input: false,
                         handler: key.clone(),
                         attempt_id: None,
                     }),
@@ -1906,6 +1910,7 @@ mod tests {
             .block_on(async {
                 let invoke = |command, operation| crate::ipc::call(&data, command, operation, None);
                 let wait = Command::AgentTurnWait(WaitArgs {
+                    input: false,
                     handler: key.clone(),
                     attempt_id: None,
                 });
@@ -2015,6 +2020,7 @@ mod tests {
                             let turn_id = grant["turn_id"].as_str().unwrap().to_owned();
                             let observe = |attempt_id| {
                                 Command::AgentTurnWait(WaitArgs {
+                                    input: false,
                                     handler: key.clone(),
                                     attempt_id: Some(attempt_id),
                                 })
@@ -2294,6 +2300,7 @@ mod tests {
                 let invoke = |command| crate::ipc::call(&data, command, None, None);
                 loop {
                     let pulled = invoke(Command::AgentTurnWait(WaitArgs {
+                        input: false,
                         handler: key.clone(),
                         attempt_id: None,
                     }))
@@ -2375,6 +2382,7 @@ mod tests {
                     };
                     let wait_input = || async {
                         let waited = invoke(Command::AgentTurnWait(WaitArgs {
+                            input: true,
                             handler: key.clone(),
                             attempt_id: Some(attempt_id.clone()),
                         }))
@@ -2396,6 +2404,15 @@ mod tests {
                             assert_eq!(first.result.unwrap()["kind"], "accepted");
                             let one = send_held("joined one").await;
                             let two = send_held("joined two").await;
+                            // Input is observed on a claimed attempt only.
+                            let unclaimed = invoke(Command::AgentTurnWait(WaitArgs {
+                                input: true,
+                                handler: key.clone(),
+                                attempt_id: None,
+                            }))
+                            .await
+                            .unwrap_err();
+                            assert_eq!(unclaimed.code, crate::protocol::ErrorCode::InvalidArgument);
                             let input = wait_input().await;
                             assert_eq!(input["kind"], "input", "{input}");
                             let listed = input["messages"].as_array().unwrap();
@@ -3199,6 +3216,7 @@ mod tests {
         let grant = crate::ipc::call(
             &data,
             Command::AgentTurnWait(WaitArgs {
+                input: false,
                 handler: key.clone(),
                 attempt_id: None,
             }),
@@ -3343,6 +3361,7 @@ mod tests {
                 let mut socket = std::net::TcpStream::connect(rendezvous.trim()).unwrap();
                 loop {
                     let reply = invoke(Command::AgentTurnWait(WaitArgs {
+                        input: false,
                         handler: key.clone(),
                         attempt_id: None,
                     }))
@@ -3505,6 +3524,7 @@ mod tests {
                     }
                     if text == "stop after tools" {
                         let stopped = invoke(Command::AgentTurnWait(WaitArgs {
+                            input: false,
                             handler: key.clone(),
                             attempt_id: Some(attempt_id.clone()),
                         }))
@@ -3898,7 +3918,7 @@ mod tests {
             let quiet_run = send(&quiet_thread, "quiet turn").await;
             publication.notify.notified().await;
             let handler = key_of(Slot::turn("fixture", &quiet_thread)).await;
-            let pull = |handler: &HandlerKey, attempt_id| Command::AgentTurnWait(WaitArgs { handler: handler.clone(), attempt_id });
+            let pull = |handler: &HandlerKey, attempt_id| Command::AgentTurnWait(WaitArgs { input: false, handler: handler.clone(), attempt_id });
             let (quiet, quiet_pull) = invoke(pull(&handler, None), None).await;
             assert_eq!(quiet["run_id"], quiet_run);
             let quiet_attempt = quiet["attempt_id"].as_str().unwrap().to_owned();
@@ -4385,11 +4405,11 @@ mod tests {
                 }), None).await;
                 publication.notify.notified().await;
                 let key = key_of(thread).await;
-                let (grant, _) = invoke(Command::AgentTurnWait(WaitArgs { handler: key.clone(), attempt_id: None }), None).await;
+                let (grant, _) = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }), None).await;
                 assert_eq!(grant["run_id"], sent["run_id"]);
                 (key, grant)
             };
-            let pull = async |key: &HandlerKey| invoke(Command::AgentTurnWait(WaitArgs { handler: key.clone(), attempt_id: None }), None).await.0;
+            let pull = async |key: &HandlerKey| invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }), None).await.0;
             let finish = async |key: &HandlerKey, grant: &Value, background_pending| invoke(Command::AgentTurnFinish(FinishArgs {
                 handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
                 failure_reason: None, usage: None, reported_selection: None, background_pending,
@@ -4532,7 +4552,7 @@ mod tests {
                 human: true, thread_id: Some(thread.into()), text: text.into(), deliver: crate::protocol::Deliver::Next,
                 sender_label: None, max_model_requests: None, resume_recovery: false,
             });
-            let pull = async |key: &HandlerKey, attempt_id: Option<&Value>| invoke(Command::AgentTurnWait(WaitArgs {
+            let pull = async |key: &HandlerKey, attempt_id: Option<&Value>| invoke(Command::AgentTurnWait(WaitArgs { input: false,
                 handler: key.clone(), attempt_id: attempt_id.map(|id| id.as_str().unwrap().to_owned()),
             })).await;
             // Send, pull the published Turn, and launch the native process for it.
@@ -4711,7 +4731,7 @@ mod tests {
                 let sent = invoke(message(thread, text)).await;
                 publication.notify.notified().await;
                 let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot(thread)].token.clone() };
-                let grant = invoke(Command::AgentTurnWait(WaitArgs { handler: key.clone(), attempt_id: None })).await;
+                let grant = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None })).await;
                 assert_eq!(grant["turn_id"], sent["turn_id"]);
                 (key, grant)
             };
@@ -4841,7 +4861,7 @@ mod tests {
                 })).await;
                 publication.notify.notified().await;
                 let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot(&thread)].token.clone() };
-                let grant = invoke(Command::AgentTurnWait(WaitArgs { handler: key.clone(), attempt_id: None })).await;
+                let grant = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None })).await;
                 let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
                 let origin = invoke(Command::AgentProcessIssue(ProcessIssueArgs {
                     handler: key.clone(), attempt_id: attempt_id.clone(), launch_id: owner.operation_epoch.mint(),
@@ -5265,7 +5285,7 @@ mod tests {
                 if let Some(old_token) = previous.replace(token) {
                     let old = crate::ipc::call(
                         &data,
-                        Command::AgentTurnWait(WaitArgs {
+                        Command::AgentTurnWait(WaitArgs { input: false,
                             handler: HandlerKey {
                                 connection: "fixture".into(),
                                 token: old_token,

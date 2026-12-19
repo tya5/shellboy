@@ -2,9 +2,11 @@
 
 An agent session can take a message into its running prompt. The session
 report's `capabilities` gains `mid_turn_input` (default false). With it,
-`agent.turn.wait {attempt_id}` can return `{kind: "input", attempt_id,
+`agent.turn.wait {attempt_id, input: true}` can return `{kind: "input", attempt_id,
 messages: [{message_id, input}]}`: the Thread's held messages in send order,
-each projected as a grant projects input. `agent.turn.append` gains
+each projected as a grant projects input. `input` defaults to false and needs
+`attempt_id`; a handler sends false for the rest of an attempt after a failed
+steer, so send order holds. `agent.turn.append` gains
 `update: {kind: "input", message_ids}`: the handler acknowledges a send-order
 prefix after giving it to the prompt. Core assigns those messages to the
 running Turn (`assignment: existing_turn`, `delivery_context.reason:

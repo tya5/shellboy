@@ -4213,6 +4213,7 @@ fn agent_auth_label_check_child() {
             let check = shellboy::ipc::call(
                 &data,
                 Command::AgentTurnWait(WaitArgs {
+                    input: false,
                     handler: handler.clone(),
                     attempt_id: None,
                 }),

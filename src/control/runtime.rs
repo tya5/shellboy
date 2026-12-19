@@ -925,6 +925,7 @@ impl Control {
                     args.handler,
                     request.operation_id,
                     args.attempt_id.as_deref(),
+                    args.input,
                 )
                 .await
             }
