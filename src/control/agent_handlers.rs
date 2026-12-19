@@ -1150,6 +1150,10 @@ impl Control {
             && handler.turns.iter().any(|turn| turn.attempt == attempt)
         {
             handler.capabilities = Some(capabilities);
+            drop(entries);
+            // A parked attempt wait reads these facts: every change to state a
+            // wait reads publishes its wake (#730).
+            self.waits.keyed.publish([wake(slot)]);
         }
     }
 
@@ -1451,7 +1455,9 @@ impl Control {
                 if let Some(retired) = handler.retired.exact(attempt) {
                     return Ok(retired.observation());
                 }
-                // Asked for, and declared by this session (#730).
+                // Asked for, and declared by this session (#730). The session's
+                // report can arrive while this wait is parked: its wake makes the
+                // loop read the capability again.
                 let mid_turn_input = input
                     && handler
                         .capabilities
@@ -1482,7 +1488,7 @@ impl Control {
                     _ = cancel.cancelled() => return Ok(json!({"kind":"cancelled","attempt_id":attempt})),
                     _ = sender.closed() => return Ok(json!({"kind":"retired","attempt_id":attempt})),
                     _ = tokio::time::sleep_until(deadline) => return Ok(json!({"kind":"timeout","attempt_id":attempt})),
-                    _ = subscription.notify.notified(), if mid_turn_input => continue,
+                    _ = subscription.notify.notified(), if input => continue,
                 }
             }
             if let Some(replay) = handler.retired.pull(&pull) {
@@ -2345,22 +2351,29 @@ mod tests {
                         },
                         mode => panic!("unexpected session mode {mode}"),
                     };
-                    let opened = append(Update::Session {
-                        session,
-                        capabilities: shellboy_protocol::agent::SessionCapabilities {
-                            load_session: true,
-                            // #730 scenarios: only a "steer" session declares mid-turn input.
-                            mid_turn_input: text.starts_with("steer"),
-                        },
-                    })
-                    .await
-                    .unwrap();
-                    assert_eq!(
-                        opened
-                            .result
-                            .unwrap_or_else(|| panic!("{:?}", opened.error))["kind"],
-                        "accepted"
-                    );
+                    let report = || async {
+                        let opened = append(Update::Session {
+                            session: session.clone(),
+                            capabilities: shellboy_protocol::agent::SessionCapabilities {
+                                load_session: true,
+                                // #730 scenarios: only a "steer" session declares mid-turn input.
+                                mid_turn_input: text.starts_with("steer"),
+                            },
+                        })
+                        .await
+                        .unwrap();
+                        assert_eq!(
+                            opened
+                                .result
+                                .unwrap_or_else(|| panic!("{:?}", opened.error))["kind"],
+                            "accepted"
+                        );
+                    };
+                    // One scenario reports its session only after its input wait is parked.
+                    let report_late = text == "steer: report after the wait is parked";
+                    if !report_late {
+                        report().await;
+                    }
                     let mut background_pending = false;
                     let send_held = |body: &'static str| {
                         let thread = grant["thread_id"].as_str().map(str::to_owned);
@@ -2441,6 +2454,34 @@ mod tests {
                                 tokio::join!(parked("no-input"), finish_when_released());
                             assert_eq!(waited["kind"], "retired", "{waited}");
                             continue;
+                        }
+                        // #730: the wait is parked before the session report, and a message is
+                        // held before the report too; storing the report wakes the wait.
+                        "steer: report after the wait is parked" => {
+                            let (waited, ()) = tokio::join!(parked("before-report"), async {
+                                crate::test_watchdog::wait_for_condition(
+                                    "the test releases the report",
+                                    async || {
+                                        std::fs::exists(data.join("report")).unwrap().then_some(())
+                                    },
+                                )
+                                .await
+                                .unwrap();
+                                report().await;
+                            });
+                            assert_eq!(waited["kind"], "input", "{waited}");
+                            let id = waited["messages"][0]["message_id"]
+                                .as_str()
+                                .unwrap()
+                                .to_owned();
+                            let joined = ack(vec![id]).await.unwrap();
+                            assert_eq!(
+                                joined
+                                    .result
+                                    .unwrap_or_else(|| panic!("{:?}", joined.error))["kind"],
+                                "accepted"
+                            );
+                            Outcome::Completed
                         }
                         // #730: the wait is parked first; the held send wakes it (the real order).
                         "steer: input after the wait is parked" => {
@@ -3258,6 +3299,60 @@ mod tests {
             assert_eq!(&live, reloaded, "live and reload differ for the joined row");
             let (state, _, joined_turn, _, reason, on_path) =
                 mid_turn_receipt(&owner, &thread, "joined while the wait was parked").await;
+            assert_eq!(
+                (
+                    state.as_str(),
+                    joined_turn.as_deref(),
+                    reason.as_deref(),
+                    on_path
+                ),
+                ("applied", Some(turn.as_str()), Some("mid_turn_input"), true)
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_session_report_after_the_wait_started_wakes_it_for_held_input() {
+        crate::test_watchdog::watchdog("session report after the parked wait", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent =
+                grant_settle_send(&data, &thread, "steer: report after the wait is parked").await;
+            let (run, turn) = (
+                sent["run_id"].as_str().unwrap().to_owned(),
+                sent["turn_id"].as_str().unwrap().to_owned(),
+            );
+            handler_wait_parked(&control, &data, &thread).await;
+            // Held while the session has not reported mid_turn_input yet: not offered.
+            let message = grant_settle_send(&data, &thread, "held before the session report").await;
+            assert_eq!(message["delivery_status"], "held");
+            // Storing the report is a change the parked wait reads: it wakes the wait,
+            // which offers the message at once instead of after its long-poll timeout.
+            let woken = control
+                .waits
+                .keyed
+                .observe_publication(wait::wakes::Key::AgentHandler(
+                    "fixture".into(),
+                    Some(thread.clone()),
+                ));
+            std::fs::write(data.join("report"), "").unwrap();
+            assert!(
+                !woken.await.unwrap().is_empty(),
+                "the session report did not wake the parked wait"
+            );
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            let (state, _, joined_turn, _, reason, on_path) =
+                mid_turn_receipt(&owner, &thread, "held before the session report").await;
             assert_eq!(
                 (
                     state.as_str(),
