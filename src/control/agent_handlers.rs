@@ -301,14 +301,16 @@ async fn held_turn_input(control: &Control, thread: &str) -> Result<Vec<Value>, 
             [&thread],
             |row| row.get(0),
         )?;
-        let mut held = db.prepare(
-            "SELECT message_node_id FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state='held' AND hold_reason=?2 ORDER BY created_at,rowid",
+        // Only input the native admission would join now; the rest waits (#730).
+        let joinable = crate::control::message_delivery::joinable_agent_input(
+            db,
+            &thread,
+            &crate::control::state::now(),
+            crate::protocol::MAX_LIST_LIMIT as usize,
         )?;
-        let mut rows = held.query(rusqlite::params![thread, crate::control::revisit::AGENT_TURN])?;
         let mut messages = Vec::new();
         let mut bytes = 0usize;
-        while let Some(row) = rows.next()? {
-            let node: String = row.get(0)?;
+        for (_, node) in joinable {
             let input = crate::control::replay::project_message_node(db, &thread, &node, epoch)?;
             let message = json!({"message_id":node,"input":input});
             bytes = bytes.saturating_add(message.to_string().len());
@@ -2393,7 +2395,132 @@ mod tests {
                             .unwrap_or_else(|| panic!("{:?}", waited.error))
                     };
                     let ack = |message_ids: Vec<String>| append(Update::Input { message_ids });
+                    let mut answer = true;
+                    // The test releases this once the wait below is parked at Core.
+                    let parked = |name: &'static str| {
+                        let (data, wait) = (
+                            data.clone(),
+                            invoke(Command::AgentTurnWait(WaitArgs {
+                                input: text != "steer: no input when the wait does not ask",
+                                handler: key.clone(),
+                                attempt_id: Some(attempt_id.clone()),
+                            })),
+                        );
+                        async move {
+                            std::fs::write(data.join("parked"), name).unwrap();
+                            wait.await.unwrap().result.unwrap()
+                        }
+                    };
+                    let finish_when_released = async || {
+                        crate::test_watchdog::wait_for_condition(
+                            "the test releases the finish",
+                            async || std::fs::exists(data.join("release")).unwrap().then_some(()),
+                        )
+                        .await
+                        .unwrap();
+                        let finished = invoke(Command::AgentTurnFinish(FinishArgs {
+                            background_pending: false,
+                            reported_selection: None,
+                            failure_reason: None,
+                            handler: key.clone(),
+                            attempt_id: attempt_id.clone(),
+                            outcome: Outcome::Completed,
+                            usage: None,
+                        }))
+                        .await
+                        .unwrap();
+                        assert_eq!(finished.result.unwrap()["kind"], "reported");
+                    };
                     let outcome = match text.as_str() {
+                        // #730: a parked wait that does not ask for input never gets it,
+                        // and a session without the capability never gets it either.
+                        "steer: no input when the wait does not ask"
+                        | "plain: no input without the capability" => {
+                            send_held("held while the wait is parked").await;
+                            let (waited, ()) =
+                                tokio::join!(parked("no-input"), finish_when_released());
+                            assert_eq!(waited["kind"], "retired", "{waited}");
+                            continue;
+                        }
+                        // #730: the wait is parked first; the held send wakes it (the real order).
+                        "steer: input after the wait is parked" => {
+                            let first = append(Update::Text {
+                                delta: "before the join".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(first.result.unwrap()["kind"], "accepted");
+                            let waited = parked("input").await;
+                            assert_eq!(waited["kind"], "input", "{waited}");
+                            let id = waited["messages"][0]["message_id"]
+                                .as_str()
+                                .unwrap()
+                                .to_owned();
+                            let joined = ack(vec![id]).await.unwrap();
+                            assert_eq!(
+                                joined
+                                    .result
+                                    .unwrap_or_else(|| panic!("{:?}", joined.error))["kind"],
+                                "accepted"
+                            );
+                            Outcome::Completed
+                        }
+                        // #730: acked during a tool step, it joins when the results settle,
+                        // and the Turn finishes right after with no further text.
+                        "steer: join after the tool results" => {
+                            let call = append(Update::ToolCall {
+                                call_id: "settles".into(),
+                                name: "fixture".into(),
+                                arguments: "{}".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(call.result.unwrap()["kind"], "accepted");
+                            let held = send_held("joined after the tool results").await;
+                            assert_eq!(wait_input().await["kind"], "input");
+                            let joined = ack(vec![held]).await.unwrap();
+                            assert_eq!(joined.result.unwrap()["kind"], "accepted");
+                            let result = append(Update::ToolResult {
+                                call_id: "settles".into(),
+                                output: "done".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(
+                                result
+                                    .result
+                                    .unwrap_or_else(|| panic!("{:?}", result.error))["kind"],
+                                "accepted"
+                            );
+                            answer = false;
+                            Outcome::Completed
+                        }
+                        // #730 crash row 4: the handler dies after the ack, before the path.
+                        "steer then exit after the ack" => {
+                            let call = append(Update::ToolCall {
+                                call_id: "open".into(),
+                                name: "fixture".into(),
+                                arguments: "{}".into(),
+                            })
+                            .await
+                            .unwrap();
+                            assert_eq!(call.result.unwrap()["kind"], "accepted");
+                            let held = send_held("acked before the handler died").await;
+                            assert_eq!(wait_input().await["kind"], "input");
+                            let joined = ack(vec![held]).await.unwrap();
+                            assert_eq!(joined.result.unwrap()["kind"], "accepted");
+                            std::process::exit(0);
+                        }
+                        // The retry grant carries it once.
+                        "acked before the handler died" => {
+                            let granted = grant["input"].to_string();
+                            assert_eq!(
+                                granted.matches("acked before the handler died").count(),
+                                1,
+                                "{granted}"
+                            );
+                            Outcome::Completed
+                        }
                         // #730: two messages join the running Turn between its steps.
                         "steer: join two messages between steps" => {
                             let first = append(Update::Text {
@@ -2565,7 +2692,7 @@ mod tests {
                         }
                         _ => Outcome::Completed,
                     };
-                    if outcome == Outcome::Completed {
+                    if outcome == Outcome::Completed && answer {
                         let answered = append(Update::Text {
                             delta: format!("answer to {text}"),
                         })
@@ -2951,6 +3078,264 @@ mod tests {
                     "unadmitted",
                     false
                 )
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Wait until the handler's attempt wait is parked at Core (its subscription exists).
+    async fn handler_wait_parked(control: &Control, data: &std::path::Path, thread: &str) {
+        let parked = data.join("parked");
+        crate::test_watchdog::wait_for_condition(
+            "the handler starts its attempt wait",
+            async || std::fs::exists(&parked).unwrap().then_some(()),
+        )
+        .await
+        .unwrap();
+        let key = wait::wakes::Key::AgentHandler("fixture".into(), Some(thread.into()));
+        crate::test_watchdog::wait_for_condition("the attempt wait is parked", async || {
+            control.waits.keyed.has_subscriber(&key).then_some(())
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn no_input_for_a_parked_wait(prompt: &str) {
+        let root = tempfile::tempdir().unwrap();
+        let (owner, control, server, dispatch, data, thread) =
+            grant_settle_owner(root.path()).await;
+        let sent = grant_settle_send(&data, &thread, prompt).await;
+        let run = sent["run_id"].as_str().unwrap().to_owned();
+        handler_wait_parked(&control, &data, &thread).await;
+        // A held message exists and the wait is parked; it must not be offered.
+        std::fs::write(data.join("release"), "").unwrap();
+        assert_eq!(
+            grant_settle_run_end(&data, &run).await["status"],
+            "satisfied"
+        );
+        let (state, _, _, _, reason, _) =
+            mid_turn_receipt(&owner, &thread, "held while the wait is parked").await;
+        assert_eq!(
+            (state.as_str(), reason.as_deref()),
+            ("applied", Some("agent_turn")),
+            "it started the next Turn"
+        );
+        server.shutdown().await.unwrap();
+        dispatch.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_wait_without_input_never_offers_held_messages() {
+        crate::test_watchdog::watchdog(
+            "input:false",
+            no_input_for_a_parked_wait("steer: no input when the wait does not ask"),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_session_without_mid_turn_input_is_never_offered_held_messages() {
+        crate::test_watchdog::watchdog(
+            "no capability",
+            no_input_for_a_parked_wait("plain: no input without the capability"),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_held_send_wakes_the_parked_wait_and_live_equals_reload() {
+        crate::test_watchdog::watchdog("parked wait, then join", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let invoke = async |command| {
+                let response = crate::ipc::call(&data, command, None, None).await.unwrap();
+                response
+                    .result
+                    .unwrap_or_else(|| panic!("{:?}", response.error))
+            };
+            let sent =
+                grant_settle_send(&data, &thread, "steer: input after the wait is parked").await;
+            let (run, turn) = (
+                sent["run_id"].as_str().unwrap().to_owned(),
+                sent["turn_id"].as_str().unwrap().to_owned(),
+            );
+            handler_wait_parked(&control, &data, &thread).await;
+            let observe = |change_cursor, timeout_ms| {
+                Command::EventsWait(crate::protocol::EventsWaitArgs {
+                    execution_thread_id: None,
+                    change_cursor,
+                    thread_ids: vec![thread.clone()],
+                    timeout_ms,
+                    include_text: false,
+                    include_reasoning_activity: false,
+                    include_output: false,
+                    history_thread_ids: vec![thread.clone()],
+                    outputs_thread_ids: Vec::new(),
+                    history_display: false,
+                    named_request_recipient: None,
+                    named_request_fence: None,
+                })
+            };
+            let mut cursor = invoke(observe(None, 0)).await["change_cursor"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            // The held send itself wakes the parked wait: the publication reaches its subscriber.
+            let woken = control
+                .waits
+                .keyed
+                .observe_publication(wait::wakes::Key::AgentHandler(
+                    "fixture".into(),
+                    Some(thread.clone()),
+                ));
+            let message =
+                grant_settle_send(&data, &thread, "joined while the wait was parked").await;
+            assert_eq!(message["delivery_status"], "held");
+            assert!(
+                !woken.await.unwrap().is_empty(),
+                "the parked wait was not woken by the send"
+            );
+            let node = message["message_id"].as_str().unwrap().to_owned();
+            // The committed frame that carries the joined row, as live readers receive it.
+            let live = loop {
+                let changed = invoke(observe(
+                    Some(cursor.clone()),
+                    crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
+                ))
+                .await;
+                assert_eq!(changed["status"], "changed", "{changed}");
+                if let Some(row) =
+                    changed["changes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find_map(|change| {
+                            (change["thread_id"] == *thread
+                                && change["history"]["row"]["node_id"] == *node)
+                                .then(|| change["history"]["row"].clone())
+                        })
+                {
+                    break row;
+                }
+                cursor = changed["change_cursor"].as_str().unwrap().to_owned();
+            };
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            let reload = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                include_placement: false,
+                outstanding_operation_ids: Vec::new(),
+                terminal_reply_id: None,
+                include_observation: false,
+                observe_node_ids: Vec::new(),
+                thread_id: thread.clone(),
+                items: true,
+                ordinal: None,
+                node_id: Some(node.clone()),
+                expect_node_id: None,
+                before: 0,
+                after: 0,
+                excerpt_chars: crate::protocol::MAX_HISTORY_EXCERPT_CHARS,
+            }))
+            .await;
+            let reloaded = reload["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["node_id"] == *node)
+                .unwrap();
+            assert_eq!(&live, reloaded, "live and reload differ for the joined row");
+            let (state, _, joined_turn, _, reason, on_path) =
+                mid_turn_receipt(&owner, &thread, "joined while the wait was parked").await;
+            assert_eq!(
+                (
+                    state.as_str(),
+                    joined_turn.as_deref(),
+                    reason.as_deref(),
+                    on_path
+                ),
+                ("applied", Some(turn.as_str()), Some("mid_turn_input"), true)
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_message_acked_during_a_tool_step_joins_when_its_results_settle() {
+        crate::test_watchdog::watchdog("join after tool results", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) = grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "steer: join after the tool results").await;
+            let (run, turn) = (sent["run_id"].as_str().unwrap().to_owned(), sent["turn_id"].as_str().unwrap().to_owned());
+            assert_eq!(grant_settle_run_end(&data, &run).await["status"], "satisfied");
+            let (state, _, joined_turn, _, reason, on_path) = mid_turn_receipt(&owner, &thread, "joined after the tool results").await;
+            assert_eq!((state.as_str(), joined_turn.as_deref(), reason.as_deref(), on_path), ("applied", Some(turn.as_str()), Some("mid_turn_input"), true));
+            // After the tool step, last in the Turn; the Turn completed with no further text.
+            let (last, completed) = owner.db.call({
+                let thread = thread.clone();
+                move |db| Ok(db.query_row(
+                    "SELECT json_extract(n.payload_json,'$.content[0].text'),(SELECT state FROM turn WHERE id=n.turn_id) FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 ORDER BY p.ordinal DESC LIMIT 1",
+                    [thread], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)),
+                )?)
+            }).await.unwrap();
+            assert_eq!((last.as_deref(), completed.as_str()), (Some("joined after the tool results"), "completed"));
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_handler_that_dies_after_the_ack_gets_the_message_once_on_retry() {
+        crate::test_watchdog::watchdog("mid-turn crash row 4", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "steer then exit after the ack").await;
+            let (run, turn) = (
+                sent["run_id"].as_str().unwrap().to_owned(),
+                sent["turn_id"].as_str().unwrap().to_owned(),
+            );
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "recovery_wait"
+            );
+            let retried = crate::ipc::call(
+                &data,
+                Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.clone())),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(retried.ok, "{:?}", retried.error);
+            // The retry grant carried it exactly once (asserted by the handler).
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            let (state, _, joined_turn, _, _, on_path) =
+                mid_turn_receipt(&owner, &thread, "acked before the handler died").await;
+            assert_eq!(
+                (state.as_str(), joined_turn.as_deref(), on_path),
+                ("applied", Some(turn.as_str()), true)
             );
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();

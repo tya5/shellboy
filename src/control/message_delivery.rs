@@ -39,6 +39,33 @@ pub(super) fn plan_turn_input(
     Ok((receipts, plan))
 }
 
+/// The Thread's messages held for its agent's next Turn that the native path
+/// admission would admit now, in send order (#730). Stops at the first one an
+/// earlier question still blocks: that one and every later one wait for the
+/// next Turn, so a handler is never offered input that cannot join.
+pub(crate) fn joinable_agent_input(
+    db: &Connection,
+    thread: &str,
+    at: &str,
+    limit: usize,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let held = db
+        .prepare("SELECT id,message_node_id FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state='held' AND hold_reason=?2 ORDER BY created_at,rowid LIMIT ?3")?
+        .query_map(params![thread, super::revisit::AGENT_TURN, limit as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let nodes = held
+        .iter()
+        .map(|(_, node)| node.clone())
+        .collect::<Vec<_>>();
+    let plan = plan_admission_tx(db, thread, &nodes, at)?;
+    Ok(held
+        .into_iter()
+        .zip(&plan.admitted_callers)
+        .take_while(|((_, node), admitted)| node == *admitted)
+        .map(|(row, _)| row)
+        .collect())
+}
+
 pub(crate) fn held_hint(reason: Option<&str>) -> &'static str {
     match reason {
         Some("run_completion") => {
@@ -481,6 +508,34 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn held_agent_input_behind_a_blocked_question_is_never_joinable() {
+        let db = fixture();
+        // An earlier input still waiting blocks the question, so a later held
+        // message cannot join a running Turn ahead of it (#730).
+        input(&db, "earlier", "unadmitted", "a");
+        db.execute("UPDATE receipt SET state='accepted' WHERE id='earlier'", [])
+            .unwrap();
+        db.execute_batch("INSERT INTO node(id,kind,created_at,payload_json)VALUES('question','user','b','{}');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,path_admission,result_json)VALUES('question','question','null','t','question','applied','b','unadmitted','{\"to_human\":1,\"reply\":{\"state\":\"pending\"}}');
+            INSERT INTO node(id,kind,created_at,payload_json)VALUES('held','user','c','{}');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,hold_reason,created_at,path_admission)VALUES('held','held','null','t','held','held','agent_turn','c','unadmitted');").unwrap();
+        assert!(
+            joinable_agent_input(&db, "t", "now", 10)
+                .unwrap()
+                .is_empty()
+        );
+        db.execute(
+            "UPDATE receipt SET state='applied',path_admission='admitted' WHERE id='earlier'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            joinable_agent_input(&db, "t", "now", 10).unwrap(),
+            [("held".to_owned(), "held".to_owned())]
+        );
+    }
+
     #[test]
     fn accepted_turn_input_keeps_saved_order_among_unrelated_receipts() {
         let db = fixture();

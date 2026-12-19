@@ -140,6 +140,17 @@ impl Wakes {
 
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
+    pub(in crate::control) fn has_subscriber(&self, key: &Key) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .by_key
+            .get(key)
+            .is_some_and(|subscribers| !subscribers.is_empty())
+    }
+
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
     pub(super) fn subscriber_for(&self, key: &Key) -> u64 {
         let index = self.0.lock().unwrap();
         let mut ids = index.by_key[key].keys();
@@ -153,7 +164,7 @@ impl Wakes {
 
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
-    pub(super) fn observe_publication(
+    pub(in crate::control) fn observe_publication(
         &self,
         key: Key,
     ) -> tokio::sync::oneshot::Receiver<HashSet<u64>> {
