@@ -788,6 +788,8 @@ pub(super) async fn drive(
                             attachments: Some(prepared.clone()),
                         });
                         admitted_grant.store(true, std::sync::atomic::Ordering::Release);
+                        // An attempt wait reads the admission: publish its wake (#730).
+                        control.waits.keyed.publish([super::super::agent_handlers::wake(&slot)]);
                         Ok(grant.clone())
                     }
                 }
