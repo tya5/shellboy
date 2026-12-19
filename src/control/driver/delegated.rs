@@ -439,7 +439,14 @@ async fn join_mid_turn_input(
             .map_err(StepRefusal::Storage)?
         {
             None => return Ok(false),
-            Some(false) => return Ok(true),
+            // The ack admitted only joinable input, and nothing earlier in send
+            // order changes during a live attempt: a block here is a broken
+            // invariant, kept visible in recovery rather than retried per delta.
+            Some(false) => {
+                return Err(StepRefusal::Recover(invalid(
+                    "Joined mid-turn input lost its path admission",
+                )));
+            }
             Some(true) => {
                 joining.pop_front();
             }
@@ -917,17 +924,9 @@ pub(super) async fn drive(
                     } else {
                         let _config = control.config_write.lock().await;
                         control.require_agent_generation(connection, &generation)?;
-                        // Joined messages reach the path before the Turn settles (#730).
-                        let joined = if joining.is_empty() || steps.output.has_tools() {
-                            Ok(true)
-                        } else {
-                            join_mid_turn_input(steps, &mut joining).await
-                        };
-                        let finished = match joined {
-                            Ok(true) => steps.apply(StepInput::Finish).await,
-                            other => other,
-                        };
-                        match finished {
+                        // Assigned mid-turn input waits only behind an open tool
+                        // step, and a finish with one open recovers (#730).
+                        match steps.apply(StepInput::Finish).await {
                             Ok(true) => {}
                             Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
                             Err(StepRefusal::Invalid(_)) => unreachable!(),

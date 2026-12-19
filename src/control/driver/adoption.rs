@@ -329,13 +329,13 @@ pub(super) async fn assign_mid_turn_input(
     let assigned = control.store.database.call(move |db| {
         let tx = db.transaction()?;
         if !live_outcome_generation(&tx, &current)? { return Ok(None); }
-        let held = tx.prepare("SELECT id,message_node_id FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state='held' AND hold_reason=?2 ORDER BY created_at,rowid LIMIT ?3")?
-            .query_map(params![current.thread, crate::control::revisit::AGENT_TURN, message_ids.len() as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if held.len() != message_ids.len() || held.iter().zip(&message_ids).any(|((_, node), id)| node != id) {
-            return Err(ApiError::new(ErrorCode::InvalidArgument, "Mid-turn input must be the earliest held messages, in send order").into());
-        }
         let at = now();
+        // The same joinable prefix the wait offers: a message an earlier
+        // question still blocks is never assigned, so it never needs a resend.
+        let held = crate::control::message_delivery::joinable_agent_input(&tx, &current.thread, &at, message_ids.len())?;
+        if held.len() != message_ids.len() || held.iter().zip(&message_ids).any(|((_, node), id)| node != id) {
+            return Err(ApiError::new(ErrorCode::InvalidArgument, "Mid-turn input must be the earliest joinable held messages, in send order").into());
+        }
         let context = json!({"reason":"mid_turn_input","run_id":current.run,"turn_id":current.turn,"admitted_at":at}).to_string();
         for (receipt, node) in &held {
             tx.execute("UPDATE receipt SET state='accepted',hold_reason=NULL,run_id=?2,turn_id=?3,updated_at=?4,result_json=json_set(COALESCE(result_json,'{}'),'$.assignment','existing_turn','$.delivery_status','accepted','$.run_id',?2,'$.turn_id',?3,'$.delivery_context',json(?5)) WHERE id=?1",
