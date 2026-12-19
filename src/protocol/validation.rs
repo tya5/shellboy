@@ -1763,6 +1763,7 @@ impl Validate for Command {
             Self::ConnectionTest(a) => a.validate(),
             Self::AgentTurnWait(a) => match &a.attempt_id {
                 Some(attempt) => validate_agent_attempt(&a.handler, attempt),
+                None if a.input => Err(invalid("mid-turn input is observed with an attempt_id")),
                 None => validate_handler(&a.handler),
             },
             Self::AgentTurnAppend(a) => {

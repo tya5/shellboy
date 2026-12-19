@@ -1026,7 +1026,7 @@ mod tests {
             .block_on(async {
                 let invoke = |command| crate::ipc::call(&data, command, None, None);
                 for prompt in 0..2 {
-                    let first = invoke(Command::AgentTurnWait(WaitArgs {
+                    let first = invoke(Command::AgentTurnWait(WaitArgs { input: false,
                         handler: key.clone(),
                         attempt_id: None,
                     }))
