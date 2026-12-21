@@ -1,5 +1,14 @@
 # Development status
 
+## Recent main landings (#700-#730)
+
+- **Reliable tests and lifecycle boundaries (#700-#703, #708-#709, #711, #716-#717):** The wall-clock test sweep and timing guard replace deadline-driven witnesses with causal observations; serving, shutdown, recovery, and test-shard behavior have additional exact lifecycle coverage. CI runner reports and the summary-race witness are also resolved.
+- **Agent Threads and handoff (#713, #715, #720-#721, #725-#730):** Agent-owned background work can wake its Thread, Core renders delegated agent instructions, and delegated sessions report their own handshake capabilities. Agent Turn failures are typed; external tool history carries descriptions; long one-shot commands are documented; and capable handlers can receive mid-Turn input through the declared steering contract.
+- **Committed reads and attachments (#704, #714, #718-#719, #722-#724):** Attachment and Outputs continuations remain valid across unrelated History appends, accepted calls settle when their owner disappears, and managed draft attachments use Core-issued IDs. Thread detail revisions advance on cwd changes, layer mutations are fenced by registration identity, and agent usage counters are documented.
+- **Storage and startup (#710, #727):** Shared Cargo target reuse is documented as unreliable local evidence across worktree switches. Migration review now checks upgrade reads against existing rows, with a required reason for each such read.
+- **Docs and release preparation (#705-#707, #712, #699 follow-up):** Agent guidance now covers document review images and reply rendering; the working-instructions wording describes Core behavior. The v0.29.0 and v0.30.0 release preparations are on main; no publication is implied.
+- **Outputs and protocol (#698-#699, #729-#730):** Change events carry committed artifact and attachment facts for subscribed readers; the migration/recovery work updates saved attachment ordering and dirty-unit verification; delegated tool-call descriptions are preserved in history. Mid-Turn input follows the approved capability boundary.
+
 ## Split macOS library tests (#717, branch task/core-717-split-harness)
 
 - **Harness split by test prefix (#717):** `scripts/test_shards.py` can split one harness across shards by libtest name prefix; macOS gets a third shard running `lib:shellboy`'s `control::` tests. The runner checks that the filters select exactly the planned part, so each test runs once per OS. Expected job times are in [setup](setup.md#locate-a-native-test-failure-623-629-717); hosted qualification is pending the landing batch.
