@@ -538,7 +538,7 @@ reads without `--roots`.
 Archiving, deleting or re-parenting a Thread changes which of its children are
 roots without any change to those children, and no event names the children. A
 client that shows roots reads them again from page 1 when a listed parent changes
-that way. A walk in progress has the live-page limits of created order: each page
+that way. A walk in progress has the live-page limits of the read's order: each page
 re-reads saved facts, so a child passed before its parent was archived is missed
 until the next read from page 1. Core adds no section, pin or sidebar concept; pins
 stay a tag.

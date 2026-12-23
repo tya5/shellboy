@@ -1111,7 +1111,7 @@ async fn insert_rows(store: &Store, rows: String) {
 const THREAD: &str =
     "thread(id,cwd,agents_path,profile_id,model_id,updated_at,created_at,parent_thread_id)";
 
-async fn roots_pages(store: &Store, order: ThreadListOrder) -> Vec<Vec<String>> {
+async fn roots_pages(store: &Store, order: ThreadListOrder, limit: u32) -> Vec<Vec<String>> {
     let mut pages = Vec::new();
     let mut cursor = None;
     loop {
@@ -1119,7 +1119,7 @@ async fn roots_pages(store: &Store, order: ThreadListOrder) -> Vec<Vec<String>> 
             store,
             Command::ThreadList(ThreadListArgs {
                 roots: true,
-                limit: Some(1),
+                limit: Some(limit),
                 order: Some(order),
                 cursor,
                 ..Default::default()
@@ -1152,7 +1152,7 @@ async fn thread_list_roots_examine_a_bounded_window_across_a_long_run_of_childre
     for order in [ThreadListOrder::Created, ThreadListOrder::Updated] {
         // The first root, then one window of skipped children per page, then the older root:
         // a page examines at most one window and continues from the last row it examined.
-        let pages = roots_pages(&store, order).await;
+        let pages = roots_pages(&store, order, 1).await;
         let shape: Vec<_> = pages.iter().map(Vec::len).collect();
         assert_eq!(shape, [1, 0, 0, 1], "{order:?}");
         assert_eq!(pages[0], ["newer"]);
@@ -1227,5 +1227,28 @@ async fn thread_list_roots_follow_an_archive_or_a_move_between_pages() {
             _ => &["r1", "p", "r3"],
         };
         assert_eq!(walked, expected, "{scenario}");
+    }
+}
+
+#[tokio::test]
+async fn thread_list_roots_keep_a_root_at_the_window_edge_with_a_page_limit_above_one() {
+    let (_directory, store) = store().await;
+    // Newest first: 199 children, a root as the 200th examined row, a child as the 201st,
+    // then the children's parent.
+    let window = MAX_LIST_LIMIT - 1;
+    insert_rows(
+        &store,
+        format!(
+            "INSERT INTO {THREAD} VALUES('p','/','','p','m','0010','0010',NULL),('edge','/','','p','m','4000','4000',NULL),('last','/','','p','m','3900','3900','p');
+             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<{window})
+             INSERT INTO {THREAD} SELECT printf('k%03d',x),'/','','p','m',printf('%04d',5000-x),printf('%04d',5000-x),'p' FROM n;"
+        ),
+    )
+    .await;
+    for order in [ThreadListOrder::Created, ThreadListOrder::Updated] {
+        // The first page stops at the window edge with the root it found and a cursor from
+        // the last examined row; the next page starts after it, so the root appears once.
+        let pages = roots_pages(&store, order, 5).await;
+        assert_eq!(pages, [vec!["edge"], vec!["p"]], "{order:?}");
     }
 }
