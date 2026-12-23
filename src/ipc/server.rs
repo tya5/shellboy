@@ -16,7 +16,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
     task::{JoinHandle, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
@@ -43,8 +43,8 @@ const MAX_OBSERVATION_WORK: usize = 2;
 const MAX_MEMORY_OBSERVATION_WORK: usize = 1;
 
 /// Requests one live agent handler can have in flight (#738): its pull, its
-/// write lane, its current attempt's observer, and the prior attempt's
-/// observer, which Core ends only when it closes that attempt's lane.
+/// write lane, its current attempt's observer, and one observer the handler
+/// has just closed, until Core sees the disconnect and drops it.
 pub(crate) const HANDLER_WORK: usize = 4;
 
 /// Owner-wide IPC admission: refusal counts and the live agent handler slots.
@@ -59,9 +59,9 @@ pub(crate) struct IpcAdmission {
     stop: AtomicU64,
     status: AtomicU64,
     memory: AtomicU64,
-    handler: AtomicU64,
     handlers: std::sync::Mutex<HashMap<String, Arc<Semaphore>>>,
-    handlers_added: Notify,
+    // The live slot count; the listener re-evaluates its cap on each change.
+    live: watch::Sender<usize>,
 }
 impl IpcAdmission {
     pub(crate) fn snapshot(&self) -> crate::status::IpcAdmissionStatus {
@@ -79,7 +79,6 @@ impl IpcAdmission {
             stop: class(MAX_CONTROL_WORK, &self.stop),
             status: class(MAX_OBSERVATION_WORK, &self.status),
             memory: class(MAX_MEMORY_OBSERVATION_WORK, &self.memory),
-            handler: class(HANDLER_WORK, &self.handler),
         }
     }
 
@@ -94,15 +93,27 @@ impl IpcAdmission {
     /// The slot's bound and its share of connections and descriptors last as
     /// long as the returned reservation.
     pub(crate) fn reserve_handler(self: &Arc<Self>, token: &str) -> HandlerReservation {
-        let previous = self
-            .slots()
-            .insert(token.to_owned(), Arc::new(Semaphore::new(HANDLER_WORK)));
-        assert!(previous.is_none(), "handler tokens are unique");
-        self.handlers_added.notify_one();
+        {
+            let mut slots = self.slots();
+            let previous = slots.insert(token.to_owned(), Arc::new(Semaphore::new(HANDLER_WORK)));
+            assert!(previous.is_none(), "handler tokens are unique");
+            self.live.send_replace(slots.len());
+        }
         HandlerReservation {
             admission: self.clone(),
             token: token.to_owned(),
         }
+    }
+
+    /// The number of live handler slots, as it changes.
+    pub(crate) fn live_slots(&self) -> watch::Receiver<usize> {
+        self.live.subscribe()
+    }
+
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
+    pub(crate) fn handler_slot(&self, token: &str) -> Option<Arc<Semaphore>> {
+        self.slots().get(token).cloned()
     }
 
     /// The listener's connection cap: the shared classes plus every live
@@ -120,8 +131,7 @@ impl IpcAdmission {
                 "Agent handler is not current",
             ));
         };
-        slot.try_acquire_owned()
-            .map_err(|_| capacity_refusal(&self.handler))
+        slot.try_acquire_owned().map_err(|_| capacity_refusal())
     }
 }
 
@@ -132,12 +142,13 @@ pub(crate) struct HandlerReservation {
 }
 impl Drop for HandlerReservation {
     fn drop(&mut self) {
-        self.admission.slots().remove(&self.token);
+        let mut slots = self.admission.slots();
+        slots.remove(&self.token);
+        self.admission.live.send_replace(slots.len());
     }
 }
 
-fn capacity_refusal(refused: &AtomicU64) -> ApiError {
-    let _ = refused.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+fn capacity_refusal() -> ApiError {
     ApiError::new(ErrorCode::InvalidState,"Local IPC work capacity is busy; this request was not accepted")
         .hint("Wait for pending work to complete, then retry with the same operation ID. Use shellboy status to observe work or stop the intended Run")
         .details(serde_json::json!({"phase":"admission","request_may_have_been_applied":false,"retry_after_ms":RETRY_AFTER_MS}))
@@ -228,10 +239,10 @@ impl WorkAdmission {
             command if is_independent_read(command) => (&self.bounded, &shared.bounded),
             _ => (&self.ordinary, &shared.ordinary),
         };
-        slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| capacity_refusal(refused))
+        slots.clone().try_acquire_owned().map_err(|_| {
+            let _ = refused.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+            capacity_refusal()
+        })
     }
 }
 pub(super) const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
@@ -412,14 +423,15 @@ async fn accept_connections<A: Acceptor>(
 ) -> Result<(), ApiError> {
     let listener_closed = stop.listener_closed.clone().drop_guard();
     let mut clients = JoinSet::new();
+    let mut live_slots = work.shared.live_slots();
     let mut backoff = ACCEPT_BACKOFF;
     let result = loop {
         tokio::select! {
             biased;
             _ = stop.accepting.cancelled() => break Ok(()),
             Some(_) = clients.join_next(), if !clients.is_empty() => {},
-            // A newly live handler slot raises the cap; evaluate it again.
-            () = work.shared.handlers_added.notified() => {},
+            // A handler slot's start or exit moves the cap; evaluate it again.
+            Ok(()) = live_slots.changed() => {},
             accepted = listener.accept(), if clients.len() < work.shared.max_connections() => {
                 match accepted {
                     Ok(stream) => {

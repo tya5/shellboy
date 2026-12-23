@@ -116,8 +116,6 @@ struct Handler {
     slot: Slot,
     generation: AgentGeneration,
     token: String,
-    // The slot's own IPC admission bound; it ends with this entry (#738).
-    _admission: crate::ipc::HandlerReservation,
     handle: ShellHandle,
     completion: watch::Receiver<Option<ShellCompletion>>,
     profile_revision: Option<i64>,
@@ -449,7 +447,8 @@ impl Control {
             }
             let mut env = driver::shell_output::cli_environment(self, "");
             let token = uuid::Uuid::new_v4().to_string();
-            // The slot's own IPC bound exists before its child can connect (#738).
+            // The slot's own IPC bound exists before its child can connect and
+            // ends when the child does, not when the slot is reused (#738).
             let admission = self.ipc_admission.reserve_handler(&token);
             env.insert("SHELLBOY_AGENT_HANDLER_TOKEN".into(), token.clone());
             env.insert("SHELLBOY_AGENT_CONNECTION".into(), connection.into());
@@ -484,6 +483,7 @@ impl Control {
                     .await
                     .ok()
                     .and_then(|status| status.clone());
+                drop(admission);
                 if let Some(status) = status {
                     if status.group_cleanup_confirmed {
                         let mut retiring = retiring.lock().await;
@@ -517,7 +517,6 @@ impl Control {
                 slot: slot.clone(),
                 generation,
                 token,
-                _admission: admission,
                 handle,
                 completion,
                 profile_revision,
@@ -3699,29 +3698,60 @@ mod tests {
                     .unwrap_or_else(|| panic!("{:?}", pulled.error));
                 assert_eq!(grant["kind"], "turn");
                 let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
-                for update in [
-                    Update::Session {
-                        session: SessionUpdate::Fresh {
-                            id: "full-class".into(),
-                        },
-                        capabilities: SessionCapabilities {
-                            load_session: false,
-                            mid_turn_input: false,
-                        },
-                    },
-                    Update::Text {
-                        delta: "answer under a full class".into(),
-                    },
-                ] {
-                    let reply = invoke(Command::AgentTurnAppend(AppendArgs {
+                // The attempt's observer stays open for the whole Turn.
+                let observer = {
+                    let (data, command) = (
+                        data.clone(),
+                        Command::AgentTurnWait(WaitArgs {
+                            input: false,
+                            handler: key.clone(),
+                            attempt_id: Some(attempt_id.clone()),
+                        }),
+                    );
+                    tokio::spawn(async move { crate::ipc::call(&data, command, None, None).await })
+                };
+                let append = |update| {
+                    invoke(Command::AgentTurnAppend(AppendArgs {
                         handler: key.clone(),
                         attempt_id: attempt_id.clone(),
                         update,
                     }))
-                    .await
-                    .unwrap();
-                    assert!(reply.ok, "{:?}", reply.error);
-                }
+                };
+                let session = append(Update::Session {
+                    session: SessionUpdate::Fresh {
+                        id: "full-class".into(),
+                    },
+                    capabilities: SessionCapabilities {
+                        load_session: false,
+                        mid_turn_input: false,
+                    },
+                })
+                .await
+                .unwrap();
+                assert!(session.ok, "{:?}", session.error);
+                let epoch = pulled.operation_id.split_once(':').unwrap().0;
+                let launch_id = format!("{epoch}:{}", uuid::Uuid::new_v4());
+                let issued = invoke(Command::AgentProcessIssue(ProcessIssueArgs {
+                    handler: key.clone(),
+                    attempt_id: attempt_id.clone(),
+                    launch_id: launch_id.clone(),
+                }))
+                .await
+                .unwrap();
+                assert!(issued.ok, "{:?}", issued.error);
+                let retired = invoke(Command::AgentProcessRetire(ProcessRetireArgs {
+                    handler: key.clone(),
+                    launch_id,
+                }))
+                .await
+                .unwrap();
+                assert!(retired.ok, "{:?}", retired.error);
+                let text = append(Update::Text {
+                    delta: "answer under full client classes".into(),
+                })
+                .await
+                .unwrap();
+                assert!(text.ok, "{:?}", text.error);
                 let finished = invoke(Command::AgentTurnFinish(FinishArgs {
                     background_pending: false,
                     reported_selection: None,
@@ -3734,13 +3764,21 @@ mod tests {
                 .await
                 .unwrap();
                 assert!(finished.ok, "{:?}", finished.error);
+                let observed = observer.await.unwrap().unwrap();
+                assert_eq!(
+                    observed
+                        .result
+                        .unwrap_or_else(|| panic!("{:?}", observed.error))["kind"],
+                    "retired"
+                );
             });
     }
 
-    /// #738: clients that hold every ordinary permit cannot end an agent Turn.
+    /// #738: clients that hold every ordinary and wait permit cannot end an agent Turn.
     #[tokio::test]
-    async fn handler_turn_completes_while_clients_hold_the_ordinary_class() {
-        crate::test_watchdog::watchdog("handler Turn under a full ordinary class", async {
+    async fn handler_turn_completes_while_clients_hold_the_ordinary_and_wait_classes() {
+        const HELD_RUN: &str = "held-by-a-client";
+        crate::test_watchdog::watchdog("handler Turn under full client classes", async {
             let root = tempfile::tempdir().unwrap();
             let config = root.path().join("config.toml");
             let data = root.path().join("data");
@@ -3756,8 +3794,14 @@ mod tests {
             let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
             let (forward, forwarded) = tokio::sync::mpsc::channel(8);
             let dispatch = tokio::spawn(control.clone().serve(forwarded));
-            // Admitted client reads that Control has not answered yet: until
-            // released, each keeps its ordinary permit, as a slow read does.
+            // Admitted client requests that Control has not answered yet: until
+            // released, each keeps its permit, as a slow read or a parked wait does.
+            let held_request = |command: &Command| match command {
+                Command::ConfigGet(_) => true,
+                Command::Wait(args) => matches!(args.conditions.as_slice(),
+                    [crate::protocol::WaitCondition::RunEnded { run_id }] if run_id == HELD_RUN),
+                _ => false,
+            };
             let (held_count, mut held_seen) = watch::channel(0usize);
             let (release, mut released) = watch::channel(false);
             let gate = tokio::spawn(async move {
@@ -3774,7 +3818,7 @@ mod tests {
                             None => break,
                         },
                     };
-                    if !*released.borrow() && matches!(invocation.request.command, Command::ConfigGet(_)) {
+                    if !*released.borrow() && held_request(&invocation.request.command) {
                         held.push(invocation);
                         held_count.send_replace(held.len());
                     } else if forward.send(invocation).await.is_err() {
@@ -3786,36 +3830,185 @@ mod tests {
             let invoke = |command| crate::ipc::call(&data, command, None, None);
             let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
             let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
-            let limit = owner.ipc_admission.snapshot().ordinary.limit;
-            let holders: Vec<_> = (0..limit).map(|_| {
-                let data = data.clone();
-                tokio::spawn(async move {
-                    crate::ipc::call(&data, Command::ConfigGet(crate::protocol::ConfigGetArgs {}), None, None).await
-                })
-            }).collect();
-            held_seen.wait_for(|held| *held == limit).await.unwrap();
-            let refused = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await.unwrap();
-            assert_eq!(refused.error.unwrap().details.unwrap()["phase"], "admission");
-            let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "answer while clients hold the ordinary class".into() })).await.unwrap();
+            let held_wait = || Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: HELD_RUN.into() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None });
+            let limits = owner.ipc_admission.snapshot();
+            let holders: Vec<_> = (0..limits.ordinary.limit).map(|_| Command::ConfigGet(crate::protocol::ConfigGetArgs {}))
+                .chain((0..limits.wait.limit).map(|_| held_wait()))
+                .map(|command| {
+                    let data = data.clone();
+                    tokio::spawn(async move { crate::ipc::call(&data, command, None, None).await })
+                }).collect();
+            let total = limits.ordinary.limit + limits.wait.limit;
+            held_seen.wait_for(|held| *held == total).await.unwrap();
+            for command in [Command::ConfigGet(crate::protocol::ConfigGetArgs {}), held_wait()] {
+                let refused = invoke(command).await.unwrap();
+                assert_eq!(refused.error.unwrap().details.unwrap()["phase"], "admission");
+            }
+            let slot = Slot::turn("fixture", &thread);
+            let published = control.waits.keyed.subscribe([wake(&slot)]);
+            let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "answer while clients hold their classes".into() })).await.unwrap();
             let sent = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error));
             let run = sent["run_id"].as_str().unwrap().to_owned();
             let turn = sent["turn_id"].as_str().unwrap().to_owned();
-            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
-            assert!(waited.ok, "{:?}", waited.error);
+            published.notify.notified().await;
+            // The child exits after its Turn's Finish is acknowledged, or on a refusal.
+            let mut completion = control.agent_handlers.entries.lock().await[&slot].completion.clone();
+            completion.wait_for(Option::is_some).await.unwrap();
             let status = invoke(Command::Status(crate::protocol::StatusArgs::default())).await.unwrap();
             let admission = &status.result.unwrap_or_else(|| panic!("{:?}", status.error))["ipc_admission"];
-            assert_eq!(admission["handler"]["refused"], 0);
-            // The class stayed full for the whole Turn.
-            assert!(admission["ordinary"]["refused"].as_u64().unwrap() >= 1);
+            assert_eq!(held_seen.borrow().to_owned(), total);
             release.send_replace(true);
             for holder in holders {
                 assert!(!holder.await.unwrap().unwrap().ok);
             }
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert!(waited.ok, "{:?}", waited.error);
             let detail = invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: turn })).await.unwrap();
             let detail = detail.result.unwrap_or_else(|| panic!("{:?}", detail.error));
             assert_eq!(detail["state"], "completed", "{}", std::fs::read_to_string(data.join("full-class-child-panic.txt")).unwrap_or_default());
             server.shutdown().await.unwrap();
             gate.await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    /// #738: an attempt observer's permit ends with its connection, so a
+    /// handler that cuts and reopens observers never exhausts its own bound.
+    #[tokio::test]
+    async fn dropped_attempt_observers_return_their_handler_permits() {
+        use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update};
+        crate::test_watchdog::watchdog("dropped attempt observers", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            })).await["thread_id"].as_str().unwrap().to_owned();
+            let slot = Slot::turn("fixture", &thread);
+            let published = control.waits.keyed.subscribe([wake(&slot)]);
+            invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.clone()), text: "observe and cut".into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            })).await;
+            published.notify.notified().await;
+            let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
+            let grant = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None })).await;
+            let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+            let bound = crate::ipc::HANDLER_WORK;
+            let permits = owner.ipc_admission.handler_slot(&key.token).unwrap();
+            for _ in 0..3 {
+                // Observers take the whole bound; the next one is refused.
+                let calls = (0..=bound).map(|_| {
+                    let (data, command) = (data.clone(), Command::AgentTurnWait(WaitArgs {
+                        input: false, handler: key.clone(), attempt_id: Some(attempt_id.clone()),
+                    }));
+                    tokio::spawn(async move { crate::ipc::call(&data, command, None, None).await })
+                }).collect::<Vec<_>>();
+                let (first, _, parked) = futures_util::future::select_all(calls).await;
+                assert_eq!(first.unwrap().unwrap().error.unwrap().details.unwrap()["phase"], "admission");
+                // Cut every parked observer; each permit returns with its connection.
+                for observer in parked {
+                    observer.abort();
+                }
+                drop(permits.acquire_many(bound as u32).await.unwrap());
+            }
+            let appended = invoke(Command::AgentTurnAppend(AppendArgs {
+                handler: key.clone(), attempt_id: attempt_id.clone(), update: Update::Text { delta: "after cut observers".into() },
+            })).await;
+            assert_eq!(appended["kind"], "accepted");
+            let finished = invoke(Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id, outcome: Outcome::Completed,
+                failure_reason: None, usage: None, reported_selection: None, background_pending: false,
+            })).await;
+            assert_eq!(finished["kind"], "reported");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[test]
+    fn exit_before_session_child() {
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let key = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let pulled = crate::ipc::call(
+                    &data,
+                    Command::AgentTurnWait(WaitArgs {
+                        input: false,
+                        handler: key,
+                        attempt_id: None,
+                    }),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+                assert!(pulled.ok, "{:?}", pulled.error);
+            });
+        std::process::exit(3);
+    }
+
+    /// #738: a handler that exits gives back its connections and descriptors
+    /// at once, without its slot being used again.
+    #[tokio::test]
+    async fn an_exited_handler_returns_its_admission_share() {
+        crate::test_watchdog::watchdog("exited handler admission share", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::exit_before_session_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let base = owner.ipc_admission.snapshot().max_connections;
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            })).await["thread_id"].as_str().unwrap().to_owned();
+            let run = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread), text: "exit before the session".into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            })).await["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await;
+            assert_eq!(waited["status"], "recovery_wait");
+            owner.ipc_admission.live_slots().wait_for(|live| *live == 0).await.unwrap();
+            assert_eq!(owner.ipc_admission.snapshot().max_connections, base);
+            server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
