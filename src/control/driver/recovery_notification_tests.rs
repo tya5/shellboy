@@ -777,6 +777,7 @@ async fn an_agent_usage_limit_parks_and_resumes_once_at_its_reset() {
         reason["details"]["agent_failure_reason"],
         json!({"usage_limit":{"resets_at":at.timestamp()}})
     );
+    assert!(reason["hint"].as_str().unwrap().contains("retries once"));
     assert_eq!(
         reason["details"]["usage_limit"]["kind"],
         "usage_limit_reached"
@@ -802,6 +803,13 @@ async fn an_agent_usage_limit_parks_and_resumes_once_at_its_reset() {
     .await
     .unwrap();
     let parked_again = saved_run(&control, &snapshot.run).await;
+    assert!(
+        timed_recovery(&parked_again)["hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("Wait until the reported reset"),
+        "a consumed reset is not promised again"
+    );
     drive(&control, move || at + chrono::Duration::hours(1))
         .await
         .unwrap();
@@ -815,15 +823,26 @@ async fn an_agent_usage_limit_parks_and_resumes_once_at_its_reset() {
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
-async fn an_unknown_or_past_agent_reset_arms_nothing() {
+async fn an_unknown_or_passed_agent_reset_arms_nothing_and_says_which() {
     use crate::control::usage_limit_retry::drive;
     let at = reset_time();
-    for (resets_at, now) in [
-        (None, at),
-        (Some(at.timestamp() - 1), at),
-        (Some(at.timestamp()), at),
-        (Some(0), at),
-        (Some(i64::MAX), at),
+    let unknown = "The agent's usage limit was reached; its reset time is not known, so Core does not resume the Turn by itself.";
+    let passed = |at: chrono::DateTime<chrono::Utc>| {
+        format!(
+            "The agent's usage limit was reached; the reset it reported ({}) is not in the future, so a retry can work now.",
+            at.to_rfc3339()
+        )
+    };
+    for (resets_at, now, message) in [
+        (None, at, unknown.to_owned()),
+        (
+            Some(at.timestamp() - 1),
+            at,
+            passed(at - chrono::Duration::seconds(1)),
+        ),
+        (Some(at.timestamp()), at, passed(at)),
+        (Some(0), at, unknown.to_owned()),
+        (Some(i64::MAX), at, unknown.to_owned()),
     ] {
         let (_root, owner, control, accepted) =
             preparation_tests::fixture("http://127.0.0.1:9/v1").await;
@@ -833,11 +852,7 @@ async fn an_unknown_or_past_agent_reset_arms_nothing() {
             .unwrap();
         let parked = saved_run(&control, &snapshot.run).await;
         let reason = timed_recovery(&parked);
-        assert_eq!(
-            reason["message"],
-            "The agent's usage limit was reached; its reset time is not known, so Core does not resume the Turn by itself.",
-            "{resets_at:?}"
-        );
+        assert_eq!(reason["message"], message, "{resets_at:?}");
         assert!(
             reason["details"].get("usage_limit").is_none(),
             "{resets_at:?}"

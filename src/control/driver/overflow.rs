@@ -110,13 +110,7 @@ pub(super) async fn retry_or_recover(
         }
     }
     if let Some(fact) = usage_limit {
-        error.hint = Some(if control.store.config.recovery.auto_retry_usage_limit
-            && fact.kind == crate::shared::usage_limit::LimitKind::UsageLimitReached
-        {
-            "An eligible wait retries once at the reported reset. To change the selection, use /model."
-        } else {
-            "Wait until the reported reset or select another connection/model with /model. No automatic switch or resume."
-        }.into());
+        // The hint about resuming is chosen where the fact is saved: `usage_limit_retry::set_hint`.
         if let Some(details) = &mut error.details {
             details["usage_limit"] = crate::model::usage_limit::details(&fact);
         }

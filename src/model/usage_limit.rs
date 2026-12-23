@@ -91,6 +91,28 @@ fn object(error: &Value, now: DateTime<Utc>) -> Option<UsageLimit> {
         ..fact
     })
 }
+/// How an agent handler's reported reset stands against Core's clock (#737).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reported {
+    /// A reset the owner can arm.
+    Ahead(UsageLimit),
+    /// A valid time that is not after `now`: nothing is armed, but a retry can work.
+    Passed(DateTime<Utc>),
+    /// Omitted, or not a time Core can name: nothing is armed and none is guessed.
+    Unknown,
+}
+pub(crate) fn classify_reported(resets_at: Option<i64>, now: DateTime<Utc>) -> Reported {
+    let Some(resets_at) = resets_at else {
+        return Reported::Unknown;
+    };
+    if let Some(fact) = reported(resets_at, now) {
+        return Reported::Ahead(fact);
+    }
+    match DateTime::from_timestamp(resets_at, 0) {
+        Some(at) if resets_at > 0 && at.year() <= 9999 => Reported::Passed(at),
+        _ => Reported::Unknown,
+    }
+}
 /// A reset the owner can arm: after `now` and inside the supported year range.
 /// An agent handler's reported reset (#737) passes the same check as an HTTP body's.
 pub(crate) fn reported(resets_at: i64, now: DateTime<Utc>) -> Option<UsageLimit> {

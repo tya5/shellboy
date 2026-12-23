@@ -15,6 +15,35 @@ pub(super) fn reset(reason: &Value) -> Option<DateTime<Utc>> {
     (at.year() <= 9999 && at.timestamp() > 0).then_some(at)
 }
 
+const RESUMES_HINT: &str =
+    "An eligible wait retries once at the reported reset. To change the selection, use /model.";
+const MANUAL_HINT: &str = "Wait until the reported reset or select another connection/model with /model. No automatic switch or resume.";
+
+/// The one place that tells a person whether Core resumes a saved usage limit, for an HTTP
+/// failure and an agent handler's alike (#737): the setting is on, the fact is a usage limit
+/// (not a Retry-After cooldown), and this reset was not consumed already.
+pub(super) fn set_hint(
+    db: &Connection,
+    turn: &str,
+    auto_retry: bool,
+    error: &mut crate::protocol::ApiError,
+) -> rusqlite::Result<()> {
+    let Some(limit) = error
+        .details
+        .as_ref()
+        .map(|details| &details["usage_limit"])
+        .filter(|limit| limit.is_object())
+    else {
+        return Ok(());
+    };
+    let armed = auto_retry
+        && limit["kind"] == "usage_limit_reached"
+        && retained_reset(db, turn)?
+            .is_none_or(|used| limit["resets_at"].as_i64().is_some_and(|at| at > used));
+    error.hint = Some(if armed { RESUMES_HINT } else { MANUAL_HINT }.into());
+    Ok(())
+}
+
 pub(super) fn consumed(reason: &Value) -> Option<i64> {
     reason[CONSUMED].as_i64()
 }

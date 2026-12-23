@@ -1195,11 +1195,19 @@ async fn recover_with_observation(
     let snapshot = snapshot.clone();
     let wait_wakes = control.waits.keyed.clone();
     let reply_clock = control.change_clock.clone();
+    let auto_retry_usage_limit = control.store.config.recovery.auto_retry_usage_limit;
     let recovered = control
         .store
         .database
         .call(move |db| {
             let tx = db.transaction()?;
+            let mut error = error;
+            super::usage_limit_retry::set_hint(
+                &tx,
+                &snapshot.turn,
+                auto_retry_usage_limit,
+                &mut error,
+            )?;
             let mut outputs = super::outputs::Batch::default();
             let recovered = if wake {
                 super::state::fail_turn_tx(&tx, &snapshot.turn, snapshot.generation, &error)?
