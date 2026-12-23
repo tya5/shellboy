@@ -400,6 +400,7 @@ fn enrich_summaries(
 fn list_filters(args: &ThreadListArgs, has_query: bool) -> ThreadListFilters {
     let discovery = args.thread_ids.is_none();
     ThreadListFilters {
+        roots: args.roots,
         root: args.root.clone(),
         include_activity: args.include_activity,
         include_descendant_count: args.include_descendant_count,
@@ -443,9 +444,10 @@ fn scan_page(
     let root_json = filter
         .root_ids
         .map(|ids| serde_json::to_string(ids).expect("serializable Thread identities"));
-    // Created order has already applied the indexed filters in SQL. Only
-    // display-title search can require examining more candidates than fit.
-    let limit = if order == ThreadListOrder::Created && !filter.has_query {
+    // Created order has already applied the indexed filters in SQL. Display-title
+    // search and the roots test skip rows after the read, so they examine the
+    // bounded candidate window instead of a page's worth.
+    let limit = if order == ThreadListOrder::Created && !filter.has_query && !args.roots {
         args.page_limit()
     } else {
         MAX_LIST_LIMIT
@@ -546,6 +548,9 @@ fn scan_page(
         last_examined = Some((time, id.clone()));
         let rowid: i64 = row.get(4).map_err(sql_error)?;
         if filter.watermark.is_some_and(|watermark| rowid > watermark) {
+            continue;
+        }
+        if args.roots && !row.get::<_, bool>(5).map_err(sql_error)? {
             continue;
         }
         if let Some((tag_probe, state_probe)) = &mut updated_probes {

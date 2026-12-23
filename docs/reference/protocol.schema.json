@@ -20693,6 +20693,9 @@
             "null"
           ]
         },
+        "roots": {
+          "type": "boolean"
+        },
         "state": {
           "anyOf": [
             {

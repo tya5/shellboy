@@ -32,6 +32,7 @@ impl ThreadTitleFallback {
 }
 
 record!(ThreadListFilters {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")] roots: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")] root: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_descendant_count: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")] include_activity: bool,
