@@ -173,22 +173,75 @@ pub struct TurnStartArgs {
     pub handler: HandlerKey,
 }
 
+/// One selectable value of an agent option as the agent reported it (#739). Both strings
+/// are opaque to Core: `value` is what the agent accepts, `name` is its own label for it
+/// (for example `opus` and `Opus 5.6`). The handler omits a name that does not fit the
+/// bounds; Core never derives one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentOption {
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// At most this many options in one list; each string is at most 256 bytes.
+pub const MAX_AGENT_OPTIONS: usize = 128;
+
+impl AgentOption {
+    /// A nonblank string of at most 256 bytes without control characters.
+    pub fn fits(text: &str) -> bool {
+        !text.trim().is_empty() && text.len() <= 256 && !text.chars().any(char::is_control)
+    }
+
+    /// Distinct values, bounded in count and size, each name absent or fitting.
+    pub fn list_fits(options: &[AgentOption]) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        options.len() <= MAX_AGENT_OPTIONS
+            && options.iter().all(|option| {
+                Self::fits(&option.value)
+                    && option.name.as_deref().is_none_or(Self::fits)
+                    && seen.insert(option.value.as_str())
+            })
+    }
+}
+
+/// Which selection the agent did not accept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionField {
+    Model,
+    Effort,
+}
+
 /// Last values reported by the agent for this attempt, not the requested values.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReportedSelection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The agent's own name for `model` at the time it reported (#739); an alias such as
+    /// `opus` stands for different versions over time, and this is the only record of
+    /// which one answered. Present only with `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
 }
 
 /// A classified agent failure; handlers omit this when they cannot classify it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentFailureReason {
     NotSignedIn,
-    SelectionRefused,
+    /// The agent's live session did not offer the selected value (#734, #739). `accepted`
+    /// is what that session offered for `field`, as it reported it; empty means the
+    /// session gave no list, never "nothing is accepted".
+    SelectionRefused {
+        field: SelectionField,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        accepted: Vec<AgentOption>,
+    },
     SessionResumeFailed,
     AgentExited,
     Refused,
@@ -209,6 +262,20 @@ pub enum AgentFailureReason {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resets_at: Option<i64>,
     },
+}
+
+impl AgentFailureReason {
+    /// The form an attempt-end event carries: the saved reason without the accepted
+    /// options, which stay on the Turn's own record and keep events small.
+    pub fn event_form(&self) -> Self {
+        match self {
+            Self::SelectionRefused { field, .. } => Self::SelectionRefused {
+                field: *field,
+                accepted: Vec::new(),
+            },
+            other => other.clone(),
+        }
+    }
 }
 
 /// The agent's own reason for ending a prompt unfinished.
@@ -318,7 +385,8 @@ pub struct Capabilities {
     pub rewind: bool,
     pub branch: bool,
     pub model_options: bool,
-    /// Selectable model IDs for this connection, in handler preference order.
+    /// Selectable models for this connection as the agent reported them (value and its
+    /// own name), in handler preference order. The connection check is the only writer.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub models: Vec<String>,
+    pub models: Vec<AgentOption>,
 }

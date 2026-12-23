@@ -1790,17 +1790,28 @@ impl Validate for Command {
                 }
                 if let Some(selection) = &a.reported_selection
                     && ((selection.model.is_none() && selection.effort.is_none())
-                        || [selection.model.as_deref(), selection.effort.as_deref()]
-                            .into_iter()
-                            .flatten()
-                            .any(|value| {
-                                value.len() > 256
-                                    || value.trim().is_empty()
-                                    || value.chars().any(char::is_control)
-                            }))
+                        || (selection.model.is_none() && selection.model_name.is_some())
+                        || [
+                            selection.model.as_deref(),
+                            selection.model_name.as_deref(),
+                            selection.effort.as_deref(),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .any(|value| !shellboy_protocol::agent::AgentOption::fits(value)))
                 {
                     return Err(invalid(
-                        "Invalid reported selection: expected one or two nonblank strings of up to 256 bytes without control characters",
+                        "Invalid reported selection: expected a model, its name only with a model, or an effort, each a nonblank string of up to 256 bytes without control characters",
+                    ));
+                }
+                if let Some(shellboy_protocol::agent::AgentFailureReason::SelectionRefused {
+                    accepted,
+                    ..
+                }) = &a.failure_reason
+                    && !shellboy_protocol::agent::AgentOption::list_fits(accepted)
+                {
+                    return Err(invalid(
+                        "Invalid accepted options: expected at most 128 distinct values of up to 256 bytes, each with an optional name of up to 256 bytes",
                     ));
                 }
                 if let Some(u) = a.usage
@@ -1847,17 +1858,9 @@ impl Validate for Command {
                             "Invalid agent auth label: expected nonblank text of up to 256 bytes without control characters",
                         ));
                     }
-                    let mut seen = std::collections::HashSet::new();
-                    if capabilities.models.len() > 128
-                        || capabilities.models.iter().any(|model| {
-                            model.trim().is_empty()
-                                || model.len() > 256
-                                || model.chars().any(char::is_control)
-                                || !seen.insert(model)
-                        })
-                    {
+                    if !shellboy_protocol::agent::AgentOption::list_fits(&capabilities.models) {
                         return Err(invalid(
-                            "Invalid agent model list: expected at most 128 distinct model IDs of up to 256 bytes",
+                            "Invalid agent model list: expected at most 128 distinct model IDs of up to 256 bytes, each with an optional name of up to 256 bytes",
                         ));
                     }
                 }
@@ -1924,6 +1927,85 @@ mod message_cancel_tests {
                 ErrorCode::InvalidArgument
             );
         }
+    }
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod agent_option_tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn finish(selection: Value, reason: Value) -> Command {
+        let mut args = json!({
+            "handler": {"connection": "fixture", "token": uuid::Uuid::nil().to_string()},
+            "attempt_id": uuid::Uuid::nil().to_string(),
+            "outcome": "failed",
+            "background_pending": false,
+        });
+        if !selection.is_null() {
+            args["reported_selection"] = selection;
+        }
+        if !reason.is_null() {
+            args["failure_reason"] = reason;
+        }
+        Command::AgentTurnFinish(serde_json::from_value(args).unwrap())
+    }
+
+    fn refused(accepted: Vec<Value>) -> Command {
+        finish(
+            Value::Null,
+            json!({"selection_refused": {"field": "model", "accepted": accepted}}),
+        )
+    }
+
+    fn check(models: Vec<Value>) -> Command {
+        Command::AgentCheckFinish(
+            serde_json::from_value(json!({
+                "handler": {"connection": "fixture", "token": uuid::Uuid::nil().to_string()},
+                "check_id": uuid::Uuid::nil().to_string(),
+                "report": {
+                    "stage": "handshake", "launchable": true, "protocol_supported": true,
+                    "auth": "unknown",
+                    "capabilities": {"model_options": true, "models": models},
+                },
+            }))
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn an_option_list_is_bounded_distinct_and_names_fit() {
+        let option = |value: &str, name: Value| json!({"value": value, "name": name});
+        let many = |count: usize| {
+            (0..count)
+                .map(|n| json!({"value": format!("m{n}")}))
+                .collect::<Vec<_>>()
+        };
+        let lists: [(Vec<Value>, bool); 8] = [
+            (many(128), true),
+            (many(129), false),
+            (vec![option("opus", json!("Opus 5.6"))], true),
+            (vec![option("a", json!("x")), option("a", json!("y"))], false),
+            (vec![option("a", json!(""))], false),
+            (vec![option("a", json!("x".repeat(257)))], false),
+            (vec![option("a", json!("line\nbreak"))], false),
+            (vec![option(&"v".repeat(257), Value::Null)], false),
+        ];
+        for (list, fits) in lists {
+            // The same list is judged the same by every report that carries one.
+            assert_eq!(refused(list.clone()).validate().is_ok(), fits, "{list:?}");
+            assert_eq!(check(list.clone()).validate().is_ok(), fits, "{list:?}");
+        }
+    }
+
+    #[test]
+    fn a_reported_model_name_needs_its_model_and_fits() {
+        let validate = |selection| finish(selection, Value::Null).validate().is_ok();
+        assert!(validate(json!({"model": "opus", "model_name": "Opus 5.6"})));
+        assert!(!validate(json!({"effort": "high", "model_name": "Opus 5.6"})));
+        assert!(!validate(json!({"model": "opus", "model_name": " "})));
+        assert!(!validate(json!({"model": "opus", "model_name": "n".repeat(257)})));
     }
 }
 

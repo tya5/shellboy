@@ -71,7 +71,7 @@ impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
             TurnCall::Finish(operation, outcome, usage, reason, selection)
-                if self.finish == finish_digest(&operation, outcome, usage, reason, &selection) =>
+                if self.finish == finish_digest(&operation, outcome, usage, &reason, &selection) =>
             {
                 Ok(self.result.clone())
             }
@@ -103,11 +103,55 @@ fn finish_digest(
     operation: &str,
     outcome: Outcome,
     usage: Option<AttemptUsage>,
-    reason: Option<AgentFailureReason>,
+    reason: &Option<AgentFailureReason>,
     selection: &Option<ReportedSelection>,
 ) -> String {
     let bytes = serde_json::to_vec(&(operation, outcome, usage, reason, selection));
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
+}
+
+/// The message names what the agent's live session offered, up to this many bytes of
+/// listing; the saved reason keeps every option within the protocol bounds.
+const SELECTION_LIST_BYTES: usize = 600;
+
+fn selection_refused_message(
+    field: shellboy_protocol::agent::SelectionField,
+    accepted: &[shellboy_protocol::agent::AgentOption],
+) -> String {
+    use shellboy_protocol::agent::SelectionField;
+    let what = match field {
+        SelectionField::Model => "model",
+        SelectionField::Effort => "effort",
+    };
+    let mut message = format!("The agent did not accept the selected {what}.");
+    if accepted.is_empty() {
+        return message;
+    }
+    message.push_str(" It accepts: ");
+    let mut listed = 0;
+    let mut bytes = 0;
+    for option in accepted {
+        let item = match &option.name {
+            Some(name) => format!("{} ({name})", option.value),
+            None => option.value.clone(),
+        };
+        if listed > 0 && bytes + item.len() > SELECTION_LIST_BYTES {
+            break;
+        }
+        if listed > 0 {
+            message.push_str(", ");
+            bytes += 2;
+        }
+        message.push_str(&item);
+        bytes += item.len();
+        listed += 1;
+    }
+    let more = accepted.len() - listed;
+    if more > 0 {
+        message.push_str(&format!(" and {more} more"));
+    }
+    message.push('.');
+    message
 }
 
 pub(super) fn reported_failure(
@@ -117,16 +161,16 @@ pub(super) fn reported_failure(
     // A reported reset arms the owner's retry only when it is still ahead (#737); a
     // passed or unknown one is said in the message and leaves the Turn for a person.
     use crate::model::usage_limit::{Reported, classify_reported};
-    let reported = match reason {
+    let reported = match &reason {
         Some(AgentFailureReason::UsageLimit { resets_at }) => {
-            Some(classify_reported(resets_at, now))
+            Some(classify_reported(*resets_at, now))
         }
         _ => None,
     };
-    let message: String = match reason {
+    let message: String = match &reason {
         Some(AgentFailureReason::NotSignedIn) => "The agent is not signed in.".into(),
-        Some(AgentFailureReason::SelectionRefused) => {
-            "The agent did not accept the selected model or effort.".into()
+        Some(AgentFailureReason::SelectionRefused { field, accepted }) => {
+            selection_refused_message(*field, accepted)
         }
         Some(AgentFailureReason::SessionResumeFailed) => {
             "The agent could not load the saved session. No new session was started.".into()
@@ -138,7 +182,7 @@ pub(super) fn reported_failure(
         Some(AgentFailureReason::InputUnsupported) => {
             "The agent cannot accept this Turn's input.".into()
         }
-        Some(AgentFailureReason::AgentStopped { stop_reason }) => match stop_reason {
+        Some(AgentFailureReason::AgentStopped { stop_reason }) => match *stop_reason {
             AgentStopReason::MaxTokens => "The agent stopped at its output token limit.",
             AgentStopReason::MaxTurnRequests => {
                 "The agent stopped at its limit of requests for one Turn."
@@ -163,7 +207,7 @@ pub(super) fn reported_failure(
         None => "Agent reported an unsuccessful Turn".into(),
     };
     let error = invalid(&message);
-    match reason {
+    match &reason {
         Some(reason) => {
             let mut details = json!({"agent_failure_reason":reason});
             if let Some(Reported::Ahead(fact)) = reported {
@@ -945,18 +989,18 @@ pub(super) async fn drive(
                                 }
                             }
                             let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, usage, reason, &selection),
+                                finish: finish_digest(&operation, outcome, usage, &reason, &selection),
                                 result: cancellation(),
                             }));
                             let _ = reply.send(Ok(cancellation()));
                             return Ok(());
                         }
                     } else if outcome != Outcome::Completed {
-                        let error = reported_failure(reason, chrono::Utc::now());
-                        recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason, reported_selection: selection.clone() })).await?;
+                        let error = reported_failure(reason.clone(), chrono::Utc::now());
+                        recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason: reason.clone(), reported_selection: selection.clone() })).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
-                            finish: finish_digest(&operation, outcome, usage, reason, &selection),
+                            finish: finish_digest(&operation, outcome, usage, &reason, &selection),
                             result: result.clone(),
                         }));
                         let _ = reply.send(Ok(result));
@@ -989,7 +1033,7 @@ pub(super) async fn drive(
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
                                 let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, usage, reason, &selection),
+                                    finish: finish_digest(&operation, outcome, usage, &reason, &selection),
                                         result: result.clone(),
                                 }));
                                 let _ = reply.send(Ok(result));
@@ -1035,6 +1079,57 @@ mod tests {
                 .unwrap_err()
                 .code,
             ErrorCode::InputLimit
+        );
+    }
+
+    #[test]
+    fn a_refused_selection_names_what_fits_and_saves_every_option() {
+        use shellboy_protocol::agent::{AgentOption, SelectionField};
+        let option = |n: usize, name: Option<&str>| AgentOption {
+            value: format!("model-{n:03}"),
+            name: name.map(str::to_owned),
+        };
+        let reason = |accepted| AgentFailureReason::SelectionRefused {
+            field: SelectionField::Model,
+            accepted,
+        };
+        let now = chrono::Utc::now();
+
+        let named = reported_failure(
+            Some(reason(vec![option(1, Some("Opus 5.6")), option(2, None)])),
+            now,
+        );
+        assert!(
+            named
+                .message
+                .ends_with("It accepts: model-001 (Opus 5.6), model-002.")
+        );
+
+        let accepted: Vec<_> = (0..128).map(|n| option(n, Some("A name"))).collect();
+        let many = reported_failure(Some(reason(accepted.clone())), now);
+        assert!(many.message.len() < 800, "{}", many.message);
+        let listed = many.message.matches("model-").count();
+        assert!(listed > 1 && listed < 128);
+        assert!(
+            many.message
+                .ends_with(&format!(" and {} more.", 128 - listed))
+        );
+        // The message is bounded; the typed data is complete.
+        let saved = &many.details.unwrap()["agent_failure_reason"]["selection_refused"];
+        assert_eq!(saved["field"], "model");
+        assert_eq!(saved["accepted"].as_array().unwrap().len(), 128);
+
+        // No list from the session says no more than the refusal.
+        let none = reported_failure(Some(reason(Vec::new())), now);
+        assert_eq!(none.message, "The agent did not accept the selected model.");
+
+        // Events carry the reason without the options.
+        assert_eq!(
+            reason(accepted).event_form(),
+            AgentFailureReason::SelectionRefused {
+                field: SelectionField::Model,
+                accepted: Vec::new(),
+            }
         );
     }
 

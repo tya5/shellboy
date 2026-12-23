@@ -270,7 +270,14 @@ impl<T, F> RecordPage<T, F> {
     }
 }
 
-record!(ModelListResult { connection: String, models: Vec<String>, api: String, unavailable_features: Vec<String> });
+record!(ModelListResult {
+    connection: String,
+    models: Vec<String>,
+    /// The agent's own name for a model value, only for values it gave a name for (#739).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")] names: std::collections::BTreeMap<String, String>,
+    api: String,
+    unavailable_features: Vec<String>
+});
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Page<T> {

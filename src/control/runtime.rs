@@ -1180,13 +1180,21 @@ impl Control {
                 )
             })?;
         if let Some(agent) = clients.agent(&connection) {
-            let models = agent
+            // One fact, written by the connection check: the values in the agent's order
+            // and, for the values it named, its own name.
+            let options = agent
                 .capabilities()
                 .map_or_else(Vec::new, |facts| facts.models);
+            let names = options
+                .iter()
+                .filter_map(|option| Some((option.value.clone(), option.name.clone()?)))
+                .collect();
+            let models = options.into_iter().map(|option| option.value).collect();
             return encode_result(
                 ModelListResult {
                     connection,
                     models,
+                    names,
                     api: "agent".into(),
                     unavailable_features: Vec::new(),
                 },
@@ -1235,6 +1243,7 @@ impl Control {
                 unavailable_features: crate::model::dialect::unavailable_features(profile.api),
                 connection,
                 models,
+                names: Default::default(),
             },
             ErrorCode::InvalidState,
             "Cannot encode model list",

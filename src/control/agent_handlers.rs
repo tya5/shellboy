@@ -1855,7 +1855,16 @@ mod tests {
                             launch_failure: None,
                             capabilities: Capabilities {
                                 model_options: true,
-                                models: vec!["fixture/fast".into(), "fixture/careful".into()],
+                                models: vec![
+                                    shellboy_protocol::agent::AgentOption {
+                                        value: "fixture/fast".into(),
+                                        name: Some("Fixture Fast".into()),
+                                    },
+                                    shellboy_protocol::agent::AgentOption {
+                                        value: "fixture/careful".into(),
+                                        name: None,
+                                    },
+                                ],
                                 ..Default::default()
                             },
                         }
@@ -2225,6 +2234,7 @@ mod tests {
                         reported_selection: (prompt == 0).then(|| {
                             shellboy_protocol::agent::ReportedSelection {
                                 model: Some("fixture/substitute".into()),
+                                model_name: Some("Fixture Substitute".into()),
                                 effort: Some("different".into()),
                             }
                         }),
@@ -3586,7 +3596,7 @@ mod tests {
             })).await.unwrap().result.unwrap();
             let attempt = page["items"].as_array().unwrap().iter().find(|row| row["kind"] == "attempt" && row["run_id"] == run).unwrap();
             assert_eq!(attempt["attempt_model"], "fixture/careful");
-            assert_eq!(attempt["reported_selection"], json!({"model":"fixture/substitute", "effort":"different"}));
+            assert_eq!(attempt["reported_selection"], json!({"model":"fixture/substitute", "model_name":"Fixture Substitute", "effort":"different"}));
             let totals = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
                 run_id: Some(run), ..Default::default()
             })).await.unwrap();
@@ -6258,6 +6268,7 @@ mod tests {
                     let listed = catalog().await.unwrap().result.unwrap();
                     assert_eq!(listed["api"], "agent");
                     assert_eq!(listed["models"], json!(["fixture/fast", "fixture/careful"]));
+                    assert_eq!(listed["names"], json!({"fixture/fast": "Fixture Fast"}));
                 }
                 if index == 0 {
                     refuse(set("fixture", None, &other_cwd, "must not save").await.unwrap(), ErrorCode::InvalidArgument, "agent_capability_unsupported");

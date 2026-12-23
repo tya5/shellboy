@@ -968,8 +968,9 @@ impl ChangeClock {
                 let reply = &kept.settlement;
                 let reason = cut
                     .delegated
+                    .as_ref()
                     .filter(|(id, _)| *id == reply.attempt)
-                    .and_then(|(_, reason)| reason);
+                    .and_then(|(_, reason)| reason.as_ref());
                 if let Some(floor) = Self::finish_reply_locked(
                     &mut inner,
                     &reply.thread,
@@ -983,7 +984,7 @@ impl ChangeClock {
                     keys.extend(attempt_end_keys(&reply.thread));
                 }
             }
-            if let Some((attempt, reason)) = cut.delegated
+            if let Some(&(attempt, ref reason)) = cut.delegated.as_ref()
                 && let Some(thread) = recovery_thread
                 && !cut
                     .kept
@@ -995,7 +996,7 @@ impl ChangeClock {
                     attempt,
                     EventAttemptOutcome::NotAdopted,
                     None,
-                    reason,
+                    reason.as_ref(),
                     false,
                 )
             {
@@ -1849,7 +1850,7 @@ impl ChangeClock {
             attempt,
             outcome,
             output_limit,
-            agent_failure_reason,
+            agent_failure_reason.as_ref(),
             permit_only,
         );
         drop(inner);
@@ -1865,7 +1866,7 @@ impl ChangeClock {
         attempt: &str,
         outcome: EventAttemptOutcome,
         output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
-        agent_failure_reason: Option<shellboy_protocol::agent::AgentFailureReason>,
+        agent_failure_reason: Option<&shellboy_protocol::agent::AgentFailureReason>,
         permit_only: bool,
     ) -> Option<u64> {
         let permit = inner
@@ -1907,7 +1908,8 @@ impl ChangeClock {
             attempt_id: attempt.into(),
             outcome,
             reply_id,
-            agent_failure_reason,
+            agent_failure_reason: agent_failure_reason
+                .map(shellboy_protocol::agent::AgentFailureReason::event_form),
             output_limit,
             seq,
         });
