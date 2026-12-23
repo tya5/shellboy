@@ -316,6 +316,7 @@ impl SpawnOwner {
 pub struct ShellSupervisor {
     config: Config,
     // The owner's IPC admission: its connection cap is the descriptor reserve.
+    #[cfg(unix)]
     ipc: Arc<crate::ipc::IpcAdmission>,
     // One-way owner-lifecycle fact, shared with the existing Quit mailbox.
     starts_closed: Arc<std::sync::atomic::AtomicBool>,
@@ -403,8 +404,12 @@ impl ShellSupervisor {
     pub(crate) fn with_ipc(config: &Config, ipc: Arc<crate::ipc::IpcAdmission>) -> Self {
         #[cfg(unix)]
         descriptor_budget::ensure_floor();
+        // Only the Unix descriptor budget reads the connection cap.
+        #[cfg(not(unix))]
+        drop(ipc);
         Self {
             config: config.clone(),
+            #[cfg(unix)]
             ipc,
             starts_closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(unix)]
