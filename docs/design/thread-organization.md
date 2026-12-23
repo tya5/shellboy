@@ -512,18 +512,36 @@ The roots read and `--parent ID` with the same selection together cover every
 Thread in the selection; a row listed by its parent's read under the same
 selection is not a root unless that parent is outside it.
 
-The filter is one `NOT EXISTS` over the parent row (primary key probe; a
-parentless row costs no probe) added to the existing created-order and
-updated-order scans, so order, cursor, other filters and the row fields are the
-ones the read already has; the cursor's filter digest includes `roots`.
-`--roots` is refused with `--parent`, `--count-only` and exact `thread_ids`
-(`invalid_argument`) and has no count mode. No table, column, index or
-migration is added: whether a child is a root depends on its parent's archive
+A row's root test is one `NOT EXISTS` over its parent row (a primary-key probe;
+a parentless row costs no probe), selected as a column of the existing created-order
+and updated-order reads. It is not a `WHERE` term: roots are read through the
+bounded candidate window that the display-title `--query` filter already uses, so
+the SQL `LIMIT` counts examined rows, not roots. A page examines at most 200
+candidates plus one lookahead, skips the non-roots there, and continues from the
+last row it examined; a short or empty page with `next_cursor` is the documented
+discovery contract, and only an absent cursor ends the walk. The cost of a page is
+at most 201 index entries and 201 parent probes whatever the number of children
+between two roots; the whole walk is linear only as far as the client keeps paging.
+Order, cursor, other filters and the row fields are the ones the read already has;
+the cursor's filter digest includes `roots`, and the result's `filters` echoes
+`roots: true`. `--roots` is refused with `--parent`, `--count-only` and exact
+`thread_ids` (`invalid_argument`) and has no count mode. No table, column, index
+or migration is added: whether a child is a root depends on its parent's archive
 and deletion state, so only a stored copy of it could be indexed, and Core keeps
-no such copy. The cost of a page is the rows between its first and last root
-(each skipped row is one index entry, one table read and one parent probe),
-bounded by the Thread table and not by `limit`. Core adds no section, pin or
-sidebar concept; pins stay a tag.
+no such copy.
+
+Other row filters (`--tag`, `--query`, `--state`, `--cwd`, `--awaiting`) are an AND on
+the row itself. A matching child under a parent that does not match is not a root
+and its parent is not listed, so it is not listed; a client that wants every match
+reads without `--roots`.
+
+Archiving, deleting or re-parenting a Thread changes which of its children are
+roots without any change to those children, and no event names the children. A
+client that shows roots reads them again from page 1 when a listed parent changes
+that way. A walk in progress has the live-page limits of created order: each page
+re-reads saved facts, so a child passed before its parent was archived is missed
+until the next read from page 1. Core adds no section, pin or sidebar concept; pins
+stay a tag.
 
 ## Paging direct children (#529)
 

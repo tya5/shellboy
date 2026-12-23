@@ -972,6 +972,7 @@ async fn thread_list_roots_places_rows_from_saved_facts_in_each_archive_selectio
         (ArchivedFilter::Exclude, &child, &grandchild),
         (ArchivedFilter::Include, &archived_parent, &live_child),
         (ArchivedFilter::Include, &live_parent, &archived_child),
+        (ArchivedFilter::Only, &live_parent, &archived_child),
     ] {
         let children = list(ThreadListArgs {
             parent: Some(parent.clone()),
@@ -989,6 +990,8 @@ async fn thread_list_roots_places_rows_from_saved_facts_in_each_archive_selectio
     })
     .await
     .unwrap();
+    assert!(exclude.filters.roots);
+    assert!(!list(ThreadListArgs::default()).await.unwrap().filters.roots);
     let has_children = |id: &str| {
         exclude
             .items
@@ -1000,6 +1003,38 @@ async fn thread_list_roots_places_rows_from_saved_facts_in_each_archive_selectio
     assert!(has_children(&old_root));
     assert!(!has_children(&live_parent));
     assert!(!has_children(&plain));
+
+    // Row filters apply to the row itself: a tagged child under an untagged parent is not
+    // listed, because it is not a root, and its parent does not match.
+    run(
+        &store,
+        Command::ThreadTag(ThreadTagArgs {
+            thread_ids: vec![child.clone(), plain.clone()],
+            add: vec!["keep".into()],
+            remove: Vec::new(),
+        }),
+    )
+    .await
+    .unwrap();
+    for order in [ThreadListOrder::Created, ThreadListOrder::Updated] {
+        let tagged = list(ThreadListArgs {
+            roots: true,
+            tags: vec!["keep".into()],
+            order: Some(order),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(ids(&tagged), std::slice::from_ref(&plain), "{order:?}");
+        let flat = list(ThreadListArgs {
+            tags: vec!["keep".into()],
+            order: Some(order),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(flat.items.len(), 2, "{order:?}");
+    }
 
     // Combinations the filter does not define are refused with the input error.
     for refused in [
@@ -1058,5 +1093,139 @@ async fn thread_list_roots_places_rows_from_saved_facts_in_each_archive_selectio
             serde_json::to_value(&args).unwrap().get("roots").is_some(),
             roots
         );
+    }
+}
+
+/// Rows with explicit times, so the order and the walk are exact.
+async fn insert_rows(store: &Store, rows: String) {
+    store
+        .database
+        .call(move |db| {
+            db.execute_batch(&rows)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+const THREAD: &str =
+    "thread(id,cwd,agents_path,profile_id,model_id,updated_at,created_at,parent_thread_id)";
+
+async fn roots_pages(store: &Store, order: ThreadListOrder) -> Vec<Vec<String>> {
+    let mut pages = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = run(
+            store,
+            Command::ThreadList(ThreadListArgs {
+                roots: true,
+                limit: Some(1),
+                order: Some(order),
+                cursor,
+                ..Default::default()
+            }),
+        )
+        .await
+        .map(|value| serde_json::from_value::<ThreadListPage>(value).unwrap())
+        .unwrap();
+        pages.push(page.items.into_iter().map(|item| item.thread_id).collect());
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return pages;
+        }
+    }
+}
+
+#[tokio::test]
+async fn thread_list_roots_examine_a_bounded_window_across_a_long_run_of_children() {
+    let (_directory, store) = store().await;
+    let children = 2 * MAX_LIST_LIMIT + 50;
+    insert_rows(
+        &store,
+        format!(
+            "INSERT INTO {THREAD} VALUES('newer','/','','p','m','9000','9000',NULL),('older','/','','p','m','0010','0010',NULL);
+             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<{children})
+             INSERT INTO {THREAD} SELECT printf('k%04d',x),'/','','p','m',printf('%04d',100+x),printf('%04d',100+x),'older' FROM n;"
+        ),
+    )
+    .await;
+    for order in [ThreadListOrder::Created, ThreadListOrder::Updated] {
+        // The first root, then one window of skipped children per page, then the older root:
+        // a page examines at most one window and continues from the last row it examined.
+        let pages = roots_pages(&store, order).await;
+        let shape: Vec<_> = pages.iter().map(Vec::len).collect();
+        assert_eq!(shape, [1, 0, 0, 1], "{order:?}");
+        assert_eq!(pages[0], ["newer"]);
+        assert_eq!(pages[3], ["older"]);
+    }
+}
+
+#[tokio::test]
+async fn thread_list_roots_follow_an_archive_or_a_move_between_pages() {
+    for scenario in ["archive", "detach", "move"] {
+        let (_directory, store) = store().await;
+        insert_rows(
+            &store,
+            format!(
+                "INSERT INTO {THREAD} VALUES('r1','/','','p','m','9','9',NULL),('r2','/','','p','m','8','8',NULL),
+                 ('p','/','','p','m','7','7',NULL),('c','/','','p','m','6','6','p'),
+                 ('r3','/','','p','m','5','5',NULL);"
+            ),
+        )
+        .await;
+        let page = |cursor: Option<String>| {
+            let store = &store;
+            async move {
+                run(
+                    store,
+                    Command::ThreadList(ThreadListArgs {
+                        roots: true,
+                        limit: Some(1),
+                        cursor,
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .map(|value| serde_json::from_value::<ThreadListPage>(value).unwrap())
+                .unwrap()
+            }
+        };
+        let first = page(None).await;
+        assert_eq!(first.items[0].thread_id, "r1");
+        // The parent changes after the walk passed r1 and before it reaches the rest.
+        match scenario {
+            "archive" => {
+                run(
+                    &store,
+                    Command::ThreadArchive(ThreadArchiveArgs {
+                        thread_ids: vec!["p".into()],
+                        descendants: false,
+                    }),
+                )
+                .await
+                .unwrap();
+            }
+            "detach" => {
+                run(&store, set_parent("c", "")).await.unwrap();
+            }
+            _ => {
+                run(&store, set_parent("r2", "r3")).await.unwrap();
+            }
+        }
+        let mut walked = vec!["r1".to_owned()];
+        let mut cursor = first.next_cursor;
+        while cursor.is_some() {
+            let next = page(cursor).await;
+            walked.extend(next.items.into_iter().map(|item| item.thread_id));
+            cursor = next.next_cursor;
+        }
+        // Each page re-reads saved facts: the child of an archived parent and a detached child
+        // appear; a root moved under a live parent is not a root any more.
+        let expected: &[&str] = match scenario {
+            "archive" => &["r1", "r2", "c", "r3"],
+            "detach" => &["r1", "r2", "p", "c", "r3"],
+            _ => &["r1", "p", "r3"],
+        };
+        assert_eq!(walked, expected, "{scenario}");
     }
 }

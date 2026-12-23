@@ -158,22 +158,24 @@ pub(crate) struct SummaryIdentity {
     pub turn_generation: Option<u64>,
 }
 
-/// Seek directly to the next key in the requested cwd/archive partition.
-/// `--roots`: the row is the top of its subtree inside the archive selection.
-/// A parent that is deleted or outside the selection does not hold its child.
-/// A parentless row binds `parent.id` to NULL, matches nothing and costs no probe.
-fn roots_filter(mode: ArchivedFilter, row: &str) -> String {
+/// `--roots`: a selected output column, not a row filter, so the read stays in the
+/// bounded candidate window. It is true when the row is the top of its subtree
+/// inside the archive selection: a parent that is deleted or outside the selection
+/// does not hold its child. A parentless row binds `parent.id` to NULL, matches
+/// nothing and costs no probe.
+fn roots_column(mode: ArchivedFilter, row: &str) -> String {
     let in_selection = match mode {
         ArchivedFilter::Exclude => " AND parent.archived_at IS NULL",
         ArchivedFilter::Only => " AND parent.archived_at IS NOT NULL",
         ArchivedFilter::Include => "",
     };
     format!(
-        " AND NOT EXISTS (SELECT 1 FROM thread AS parent
+        ",NOT EXISTS (SELECT 1 FROM thread AS parent
           WHERE parent.id={row}.parent_thread_id AND parent.deleted_at IS NULL{in_selection})"
     )
 }
 
+/// Seek directly to the next key in the requested cwd/archive partition.
 pub(super) fn updated_candidate_sql(
     mode: ArchivedFilter,
     after: bool,
@@ -215,13 +217,13 @@ pub(super) fn updated_candidate_sql(
         format!("thread INDEXED BY {index}")
     };
     let roots = if roots {
-        roots_filter(mode, "thread")
+        roots_column(mode, "thread")
     } else {
         String::new()
     };
     format!(
-        "SELECT thread.id,updated_at,title,cwd,thread.rowid FROM {source}
-        WHERE deleted_at IS NULL{archive}{cwd}{range}{roots} ORDER BY thread.updated_at DESC,thread.id DESC LIMIT ?1"
+        "SELECT thread.id,updated_at,title,cwd,thread.rowid{roots} FROM {source}
+        WHERE deleted_at IS NULL{archive}{cwd}{range} ORDER BY thread.updated_at DESC,thread.id DESC LIMIT ?1"
     )
 }
 
@@ -287,8 +289,8 @@ pub(super) fn created_page_sql(
     } else {
         ("threads_created", String::new())
     };
-    let roots_filter = if roots {
-        roots_filter(mode, "candidate")
+    let roots_column = if roots {
+        roots_column(mode, "thread")
     } else {
         String::new()
     };
@@ -299,7 +301,7 @@ pub(super) fn created_page_sql(
            SELECT 1 FROM json_each(?6) AS required
            WHERE NOT EXISTS (SELECT 1 FROM thread_tag WHERE thread_id=candidate.id AND tag=required.value)
          )
-         {awaiting_filter} {parent_filter}{roots_filter} AND {state_filter}"
+         {awaiting_filter} {parent_filter} AND {state_filter}"
     );
     let partitions: &[u8] = match mode {
         ArchivedFilter::Exclude => &[0],
@@ -331,7 +333,7 @@ pub(super) fn created_page_sql(
     format!(
         "WITH candidates AS ({}), page AS MATERIALIZED (
             SELECT id,created_at FROM candidates ORDER BY created_at DESC,id DESC LIMIT ?3
-         ) SELECT thread.id,page.created_at,thread.title,thread.cwd,thread.rowid
+         ) SELECT thread.id,page.created_at,thread.title,thread.cwd,thread.rowid{roots_column}
          FROM page CROSS JOIN thread ON thread.id=page.id
          ORDER BY page.created_at DESC,page.id DESC",
         legs.join(" UNION ALL ")
