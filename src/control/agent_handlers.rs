@@ -5221,8 +5221,16 @@ mod tests {
             let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
             let dispatch = tokio::spawn(control.clone().serve(receive));
             control.start().await.unwrap();
-            let invoke = async |command, operation| {
-                let reply = crate::ipc::call(&data, command, operation, None).await.unwrap();
+            // A handler reaches the owner only through `handler connect`, so its commands take the relay (#744).
+            let invoke = async |command: Command, operation: Option<String>| {
+                let reply = if command.name().starts_with("agent.") {
+                    let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+                    let id = operation.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                    let line = serde_json::to_vec(&crate::protocol::Request::new(id, command)).unwrap();
+                    crate::ipc::relay_line(Ok(&endpoint), &line).await
+                } else {
+                    crate::ipc::call(&data, command, operation, None).await.unwrap()
+                };
                 (reply.result.unwrap_or_else(|| panic!("{:?}", reply.error)), reply.operation_id)
             };
             let create = async || invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {

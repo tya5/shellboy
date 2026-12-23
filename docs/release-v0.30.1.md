@@ -10,6 +10,7 @@ v0.30.1 は v0.30.0 の修正リリースです。機能の追加はありませ
 - 対象は、ハンドラーが送る `agent.turn.wait`、`agent.turn.append`、`agent.turn.finish`、`agent.turn.start`、`agent.background.report`、`agent.check.finish`、`agent.process.issue`、`agent.process.retire` です。
 - 枠は、生きているハンドラー 1 つにつき 4 です。内訳は、待機の取得 1、書き込み 1、実行中の試行の観測 1、直前に閉じた観測 1 です。`attempt_id` を指定した待機は、相手が切断すると終了して枠を返します。`attempt_id` のない待機は、従来どおり切断では取り消しません。ハンドラーが自分の枠を超えると、通常の容量拒否（`retry_after_ms` 付き）を返します。ほかのハンドラーやクライアントの枠は減りません。
 - 現在のハンドラーとして登録されていないトークンの要求は、受付時に `invalid_state`「Agent handler is not current」で拒否します。
+- エージェントが自分のバックグラウンド処理（ビルドやテストなど）の終了を待ってターンを終えると、処理が終わっても続きが始まらず、実行中の表示のまま止まる不具合を直しました。`shellboy handler connect` が `agent.turn.start` と `agent.background.report` を拒否していたためです。v0.29.0 と v0.30.0 が対象です。
 - 接続の上限は、生きているハンドラー 1 つにつき 4 増えます（69 + 4 × 生きているハンドラー数）。Unix のシェル起動の確認が予約するファイルディスクリプターも、同じ現在の上限で数えます。ハンドラーの子プロセスが終了すると、その予約は戻ります。
 
 ### 更新する前に
@@ -26,6 +27,7 @@ v0.30.1 is a fix release for v0.30.0. It adds no feature.
 - The requests are the handler's `agent.turn.wait`, `agent.turn.append`, `agent.turn.finish`, `agent.turn.start`, `agent.background.report`, `agent.check.finish`, `agent.process.issue` and `agent.process.retire`.
 - The bound is 4 for each live handler: one wait pull, one write, one observation of the running attempt, and one observation the handler has just closed. A wait that names an `attempt_id` ends when its peer disconnects and returns its slot; a wait without `attempt_id` is still not cancelled by a disconnect, as before. A handler that exceeds its own bound gets the usual capacity refusal (with `retry_after_ms`); no other handler's or client's slots shrink.
 - A request whose token is not a registered current handler is refused at admission with `invalid_state` "Agent handler is not current".
+- An agent that ended its Turn to wait for its own background work, such as a build or a test run, did not continue when that work finished, and its Thread stayed shown as running. `shellboy handler connect` refused `agent.turn.start` and `agent.background.report`; it now relays them. This affected v0.29.0 and v0.30.0.
 - The connection cap grows by 4 for every live handler (69 + 4 × live handlers). The descriptor reserve that checks Unix shell starts uses the same current cap. The reserve returns when the handler's child process exits.
 
 ### Upgrade
