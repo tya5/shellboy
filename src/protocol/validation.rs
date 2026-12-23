@@ -1986,7 +1986,10 @@ mod agent_option_tests {
             (many(128), true),
             (many(129), false),
             (vec![option("opus", json!("Opus 5.6"))], true),
-            (vec![option("a", json!("x")), option("a", json!("y"))], false),
+            (
+                vec![option("a", json!("x")), option("a", json!("y"))],
+                false,
+            ),
             (vec![option("a", json!(""))], false),
             (vec![option("a", json!("x".repeat(257)))], false),
             (vec![option("a", json!("line\nbreak"))], false),
@@ -2003,9 +2006,13 @@ mod agent_option_tests {
     fn a_reported_model_name_needs_its_model_and_fits() {
         let validate = |selection| finish(selection, Value::Null).validate().is_ok();
         assert!(validate(json!({"model": "opus", "model_name": "Opus 5.6"})));
-        assert!(!validate(json!({"effort": "high", "model_name": "Opus 5.6"})));
+        assert!(!validate(
+            json!({"effort": "high", "model_name": "Opus 5.6"})
+        ));
         assert!(!validate(json!({"model": "opus", "model_name": " "})));
-        assert!(!validate(json!({"model": "opus", "model_name": "n".repeat(257)})));
+        assert!(!validate(
+            json!({"model": "opus", "model_name": "n".repeat(257)})
+        ));
     }
 }
 
