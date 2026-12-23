@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Require every integration suite to be registered exactly once."""
+"""Require every integration suite to be registered exactly once, plus the source policies below."""
 from pathlib import Path
 import re
 import tomllib
@@ -31,3 +31,9 @@ errors.extend(check_timing(inventory))
 if errors:
     raise SystemExit('\n'.join(errors))
 print('Test timing policy: no unapproved real-time guards or unsafe fixture launches')
+
+from app_meta_range_policy import findings as check_app_meta_ranges
+errors = check_app_meta_ranges(root)
+if errors:
+    raise SystemExit('\n'.join(errors))
+print('app_meta prefix reads: key ranges only (#740)')

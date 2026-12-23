@@ -694,8 +694,8 @@ async fn unfinished_jobs_follow_the_switch_and_gc_waits_for_them() {
     let inputs =
         f.db.call(|db| {
             Ok(db.query_row(
-                "SELECT count(*) FROM app_meta WHERE key LIKE 'index.input.%'",
-                [],
+                "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                crate::storage::key_range("index.input"),
                 |r| r.get::<_, i64>(0),
             )?)
         })

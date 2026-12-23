@@ -110,9 +110,10 @@ impl IndexService {
                 mode.error = Some(error.clone());
                 mode.paused_at = Some(now());
                 set_json_meta(&tx, &record, &mode)?;
-                let mut q = tx.prepare("SELECT key,value FROM app_meta WHERE key LIKE ?1")?;
+                let mut q =
+                    tx.prepare("SELECT key,value FROM app_meta WHERE key>=?1 AND key<?2")?;
                 let rows = q
-                    .query_map([IndexKeys::new(&profile).bootstrap_pattern()], |r| {
+                    .query_map(IndexKeys::new(&profile).bootstrap_range(), |r| {
                         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                     })?
                     .collect::<Result<Vec<_>, _>>()?;
@@ -179,7 +180,7 @@ impl IndexService {
         );
         self.database.call(move |db| {
             let tx=db.transaction()?; set_json_meta(&tx,&key,&saved)?;
-            tx.execute("DELETE FROM app_meta WHERE key IN (SELECT key FROM app_meta WHERE key LIKE 'index.probe.%' ORDER BY json_extract(value,'$.checked_at') DESC,key DESC LIMIT -1 OFFSET 32)",[])?;
+            tx.execute("DELETE FROM app_meta WHERE key IN (SELECT key FROM app_meta WHERE key>=?1 AND key<?2 ORDER BY json_extract(value,'$.checked_at') DESC,key DESC LIMIT -1 OFFSET 32)",IndexKeys::probe_range())?;
             tx.commit()?; Ok(())
         }).await.map_err(db_error)?;
         self.publish_saved(true);

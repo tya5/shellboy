@@ -410,9 +410,10 @@ fn retry_tx(
             [IndexKeys::new(key).common_failures()],
         )? > 0;
         if key == &current_key {
-            let mut statement = tx.prepare("SELECT key,value FROM app_meta WHERE key LIKE ?1")?;
+            let mut statement =
+                tx.prepare("SELECT key,value FROM app_meta WHERE key>=?1 AND key<?2")?;
             let rows = statement
-                .query_map([IndexKeys::new(key).auto_pattern()], |row| {
+                .query_map(IndexKeys::new(key).auto_range(), |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -430,9 +431,10 @@ fn retry_tx(
                 }
             }
         }
-        let mut statement = tx.prepare("SELECT key,value FROM app_meta WHERE key LIKE ?1")?;
+        let mut statement =
+            tx.prepare("SELECT key,value FROM app_meta WHERE key>=?1 AND key<?2")?;
         let rows = statement
-            .query_map([IndexKeys::new(key).bootstrap_pattern()], |row| {
+            .query_map(IndexKeys::new(key).bootstrap_range(), |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -580,8 +582,9 @@ fn read_status(
             if let Some(space) = meta(db, &IndexKeys::new(key).group("active"))? {
                 spaces.insert(space);
             }
-            let mut statement = db.prepare("SELECT value FROM app_meta WHERE key LIKE ?1")?;
-            for value in statement.query_map([IndexKeys::new(key).auto_pattern()], |row| {
+            let mut statement =
+                db.prepare("SELECT value FROM app_meta WHERE key>=?1 AND key<?2")?;
+            for value in statement.query_map(IndexKeys::new(key).auto_range(), |row| {
                 row.get::<_, String>(0)
             })? {
                 let admission: AutoAdmission = decode_json(&value?)?;
@@ -606,8 +609,9 @@ fn read_status(
                         .map(|error| format!("Source {}: {error}", admission.node_id));
                 }
             }
-            let mut statement = db.prepare("SELECT value FROM app_meta WHERE key LIKE ?1")?;
-            for value in statement.query_map([IndexKeys::new(key).bootstrap_pattern()], |row| {
+            let mut statement =
+                db.prepare("SELECT value FROM app_meta WHERE key>=?1 AND key<?2")?;
+            for value in statement.query_map(IndexKeys::new(key).bootstrap_range(), |row| {
                 row.get::<_, String>(0)
             })? {
                 let work: Work = decode_json(&value?)?;
@@ -1125,59 +1129,6 @@ mod tests {
         let delay = read_next_delay(&db, keys(), None, false).unwrap().unwrap();
         assert!(delay > Duration::ZERO && delay <= Duration::from_secs(1));
     }
-
-    #[test]
-    fn bootstrap_range_selects_exactly_the_profile_prefix() {
-        let db = next_delay_db();
-        let profile = "Pro_f%il:日本";
-        let keys = [
-            format!("index.bootstrap.{profile}."),
-            format!("index.bootstrap.{profile}.a"),
-            format!("index.bootstrap.{profile}.%_Z"),
-            format!("index.bootstrap.{profile}"),
-            format!("index.bootstrap.{profile}/"),
-            format!("index.bootstrap.{profile}x.a"),
-            "index.bootstrap.pro_f%il:日本.a".to_owned(),
-            "index.bootstrap.ProXfYYil:日本.a".to_owned(),
-            "index.bootstrap.Pro_f%il:日本-.a".to_owned(),
-        ];
-        for key in &keys {
-            db.execute("INSERT INTO app_meta VALUES(?1,'v')", [key])
-                .unwrap();
-        }
-        let (start, end) = IndexKeys::new(profile).bootstrap_range();
-        let mut q = db
-            .prepare("SELECT key FROM app_meta WHERE key>=?1 AND key<?2 ORDER BY key")
-            .unwrap();
-        let ranged: Vec<String> = q
-            .query_map([start, end], |row| row.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        let prefix = format!("index.bootstrap.{profile}.");
-        let mut exact: Vec<String> = keys
-            .iter()
-            .filter(|k| k.starts_with(&prefix))
-            .cloned()
-            .collect();
-        exact.sort();
-        assert_eq!(ranged, exact);
-        let mut q = db
-            .prepare("SELECT key FROM app_meta WHERE key LIKE ?1")
-            .unwrap();
-        let liked: Vec<String> = q
-            .query_map([IndexKeys::new(profile).bootstrap_pattern()], |row| {
-                row.get(0)
-            })
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert!(ranged.iter().all(|key| liked.contains(key)));
-        assert!(
-            liked.len() > ranged.len(),
-            "LIKE also matched other profiles"
-        );
-    }
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -1204,5 +1155,40 @@ mod retained_bytes_tests {
         assert_eq!(status.spaces.len(), 200);
         assert!(status.spaces.iter().all(|s| s.space_id != "s000"));
         assert_eq!(status.retained_vector_payload_bytes, Some(32 + 8));
+    }
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod status_cost_tests {
+    use super::*;
+    use crate::storage::statement_observation::StatementObservation;
+
+    /// Statement counters of one status read over `history` summary rows (#740).
+    fn status_counters(history: usize) -> crate::storage::statement_observation::Counters {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
+        db.execute(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+             INSERT INTO app_meta(key,value) SELECT printf('summary.part.%06d',i),'{}' FROM n",
+            [history as i64],
+        )
+        .unwrap();
+        let mut trace = StatementObservation::install_exhaustive_for_tests(&mut db);
+        let db = trace.connection();
+        let keys = vec!["profile".to_owned()];
+        let mut status = read_status(db, IndexArgs::default(), keys.clone(), None, true).unwrap();
+        observations::enrich(db, &mut status, &keys, None).unwrap();
+        assert_eq!((status.pending, status.running, status.failed), (0, 0, 0));
+        assert!(status.probes.is_empty());
+        trace.counters()
+    }
+
+    #[test]
+    fn status_read_cost_does_not_grow_with_history() {
+        let empty = status_counters(1);
+        let long = status_counters(2_000);
+        assert_eq!(long.fullscan_steps, 0, "a status statement scans app_meta");
+        assert_eq!(long.vm_steps, empty.vm_steps);
     }
 }

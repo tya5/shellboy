@@ -4148,8 +4148,8 @@ mod tests {
                     format,
                 )?;
                 let count = tx.query_row(
-                    "SELECT COUNT(*) FROM app_meta WHERE key LIKE 'index.auto.%'",
-                    [],
+                    "SELECT COUNT(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                    crate::storage::key_range("index.auto"),
                     |r| r.get::<_, i64>(0),
                 )?;
                 tx.commit()?;

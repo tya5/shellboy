@@ -551,12 +551,38 @@ async fn all_canonical_guard_causes_share_one_public_projection_without_requests
         assert!(fact.to_string().len() <= 1024);
     }
     let scope = target.clone();
-    control.store.database.call(move |db| {
-        assert_eq!(db.query_row("SELECT reasoning_epoch FROM thread WHERE id=?1", [&scope], |r| r.get::<_, i64>(0))?, 0);
-        assert_eq!(db.query_row("SELECT count(*) FROM thread_path WHERE thread_id=?1", [&scope], |r| r.get::<_, i64>(0))?, 0);
-        assert_eq!(db.query_row("SELECT count(*) FROM app_meta WHERE key LIKE 'compact.deterministic_range_failure.%'", [], |r| r.get::<_, i64>(0))?, 0);
-        Ok(())
-    }).await.unwrap();
+    control
+        .store
+        .database
+        .call(move |db| {
+            assert_eq!(
+                db.query_row(
+                    "SELECT reasoning_epoch FROM thread WHERE id=?1",
+                    [&scope],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM thread_path WHERE thread_id=?1",
+                    [&scope],
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            assert_eq!(
+                db.query_row(
+                    "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                    crate::storage::key_range("compact.deterministic_range_failure"),
+                    |r| r.get::<_, i64>(0)
+                )?,
+                0
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
     assert!(
         receive.try_recv().is_err(),
         "observation never starts a model request"

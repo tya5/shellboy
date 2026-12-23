@@ -1096,7 +1096,6 @@ async fn endpoint_temps_clear_waits_for_detached_publication_writer() {
 mod startup_range_tests {
     use super::*;
 
-    const OLD_SELECT: &str = "SELECT key FROM app_meta WHERE key LIKE 'compact.pending.%' OR key LIKE 'compact.inflight.%' ORDER BY key";
     const NEW_SELECT: &str = "SELECT key FROM app_meta WHERE (key>='compact.pending.' AND key<'compact.pending/') OR (key>='compact.inflight.' AND key<'compact.inflight/') ORDER BY key";
 
     fn fixture() -> rusqlite::Connection {
@@ -1136,20 +1135,23 @@ mod startup_range_tests {
     }
 
     #[test]
-    fn range_predicates_match_like_and_use_the_primary_key() {
+    fn range_predicates_select_exactly_the_prefixed_keys() {
         let db = fixture();
-        let old = keys(&db, OLD_SELECT);
-        assert_eq!(old.len(), 3);
-        assert_eq!(keys(&db, NEW_SELECT), old);
-        let old_wait = keys(
-            &db,
-            "SELECT key FROM app_meta WHERE key LIKE 'wait.pending.%' ORDER BY key",
-        );
-        let new_wait = keys(
+        let all = keys(&db, "SELECT key FROM app_meta ORDER BY key");
+        let under = |prefixes: &[&str]| {
+            all.iter()
+                .filter(|key| prefixes.iter().any(|prefix| key.starts_with(prefix)))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let queued = under(&["compact.pending.", "compact.inflight."]);
+        assert_eq!(queued.len(), 3);
+        assert_eq!(keys(&db, NEW_SELECT), queued);
+        let wait = keys(
             &db,
             "SELECT key FROM app_meta WHERE key>='wait.pending.' AND key<'wait.pending/' ORDER BY key",
         );
-        assert_eq!(old_wait, new_wait);
+        assert_eq!(wait, under(&["wait.pending."]));
         let removed = db.execute(STARTUP_QUEUED_DELETE, []).unwrap();
         assert_eq!(removed, 3);
         assert_eq!(db.execute(STARTUP_WAIT_DELETE, []).unwrap(), 1);

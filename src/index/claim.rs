@@ -18,8 +18,7 @@ pub(super) fn discard_paused(
     if !paused {
         return Ok(None);
     }
-    for prefix in [keys.auto(""), keys.bootstrap("")] {
-        let upper = format!("{}/", &prefix[..prefix.len() - 1]);
+    for (prefix, upper) in [keys.auto_range(), keys.bootstrap_range()] {
         let key: Option<String> = tx.query_row("SELECT key FROM app_meta WHERE key>=?1 AND key<?2 AND json_extract(value,'$.state') IN ('pending','failed') AND COALESCE(json_extract(value,'$.recovery'),0) != 1 ORDER BY key LIMIT 1", params![prefix, upper], |r| r.get(0)).optional()?;
         if let Some(key) = key {
             tx.execute("DELETE FROM app_meta WHERE key=?1", [key])?;

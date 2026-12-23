@@ -40,28 +40,20 @@ impl<'a> IndexKeys<'a> {
     pub(super) fn auto(self, node: &str) -> String {
         format!("{}{}.{node}", Self::AUTO_PREFIX, self.0)
     }
-    pub(super) fn auto_pattern(self) -> String {
-        format!("{}{}.%", Self::AUTO_PREFIX, self.0)
-    }
     pub(super) fn bootstrap(self, digest: &str) -> String {
         format!("{}{}.{digest}", Self::BOOT_PREFIX, self.0)
     }
-    pub(super) fn bootstrap_pattern(self) -> String {
-        format!("{}{}.%", Self::BOOT_PREFIX, self.0)
-    }
-    /// Byte-exact `[start, end)` key range for this profile's bootstrap rows;
-    /// unlike `bootstrap_pattern`, it can use the app_meta key index.
-    /// Byte-exact key range of this profile's authorizations (seekable, unlike LIKE).
+    /// This profile's authorizations, as a seekable key range (#740).
     pub(super) fn auto_range(self) -> (String, String) {
-        (
-            format!("{}{}.", Self::AUTO_PREFIX, self.0),
-            format!("{}{}/", Self::AUTO_PREFIX, self.0),
-        )
+        crate::storage::key_range(&format!("{}{}", Self::AUTO_PREFIX, self.0))
     }
+    /// This profile's bootstrap rows, as a seekable key range (#740).
     pub(super) fn bootstrap_range(self) -> (String, String) {
-        let start = format!("{}{}.", Self::BOOT_PREFIX, self.0);
-        let end = format!("{}{}/", Self::BOOT_PREFIX, self.0);
-        (start, end)
+        crate::storage::key_range(&format!("{}{}", Self::BOOT_PREFIX, self.0))
+    }
+    /// Every saved embedding probe observation (at most 32).
+    pub(super) fn probe_range() -> (String, String) {
+        crate::storage::key_range("index.probe")
     }
     pub(super) fn splitter(self) -> String {
         format!("{}:{}", super::SPLITTER, self.0)
@@ -111,12 +103,12 @@ mod tests {
             ),
             (keys.common_failures(), "index.common_failures.profile:日本"),
             (keys.auto("node:1"), "index.auto.profile:日本.node:1"),
-            (keys.auto_pattern(), "index.auto.profile:日本.%"),
+            (keys.auto_range().0, "index.auto.profile:日本."),
+            (keys.auto_range().1, "index.auto.profile:日本/"),
             (
                 keys.bootstrap("hash:1"),
                 "index.bootstrap.profile:日本.hash:1",
             ),
-            (keys.bootstrap_pattern(), "index.bootstrap.profile:日本.%"),
             (keys.bootstrap_range().0, "index.bootstrap.profile:日本."),
             (keys.bootstrap_range().1, "index.bootstrap.profile:日本/"),
             (keys.splitter(), "unicode-paragraph-v1:profile:日本"),
@@ -133,6 +125,8 @@ mod tests {
                 "index.query_profile.space:1",
             ),
             (IndexKeys::observed("thread:1"), "index.observed.thread:1"),
+            (IndexKeys::probe_range().0, "index.probe."),
+            (IndexKeys::probe_range().1, "index.probe/"),
         ] {
             assert_eq!(actual.as_bytes(), expected.as_bytes());
         }
