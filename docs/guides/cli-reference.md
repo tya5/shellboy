@@ -182,8 +182,9 @@ Send one compact JSON object per line, using the native request envelope
 (`protocol_version`, `operation_id`, `command`, `args`, optional `origin`).
 Use the launch-provided `SHELLBOY_AGENT_CONNECTION` and
 `SHELLBOY_AGENT_HANDLER_TOKEN` in `args.handler`. The relay forwards
-`agent.turn.wait`, `agent.turn.append`, `agent.turn.finish`,
-`agent.check.finish`, `agent.process.issue`, and `agent.process.retire` in order. Read each response before sending the next
+every handler command in order: `agent.turn.wait`, `agent.turn.append`,
+`agent.turn.finish`, `agent.turn.start`, `agent.background.report`,
+`agent.check.finish`, `agent.process.issue`, and `agent.process.retire`. Read each response before sending the next
 request. For new work, send a fresh plain operation ID; the relay qualifies it
 using the epoch from that request connection's Welcome. For exact replay, send
 the qualified ID from the response with the same payload. The relay preserves

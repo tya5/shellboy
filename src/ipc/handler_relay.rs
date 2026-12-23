@@ -1,5 +1,5 @@
 use super::{ReadEndpoint, decode_request_bytes, endpoint_mismatch};
-use crate::protocol::{ApiError, Command, ErrorCode, MAX_FRAME_BYTES, Response};
+use crate::protocol::{ApiError, ErrorCode, MAX_FRAME_BYTES, Response};
 use serde_json::Value;
 use std::path::PathBuf;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -100,15 +100,7 @@ pub(crate) async fn relay_line(
     if let Err(error) = request.validate_envelope() {
         return exchange_failure(request.operation_id, None, error);
     }
-    if !matches!(
-        request.command,
-        Command::AgentTurnWait(_)
-            | Command::AgentTurnAppend(_)
-            | Command::AgentTurnFinish(_)
-            | Command::AgentCheckFinish(_)
-            | Command::AgentProcessIssue(_)
-            | Command::AgentProcessRetire(_)
-    ) {
+    if super::server::handler_key(&request.command).is_none() {
         return exchange_failure(
             request.operation_id,
             None,

@@ -5291,12 +5291,20 @@ mod tests {
             assert_eq!(prompted["trigger"], "input");
             let (origin, _) = issue(&key, &prompted).await;
             assert_eq!(finish(&key, &prompted, true).await["kind"], "reported");
-            let (started, start_operation) = invoke(start(&key), None).await;
+            // The handler's own start and report go through `shellboy handler
+            // connect`'s relay, as the Services client sends them.
+            let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+            let relay = async |command, id: String| {
+                let bytes = serde_json::to_vec(&crate::protocol::Request::new(id, command)).unwrap();
+                let reply = crate::ipc::relay_line(Ok(&endpoint), &bytes).await;
+                (reply.result.unwrap_or_else(|| panic!("{:?}", reply.error)), reply.operation_id)
+            };
+            let (started, start_operation) = relay(start(&key), owner.operation_epoch.mint()).await;
             assert_eq!(started["kind"], "started");
             assert_eq!(started["run_id"], asked["run_id"]);
             assert_ne!(started["turn_id"], prompted["turn_id"]);
             // A lost reply is recovered from the receipt; no second Turn.
-            assert_eq!(invoke(start(&key), Some(start_operation)).await.0, started);
+            assert_eq!(relay(start(&key), start_operation).await.0, started);
             let wake_grant = pull(&key).await;
             assert_eq!(wake_grant["trigger"], "agent");
             assert_eq!(wake_grant["turn_id"], started["turn_id"]);
@@ -5343,7 +5351,7 @@ mod tests {
             let (key, grant) = send(&reported, "start a job that ends quietly").await;
             assert_eq!(finish(&key, &grant, true).await["kind"], "reported");
             assert_eq!(run_state(&grant["run_id"]).await, "live");
-            assert_eq!(invoke(report(&key, false), None).await.0, json!({"kind":"recorded","pending":false}));
+            assert_eq!(relay(report(&key, false), owner.operation_epoch.mint()).await.0, json!({"kind":"recorded","pending":false}));
             run_ended(&grant["run_id"]).await;
             assert_eq!(run_state(&grant["run_id"]).await, "completed");
 
