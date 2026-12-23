@@ -289,12 +289,39 @@
         {
           "enum": [
             "not_signed_in",
-            "selection_refused",
             "session_resume_failed",
             "agent_exited",
             "refused"
           ],
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The agent's live session did not offer the selected value (#734, #739). `accepted`\nis what that session offered for `field`, as it reported it; empty means the\nsession gave no list, never \"nothing is accepted\".",
+          "properties": {
+            "selection_refused": {
+              "additionalProperties": false,
+              "properties": {
+                "accepted": {
+                  "items": {
+                    "$ref": "#/definitions/AgentOption"
+                  },
+                  "type": "array"
+                },
+                "field": {
+                  "$ref": "#/definitions/SelectionField"
+                }
+              },
+              "required": [
+                "field"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "selection_refused"
+          ],
+          "type": "object"
         },
         {
           "const": "input_unsupported",
@@ -370,6 +397,25 @@
           "type": "object"
         }
       ]
+    },
+    "AgentOption": {
+      "additionalProperties": false,
+      "description": "One selectable value of an agent option as the agent reported it (#739). Both strings\nare opaque to Core: `value` is what the agent accepts, `name` is its own label for it\n(for example `opus` and `Opus 5.6`). The handler omits a name that does not fit the\nbounds; Core never derives one.",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
     },
     "AgentStopReason": {
       "description": "The agent's own reason for ending a prompt unfinished.",
@@ -1436,9 +1482,9 @@
           "type": "boolean"
         },
         "models": {
-          "description": "Selectable model IDs for this connection, in handler preference order.",
+          "description": "Selectable models for this connection as the agent reported them (value and its\nown name), in handler preference order. The connection check is the only writer.",
           "items": {
-            "type": "string"
+            "$ref": "#/definitions/AgentOption"
           },
           "type": "array"
         },
@@ -11035,6 +11081,13 @@
           },
           "type": "array"
         },
+        "names": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The agent's own name for a model value, only for values it gave a name for (#739).",
+          "type": "object"
+        },
         "unavailable_features": {
           "items": {
             "type": "string"
@@ -13088,6 +13141,13 @@
           ]
         },
         "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model_name": {
+          "description": "The agent's own name for `model` at the time it reported (#739); an alias such as\n`opus` stands for different versions over time, and this is the only record of\nwhich one answered. Present only with `model`.",
           "type": [
             "string",
             "null"
@@ -17816,6 +17876,14 @@
         "ordinal"
       ],
       "type": "object"
+    },
+    "SelectionField": {
+      "description": "Which selection the agent did not accept.",
+      "enum": [
+        "model",
+        "effort"
+      ],
+      "type": "string"
     },
     "SenderKind": {
       "enum": [
@@ -25340,6 +25408,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "names": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The agent's own name for a model value, only for values it gave a name for (#739).",
+          "type": "object"
         },
         "unavailable_features": {
           "items": {

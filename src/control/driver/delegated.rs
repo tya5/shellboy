@@ -71,7 +71,8 @@ impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
             TurnCall::Finish(operation, outcome, usage, reason, selection)
-                if self.finish == finish_digest(&operation, outcome, usage, &reason, &selection) =>
+                if self.finish
+                    == finish_digest(&operation, outcome, usage, &reason, &selection) =>
             {
                 Ok(self.result.clone())
             }
