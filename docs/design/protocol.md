@@ -358,9 +358,30 @@ frameの8MiB上限を先に検証し、payloadはTokioの長さ制限付きreade
 
 接続枠と処理枠を分ける（#352）。待機（`wait` / `events.wait`）32、通常work 24、停止操作
 （RunStop/ShellStop/OwnerShutdown）2、Status観測2、メモリ観測1の独立した有限permitを持つ。
-待機は終了まで待機枠だけを使い、他の処理枠を借りない。接続上限は処理枠合計61 + handshake/拒否応答用8 = 69。
+待機は終了まで待機枠だけを使い、他の処理枠を借りない。接続上限は処理枠合計61 + handshake/拒否応答用8 = 69。live agent handler slotの分はこれに加える（[#738](#handler-admission-738)）。
 待機32件が保持されていても、他の処理29件と一時接続8件が入る。slow frameの5秒期限は変えず、
 分類前の接続による意図的な占有を防ぐ仕組みではない。
+
+<a id="handler-admission-738"></a>
+
+**agent handlerの受付（#738）。** handlerが送る要求（`HandlerKey`を持つ全command:
+`agent.turn.wait` / `append` / `finish` / `start`、`agent.background.report`、
+`agent.check.finish`、`agent.process.issue` / `retire`）は上の共有分類に入らない。
+そのhandler slot自身のpermit 4つでだけ受け付ける。Turnの進行に必要な書込みは、clientの要求が
+分類を埋めても拒否されない。model Threadのdriverがprocess内でnodeを確定するのと同じ扱いである。
+4の内訳はpull 1、書込みlane 1、実行中attemptの観測1、直前attemptの観測1である。
+直前の観測は、Coreがそのattemptのlaneを閉じるまで終わらず、次のgrantより遅れて終わる
+ことがある（Services v0.11.0のrelay: pull・writes・attemptごとのobserverがそれぞれ直列）。
+slotはhandler子processの起動前にtokenを登録し、slotの`Handler`が破棄されるまで保持する。
+登録されていないtokenは、Controlと同じ`invalid_state`「Agent handler is not current」で
+受付時に拒否する。slotの4枠が満杯なら共通の容量拒否を返す（`retry_after_ms`付き）。
+これはそのhandler自身の超過であり、他のhandlerやclientの枠は減らない。
+接続上限とshell起動のdescriptor予約は、live slotごとに4ずつ増える（69 + 4 × live slot数）。
+live slot数の上限は別に設けない。slotはagent接続のThreadごとに1つ、接続確認ごとに1つである。
+retire済みslotの残り接続は、閉じるまで一時的に接続上限を超えて数えられることがある。その間の
+acceptは拒否ではなく、接続が閉じるまで待つ。優先度・待ち行列・handler側の再試行は追加しない。
+`status.ipc_admission.handler`は`limit`（slotあたり4）と全slot合計の`refused`を返す。
+`max_connections`は現在のlive slot分を含む。
 
 69接続の受信payload合計は最大552 MiB（69 × 8 MiB）。Vec容量・JSON展開・返信・結果・cache/queueを
 含むプロセス総メモリの上限ではない。prefixだけの接続にはこの全量を確保しない。

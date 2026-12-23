@@ -15,7 +15,10 @@ use super::DESCRIPTOR_BUDGET_REASON as REASON;
 ///   self-pipe pair created on first registration (2 FDs); the larger is used.
 pub(crate) const SPAWN_ADD: usize = 6 + 2 + 2;
 
-/// Descriptors kept free for IPC: every admitted connection holds one socket.
+/// Descriptors kept free for IPC with no live handler slot: every admitted
+/// connection holds one socket. Each live handler slot adds its own bound.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
 pub(crate) const IPC_RESERVE: usize = crate::ipc::MAX_CONNECTIONS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,30 +58,36 @@ pub(crate) fn ensure_floor() {
     });
 }
 
-pub(crate) fn admit(observed: Result<DescriptorUse, std::io::Error>) -> Result<(), ApiError> {
+/// `ipc_reserve` is the listener's current connection cap.
+pub(crate) fn admit(
+    observed: Result<DescriptorUse, std::io::Error>,
+    ipc_reserve: usize,
+) -> Result<(), ApiError> {
     match observed {
-        Ok(used) if used.open + SPAWN_ADD + IPC_RESERVE <= used.limit => Ok(()),
+        Ok(used) if used.open + SPAWN_ADD + ipc_reserve <= used.limit => Ok(()),
         Ok(used) => Err(refusal(
             format!(
                 "Shell start refused: {} of {} file descriptors are open and {} stay reserved for IPC",
-                used.open, used.limit, IPC_RESERVE
+                used.open, used.limit, ipc_reserve
             ),
             Some(used),
+            ipc_reserve,
         )),
         Err(error) => Err(refusal(
             format!("Shell start refused: open file descriptors cannot be counted: {error}"),
             None,
+            ipc_reserve,
         )),
     }
 }
 
-fn refusal(message: String, used: Option<DescriptorUse>) -> ApiError {
+fn refusal(message: String, used: Option<DescriptorUse>, ipc_reserve: usize) -> ApiError {
     ApiError::new(ErrorCode::InvalidState, message)
         .details(serde_json::json!({
             "reason": REASON,
             "open": used.map(|used| used.open),
             "limit": used.map(|used| used.limit),
-            "reserve": SPAWN_ADD + IPC_RESERVE,
+            "reserve": SPAWN_ADD + ipc_reserve,
         }))
         .hint("List background shells with shellboy shell list --state running, stop unneeded ones with shellboy shell stop --execution EXECUTION_ID, then retry.")
 }
@@ -208,16 +217,22 @@ mod tests {
         let limit = 1024;
         let boundary = limit - SPAWN_ADD - IPC_RESERVE;
         assert!(
-            admit(Ok(DescriptorUse {
-                open: boundary,
-                limit
-            }))
+            admit(
+                Ok(DescriptorUse {
+                    open: boundary,
+                    limit
+                }),
+                IPC_RESERVE
+            )
             .is_ok()
         );
-        let refused = admit(Ok(DescriptorUse {
-            open: boundary + 1,
-            limit,
-        }))
+        let refused = admit(
+            Ok(DescriptorUse {
+                open: boundary + 1,
+                limit,
+            }),
+            IPC_RESERVE,
+        )
         .unwrap_err();
         assert_eq!(refused.code, ErrorCode::InvalidState);
         let details = refused.details.unwrap();
@@ -230,7 +245,7 @@ mod tests {
 
     #[test]
     fn an_uncountable_table_is_refused_rather_than_assumed() {
-        let refused = admit(Err(std::io::Error::other("fixture"))).unwrap_err();
+        let refused = admit(Err(std::io::Error::other("fixture")), IPC_RESERVE).unwrap_err();
         let details = refused.details.unwrap();
         assert_eq!(details["reason"], REASON);
         assert!(details["open"].is_null());

@@ -600,7 +600,7 @@ pub struct DataOwner {
     pub diagnostics: crate::diagnostics::Diagnostics,
     pub(crate) endpoint: Arc<RwLock<Option<Endpoint>>>,
     pub(crate) launch: Arc<launch::LaunchInputs>,
-    pub(crate) ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
+    pub(crate) ipc_admission: Arc<crate::ipc::IpcAdmission>,
     _lock: Arc<OwnerLock>,
     startup_progress: startup_stage::Publisher,
 }
@@ -895,7 +895,7 @@ impl DataOwner {
             diagnostics,
             endpoint: Arc::new(RwLock::new(None)),
             launch,
-            ipc_refusals: Arc::default(),
+            ipc_admission: Arc::default(),
             _lock: lock,
             startup_progress,
         })

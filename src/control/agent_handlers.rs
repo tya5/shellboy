@@ -116,6 +116,8 @@ struct Handler {
     slot: Slot,
     generation: AgentGeneration,
     token: String,
+    // The slot's own IPC admission bound; it ends with this entry (#738).
+    _admission: crate::ipc::HandlerReservation,
     handle: ShellHandle,
     completion: watch::Receiver<Option<ShellCompletion>>,
     profile_revision: Option<i64>,
@@ -447,6 +449,8 @@ impl Control {
             }
             let mut env = driver::shell_output::cli_environment(self, "");
             let token = uuid::Uuid::new_v4().to_string();
+            // The slot's own IPC bound exists before its child can connect (#738).
+            let admission = self.ipc_admission.reserve_handler(&token);
             env.insert("SHELLBOY_AGENT_HANDLER_TOKEN".into(), token.clone());
             env.insert("SHELLBOY_AGENT_CONNECTION".into(), connection.into());
             let ShellExecution {
@@ -513,6 +517,7 @@ impl Control {
                 slot: slot.clone(),
                 generation,
                 token,
+                _admission: admission,
                 handle,
                 completion,
                 profile_revision,
@@ -3653,6 +3658,164 @@ mod tests {
                 ("external".into(), PolicyDecision::Allowed), ("denied".into(), PolicyDecision::Denied),
             ]));
             server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[test]
+    fn full_class_turn_child() {
+        use shellboy_protocol::agent::{
+            AppendArgs, FinishArgs, Outcome, SessionCapabilities, SessionUpdate, Update,
+        };
+        let Ok(token) = std::env::var("SHELLBOY_AGENT_HANDLER_TOKEN") else {
+            return;
+        };
+        let key = HandlerKey {
+            connection: "fixture".into(),
+            token,
+        };
+        let data = PathBuf::from(std::env::var_os("SHELLBOY_DATA_DIR").unwrap());
+        let diagnostic = data.join("full-class-child-panic.txt");
+        std::panic::set_hook(Box::new(move |failure| {
+            let _ = std::fs::write(&diagnostic, failure.to_string());
+        }));
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let invoke = |command| crate::ipc::call(&data, command, None, None);
+                let pulled = invoke(Command::AgentTurnWait(WaitArgs {
+                    input: false,
+                    handler: key.clone(),
+                    attempt_id: None,
+                }))
+                .await
+                .unwrap();
+                let grant = pulled
+                    .result
+                    .unwrap_or_else(|| panic!("{:?}", pulled.error));
+                assert_eq!(grant["kind"], "turn");
+                let attempt_id = grant["attempt_id"].as_str().unwrap().to_owned();
+                for update in [
+                    Update::Session {
+                        session: SessionUpdate::Fresh {
+                            id: "full-class".into(),
+                        },
+                        capabilities: SessionCapabilities {
+                            load_session: false,
+                            mid_turn_input: false,
+                        },
+                    },
+                    Update::Text {
+                        delta: "answer under a full class".into(),
+                    },
+                ] {
+                    let reply = invoke(Command::AgentTurnAppend(AppendArgs {
+                        handler: key.clone(),
+                        attempt_id: attempt_id.clone(),
+                        update,
+                    }))
+                    .await
+                    .unwrap();
+                    assert!(reply.ok, "{:?}", reply.error);
+                }
+                let finished = invoke(Command::AgentTurnFinish(FinishArgs {
+                    background_pending: false,
+                    reported_selection: None,
+                    failure_reason: None,
+                    handler: key.clone(),
+                    attempt_id,
+                    outcome: Outcome::Completed,
+                    usage: None,
+                }))
+                .await
+                .unwrap();
+                assert!(finished.ok, "{:?}", finished.error);
+            });
+    }
+
+    /// #738: clients that hold every ordinary permit cannot end an agent Turn.
+    #[tokio::test]
+    async fn handler_turn_completes_while_clients_hold_the_ordinary_class() {
+        crate::test_watchdog::watchdog("handler Turn under a full ordinary class", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [
+                std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(),
+                "control::agent_handlers::tests::full_class_turn_child".into(),
+            ];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, mut receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let (forward, forwarded) = tokio::sync::mpsc::channel(8);
+            let dispatch = tokio::spawn(control.clone().serve(forwarded));
+            // Admitted client reads that Control has not answered yet: until
+            // released, each keeps its ordinary permit, as a slow read does.
+            let (held_count, mut held_seen) = watch::channel(0usize);
+            let (release, mut released) = watch::channel(false);
+            let gate = tokio::spawn(async move {
+                let mut held = Vec::new();
+                loop {
+                    let invocation = tokio::select! {
+                        biased;
+                        _ = released.wait_for(|released| *released), if !*released.borrow() => {
+                            held.clear();
+                            continue;
+                        }
+                        invocation = receive.recv() => match invocation {
+                            Some(invocation) => invocation,
+                            None => break,
+                        },
+                    };
+                    if !*released.borrow() && matches!(invocation.request.command, Command::ConfigGet(_)) {
+                        held.push(invocation);
+                        held_count.send_replace(held.len());
+                    } else if forward.send(invocation).await.is_err() {
+                        break;
+                    }
+                }
+            });
+            control.start().await.unwrap();
+            let invoke = |command| crate::ipc::call(&data, command, None, None);
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs { agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None })).await.unwrap();
+            let thread = created.result.unwrap_or_else(|| panic!("{:?}", created.error))["thread_id"].as_str().unwrap().to_owned();
+            let limit = owner.ipc_admission.snapshot().ordinary.limit;
+            let holders: Vec<_> = (0..limit).map(|_| {
+                let data = data.clone();
+                tokio::spawn(async move {
+                    crate::ipc::call(&data, Command::ConfigGet(crate::protocol::ConfigGetArgs {}), None, None).await
+                })
+            }).collect();
+            held_seen.wait_for(|held| *held == limit).await.unwrap();
+            let refused = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {})).await.unwrap();
+            assert_eq!(refused.error.unwrap().details.unwrap()["phase"], "admission");
+            let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "answer while clients hold the ordinary class".into() })).await.unwrap();
+            let sent = sent.result.unwrap_or_else(|| panic!("{:?}", sent.error));
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            let turn = sent["turn_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
+            assert!(waited.ok, "{:?}", waited.error);
+            let status = invoke(Command::Status(crate::protocol::StatusArgs::default())).await.unwrap();
+            let admission = &status.result.unwrap_or_else(|| panic!("{:?}", status.error))["ipc_admission"];
+            assert_eq!(admission["handler"]["refused"], 0);
+            // The class stayed full for the whole Turn.
+            assert!(admission["ordinary"]["refused"].as_u64().unwrap() >= 1);
+            release.send_replace(true);
+            for holder in holders {
+                assert!(!holder.await.unwrap().unwrap().ok);
+            }
+            let detail = invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: turn })).await.unwrap();
+            let detail = detail.result.unwrap_or_else(|| panic!("{:?}", detail.error));
+            assert_eq!(detail["state"], "completed", "{}", std::fs::read_to_string(data.join("full-class-child-panic.txt")).unwrap_or_default());
+            server.shutdown().await.unwrap();
+            gate.await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
