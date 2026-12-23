@@ -66,7 +66,7 @@ shellboy status --thread THREAD --state failed --since 2026-10-25T00:00:00Z
 
 `--since` is an inclusive lower bound on saved `activity_at`, not the time of the latest live state transition. `status` has no `--until` flag.
 
-`items[].targets` contains typed operations to get/read targets. `filters` contains normalized conditions; `next_cursor` continues the same conditions. State updates/deletion alone do not expire the cursor. Items created after the initial watermark require a fresh list without a cursor. Reordering after updates can duplicate or miss entries. Different owner instance, scope, conditions, or cursor version produces `cursor_expired`: restart from the beginning. Mid-pagination limit changes within 1–200 are allowed. `fingerprint` identifies the normalized query and returned durable page, not an immutable multipage snapshot. `observed_at` is query time, not guaranteed simultaneous observation of live OS processes or standalone RAG. `activity_at` is the maximum saved creation/start/end/request-update time, not an unrecorded state-transition timestamp. Thread `current_model` is current configuration; attempt `attempt_model` is the model selected for the request. An external agent attempt can also include `reported_selection` (`model` and/or `effort`): the last values the agent reported for that attempt. A difference is not a failure and an absent value is unknown.
+`items[].targets` contains typed operations to get/read targets. `filters` contains normalized conditions; `next_cursor` continues the same conditions. State updates/deletion alone do not expire the cursor. Items created after the initial watermark require a fresh list without a cursor. Reordering after updates can duplicate or miss entries. Different owner instance, scope, conditions, or cursor version produces `cursor_expired`: restart from the beginning. Mid-pagination limit changes within 1–200 are allowed. `fingerprint` identifies the normalized query and returned durable page, not an immutable multipage snapshot. `observed_at` is query time, not guaranteed simultaneous observation of live OS processes or standalone RAG. `activity_at` is the maximum saved creation/start/end/request-update time, not an unrecorded state-transition timestamp. Thread `current_model` is current configuration; attempt `attempt_model` is the model selected for the request. An external agent attempt can also include `reported_selection` (`model`, its `model_name` as the agent labelled it at that time, and/or `effort`): the last values the agent reported for that attempt. A difference is not a failure and an absent value is unknown.
 
 The default seeks pending states; `--all` and terminal `--state` requests also seek their selected states. Zero items does not mean Threads or history disappeared. An explicit `--since` filter can still walk the selected state partitions rather than stopping after a page of candidates. Run-scoped model attempts can walk the selected Run's Turns and their attempts, not other Runs. The default interactive Thread page seeks the selected Thread for both page keys and its first-page watermark. Continuations still enforce the initial source-time ceiling. Rejected candidates can add work bounded by the selected Thread's rows, not other Threads' history (tracked in #676). Use `shellboy index status` for indexes, `shellboy rag status` for standalone stores, and `shellboy docs get --id shellboy/agent-guide` for instructions.
 
@@ -218,8 +218,11 @@ facts for its 256 most recently retired claims. An older
 pull returns `operation_expired` rather than accepting new work under that ID.
 The relay does not retry or rewrite requests.
 For `agent.turn.finish` with `outcome: "failed"`, supply `failure_reason`
-only when it is one of `not_signed_in`, `selection_refused`,
-`session_resume_failed`, `agent_exited`, `refused`, `input_unsupported`,
+only when it is one of `not_signed_in`,
+`{"selection_refused":{"field":F,"accepted":[…]}}` (F is `model` or `effort`;
+`accepted` is what the agent's live session offered for it, as `{"value":V}`
+with an optional `"name"`, at most 128 distinct entries; omit it when the
+session gave no list), `session_resume_failed`, `agent_exited`, `refused`, `input_unsupported`,
 `{"agent_stopped":{"stop_reason":R}}` with R `max_tokens`, `max_turn_requests`
 or `refusal`, `{"agent_error":{"code":N}}` with the integer JSON-RPC code of
 the agent's prompt reply, or `{"usage_limit":{"resets_at":N}}` (`resets_at`, Unix
@@ -382,9 +385,13 @@ The relay and Core do not retry it automatically. Replaying the exact request
 with the same operation ID returns its disposition while its receipt is retained;
 it does not authorize a second prompt. Handler IPC carries the stage in both the
 check grant and the `agent.check.finish` report. Only a `reply` grant carries
-a prompt. Successful handshakes can declare selectable IDs in
-`capabilities.models`. `model list` returns those IDs for the current agent
-connection without starting a handler. An unchecked connection or one that
+a prompt. Successful handshakes can declare selectable models in
+`capabilities.models`, each `{"value":ID}` with an optional `"name"` (the
+agent's own label, for example `Opus 5.6`; omit it when the agent gave none or it
+does not fit). A list holds at most 128 distinct values of 1–256 bytes, names
+likewise, without control characters. `model list` returns the values for the
+current agent connection without starting a handler, and the names the agent
+gave in `names` (see the table below). An unchecked connection or one that
 declares none has an empty list. `thread set --model ID` saves a normal Thread
 setting; subsequent grants carry that ID in `model` for the handler to apply.
 
@@ -423,8 +430,8 @@ are omitted. This read has no cursor or usage totals.
 For a classified external-agent failure, `run get` and `turn get` include
 `context.recovery_reason.details.agent_failure_reason` and a Core-authored
 `context.recovery_reason.message`. Reasons are `not_signed_in`,
-`selection_refused`, `session_resume_failed`, `agent_exited`, `refused`,
-`input_unsupported`, `{"agent_stopped":{"stop_reason":R}}` (R is `max_tokens`,
+`{"selection_refused":{"field":F,"accepted":[…]}}`, `session_resume_failed`,
+`agent_exited`, `refused`, `input_unsupported`, `{"agent_stopped":{"stop_reason":R}}` (R is `max_tokens`,
 `max_turn_requests` or `refusal`), `{"agent_error":{"code":N}}` and
 `{"usage_limit":{"resets_at":N}}`. A usage limit with a future reset also carries
 `details.usage_limit` and is resumed once at the reset (see Recovery). With no
@@ -452,7 +459,7 @@ Elapsed time is monotonic work inside the DB aggregation, excluding queueing and
 
 | Operation and all specific flags | Main result and conditions |
 |---|---|
-| `model list [--connection NAME] [--thread THREAD]` | `connection` and `models` (model-ID array); fetch live endpoint list without changing settings |
+| `model list [--connection NAME] [--thread THREAD]` | `connection` and `models` (model-ID array); for an agent connection also `names` (`{ID: name}`, only for IDs the agent named); fetch live endpoint list without changing settings |
 
 Connection precedence: explicit `--connection` > explicit Thread > authenticated caller Thread > owner default. An explicit Thread is checked for existence even alongside a connection. External calls without arguments use the owner default. The same operation ID fetches a fresh list without query receipts. Embedding models and others may appear; listing does not guarantee generation capability. Unsupported list API or authentication failures return explicit errors.
 
