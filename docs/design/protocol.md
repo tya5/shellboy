@@ -389,8 +389,7 @@ accept・backlog・handshakeと要求frameの読取りは、要求を読んで�
 未識別の接続を別に数えない（leader判断、REVISE-1）。優先度・待ち行列・handler側の
 再試行は追加しない。
 `status.ipc_admission.max_connections`は現在の接続上限を返し、子processが生きている
-handler slotごとの4接続を含む。slotの拒否数をstatusへ出す欄はこの修正では足さない（#742、
-native IPCの版を変えないため）。
+handler slotごとの4接続を含む。`status.ipc_admission.handler`は`limit`（slotあたり4）と全slot合計の`refused`を返す（#742）。
 
 接続上限（69 + 4 × live slot数）の受信payload合計は最大 (69 + 4n) × 8 MiB
 （handler slotがなければ552 MiB）。Vec容量・JSON展開・返信・結果・cache/queueを
