@@ -2,7 +2,7 @@
 
 ## Core v0.30.1 preparation (#741)
 
-- **Fix release (#738, #741):** The release branch holds v0.30.0, the documentation commit on main, and the handler admission fix: an agent handler's own requests are admitted under a per-handler bound of 4 instead of the shared `ordinary` and `wait` classes, so client load cannot refuse a running Turn's writes. Native IPC moves from 132 to 133 (`status.ipc_admission.handler`); owner DB schema 105 and CLI contract 1 are unchanged. The release notes are `docs/release-v0.30.1.md`. This is release preparation, not a tag or publication; hosted 3-OS qualification of the release commit is pending.
+- **Fix release (#738, #741):** The release branch holds v0.30.0, the documentation commit on main, and the handler admission fix: an agent handler's own requests are admitted under a per-handler bound of 4 instead of the shared `ordinary` and `wait` classes, so client load cannot refuse a running Turn's writes. Native IPC stays at 132, owner DB schema 105 and CLI contract 1. The release notes are `docs/release-v0.30.1.md`. This is release preparation, not a tag or publication; hosted 3-OS qualification of the release commit is pending.
 
 ## Recent main landings (#700-#730)
 
