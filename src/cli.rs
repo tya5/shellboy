@@ -1440,6 +1440,9 @@ pub struct ListOptions {
     /// Only direct children of this Thread.
     #[arg(long, value_name = "THREAD_ID")]
     pub parent: Option<String>,
+    /// Only top-level Threads of the --archived selection: no parent, or a parent that is deleted or outside the selection. Each child is listed by its parent's --parent read with the same selection.
+    #[arg(long, conflicts_with_all = ["parent", "count_only"])]
+    pub roots: bool,
     /// Sort by created (default, newest first) or updated; --awaiting always uses created order.
     /// Created pages are live: refresh page 1 for Threads above the cursor. A new Thread below the cursor, for example after a clock rollback, can appear once on a later page.
     #[arg(long, value_parser = thread_list_order_parser())]
@@ -2796,6 +2799,7 @@ impl Cli {
                 ThreadCommand::List(a) => C::ThreadList(wire::ThreadListArgs {
                     count_only: a.count_only,
                     parent: a.parent,
+                    roots: a.roots,
                     root: None,
                     include_descendant_count: false,
                     include_activity: false,

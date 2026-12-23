@@ -68,6 +68,7 @@ async fn list(
             store,
             Command::ThreadList(ThreadListArgs {
                 count_only: false,
+                roots: false,
                 parent: None,
                 root: None,
                 include_descendant_count: false,
@@ -373,6 +374,7 @@ async fn displayed_title_search_paginates_matches_and_retains_query_watermark() 
         .execute(
             request(Command::ThreadList(ThreadListArgs {
                 count_only: false,
+                roots: false,
                 parent: None,
                 root: None,
                 include_descendant_count: false,

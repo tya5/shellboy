@@ -102,6 +102,7 @@ async fn list_with(
         store,
         Command::ThreadList(ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,
@@ -562,6 +563,7 @@ async fn the_cwd_filter_is_exact_and_combines_with_tags_and_the_text_query() {
         &store,
         Command::ThreadList(ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,

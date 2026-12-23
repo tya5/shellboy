@@ -101,6 +101,7 @@ async fn list(
         store,
         Command::ThreadList(ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,
@@ -433,6 +434,7 @@ async fn archived_threads_stay_readable_countable_and_can_receive_messages() {
         &store,
         Command::ThreadList(ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,

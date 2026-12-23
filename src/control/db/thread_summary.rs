@@ -159,11 +159,27 @@ pub(crate) struct SummaryIdentity {
 }
 
 /// Seek directly to the next key in the requested cwd/archive partition.
+/// `--roots`: the row is the top of its subtree inside the archive selection.
+/// A parent that is deleted or outside the selection does not hold its child.
+/// A parentless row binds `parent.id` to NULL, matches nothing and costs no probe.
+fn roots_filter(mode: ArchivedFilter, row: &str) -> String {
+    let in_selection = match mode {
+        ArchivedFilter::Exclude => " AND parent.archived_at IS NULL",
+        ArchivedFilter::Only => " AND parent.archived_at IS NOT NULL",
+        ArchivedFilter::Include => "",
+    };
+    format!(
+        " AND NOT EXISTS (SELECT 1 FROM thread AS parent
+          WHERE parent.id={row}.parent_thread_id AND parent.deleted_at IS NULL{in_selection})"
+    )
+}
+
 pub(super) fn updated_candidate_sql(
     mode: ArchivedFilter,
     after: bool,
     cwd: bool,
     rooted: bool,
+    roots: bool,
 ) -> String {
     let (index, archive) = match (mode, cwd) {
         (ArchivedFilter::Exclude, false) => ("threads_visible_updated", " AND archived_at IS NULL"),
@@ -198,9 +214,14 @@ pub(super) fn updated_candidate_sql(
     } else {
         format!("thread INDEXED BY {index}")
     };
+    let roots = if roots {
+        roots_filter(mode, "thread")
+    } else {
+        String::new()
+    };
     format!(
         "SELECT thread.id,updated_at,title,cwd,thread.rowid FROM {source}
-        WHERE deleted_at IS NULL{archive}{cwd}{range} ORDER BY thread.updated_at DESC,thread.id DESC LIMIT ?1"
+        WHERE deleted_at IS NULL{archive}{cwd}{range}{roots} ORDER BY thread.updated_at DESC,thread.id DESC LIMIT ?1"
     )
 }
 
@@ -242,6 +263,7 @@ pub(super) fn created_page_sql(
     state: Option<&str>,
     awaiting: bool,
     parent: bool,
+    roots: bool,
 ) -> String {
     let state_filter = match state {
         None => "?7 IS NULL".to_owned(),
@@ -265,6 +287,11 @@ pub(super) fn created_page_sql(
     } else {
         ("threads_created", String::new())
     };
+    let roots_filter = if roots {
+        roots_filter(mode, "candidate")
+    } else {
+        String::new()
+    };
     let filters = format!(
         "AND (?4 IS NULL OR candidate.cwd=?4)
          AND (?5 IS NULL OR candidate.id IN (SELECT value FROM json_each(?5)))
@@ -272,7 +299,7 @@ pub(super) fn created_page_sql(
            SELECT 1 FROM json_each(?6) AS required
            WHERE NOT EXISTS (SELECT 1 FROM thread_tag WHERE thread_id=candidate.id AND tag=required.value)
          )
-         {awaiting_filter} {parent_filter} AND {state_filter}"
+         {awaiting_filter} {parent_filter}{roots_filter} AND {state_filter}"
     );
     let partitions: &[u8] = match mode {
         ArchivedFilter::Exclude => &[0],
