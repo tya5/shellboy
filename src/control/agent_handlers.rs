@@ -3854,8 +3854,6 @@ mod tests {
             // The child exits after its Turn's Finish is acknowledged, or on a refusal.
             let mut completion = control.agent_handlers.entries.lock().await[&slot].completion.clone();
             completion.wait_for(Option::is_some).await.unwrap();
-            let status = invoke(Command::Status(crate::protocol::StatusArgs::default())).await.unwrap();
-            let admission = &status.result.unwrap_or_else(|| panic!("{:?}", status.error))["ipc_admission"];
             assert_eq!(held_seen.borrow().to_owned(), total);
             release.send_replace(true);
             for holder in holders {
