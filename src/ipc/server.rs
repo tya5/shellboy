@@ -167,7 +167,8 @@ pub(super) struct WorkAdmission {
     memory_observation: Arc<Semaphore>,
 }
 /// The handler slot a request belongs to: every command a handler sends.
-fn handler_key(command: &Command) -> Option<&shellboy_protocol::agent::HandlerKey> {
+/// `handler connect` relays exactly these.
+pub(super) fn handler_key(command: &Command) -> Option<&shellboy_protocol::agent::HandlerKey> {
     match command {
         Command::AgentTurnWait(args) => Some(&args.handler),
         Command::AgentTurnAppend(args) => Some(&args.handler),
