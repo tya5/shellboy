@@ -2797,7 +2797,9 @@ where
                     update(&updates, UiUpdate::DraftViewSaved { thread_id, draft_id, revision, cursor, anchor, follow, anchor_refusal }).await;
                 }
                 Some(BackgroundResult::SelectedFactsRead { thread_id, generation, settled_submissions, receipts }) => {
-                    debug_assert_eq!(selected_facts_inflight.take(), Some(generation));
+                    // Clear the mark in every build; a release build drops the assertion (#747).
+                    let inflight = selected_facts_inflight.take();
+                    debug_assert_eq!(inflight, Some(generation));
                     crate::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
                     match receipts {
                         Ok(receipts) => {

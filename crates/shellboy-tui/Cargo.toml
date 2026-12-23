@@ -38,3 +38,6 @@ unicode-properties = { version = "=0.1.5", default-features = false, features = 
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.191"
+
+[lints]
+workspace = true
