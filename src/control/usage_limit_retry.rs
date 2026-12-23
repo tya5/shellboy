@@ -19,28 +19,33 @@ const RESUMES_HINT: &str =
     "An eligible wait retries once at the reported reset. To change the selection, use /model.";
 const MANUAL_HINT: &str = "Wait until the reported reset or select another connection/model with /model. No automatic switch or resume.";
 
-/// The one place that tells a person whether Core resumes a saved usage limit, for an HTTP
-/// failure and an agent handler's alike (#737): the setting is on, the fact is a usage limit
-/// (not a Retry-After cooldown), and this reset was not consumed already.
+/// What the saved reason tells a person about a resume, or `None` when it holds no usage-limit
+/// fact. The one place that decides it, for an HTTP failure and an agent handler's alike (#737):
+/// it promises a resume exactly when the scheduler (`parked`) will pick the Turn up from this
+/// reason, `eligible_reset`, and the setting that `drive` honours is on. Whoever writes a reason
+/// that leaves a Turn in `recovery_wait` calls it on that reason; a Turn that settles failed
+/// never parks and passes `auto_retry: false`.
+pub(super) fn hint(reason: &Value, auto_retry: bool) -> Option<&'static str> {
+    reason["details"]["usage_limit"].is_object().then(|| {
+        if auto_retry && eligible_reset(reason).is_some() {
+            RESUMES_HINT
+        } else {
+            MANUAL_HINT
+        }
+    })
+}
+
+/// Sets the hint on the error that is about to be saved as the reason of `turn`.
 pub(super) fn set_hint(
     db: &Connection,
     turn: &str,
     auto_retry: bool,
     error: &mut crate::protocol::ApiError,
 ) -> rusqlite::Result<()> {
-    let Some(limit) = error
-        .details
-        .as_ref()
-        .map(|details| &details["usage_limit"])
-        .filter(|limit| limit.is_object())
-    else {
-        return Ok(());
-    };
-    let armed = auto_retry
-        && limit["kind"] == "usage_limit_reached"
-        && retained_reset(db, turn)?
-            .is_none_or(|used| limit["resets_at"].as_i64().is_some_and(|at| at > used));
-    error.hint = Some(if armed { RESUMES_HINT } else { MANUAL_HINT }.into());
+    let reason = super::state::recovery_reason(error, retained_reset(db, turn)?);
+    if let Some(hint) = hint(&reason, auto_retry) {
+        error.hint = Some(hint.into());
+    }
     Ok(())
 }
 

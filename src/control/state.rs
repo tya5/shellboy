@@ -72,6 +72,10 @@ pub(super) fn resume_recovery_turn_with_retry_tx(
             return false;
         };
         usage::mark_consumed(reason, reset.timestamp());
+        // The reset is consumed whatever the setting, so the saved hint stops promising it.
+        if let Some(hint) = usage::hint(reason, true) {
+            reason["hint"] = hint.into();
+        }
         true
     });
     super::message_delivery::recover_on_resume_tx(
@@ -263,15 +267,9 @@ pub(super) fn recover_turn_tx(
     )
 }
 
-pub(super) fn recover_turn_with_outputs(
-    tx: &rusqlite::Transaction<'_>,
-    thread: &str,
-    run: &str,
-    turn: &str,
-    generation: i64,
-    error: &ApiError,
-    outputs: &mut super::outputs::Batch,
-) -> Result<bool, crate::storage::StorageError> {
+/// The reason a Turn saves when it enters `recovery_wait`: the failure, when it happened, and the
+/// usage-limit reset the Turn already consumed (`retained_reset`).
+pub(super) fn recovery_reason(error: &ApiError, retained_reset: Option<i64>) -> Value {
     let mut reason = error.clone();
     let mut details = match reason.details.take() {
         None => serde_json::Map::new(),
@@ -281,9 +279,22 @@ pub(super) fn recover_turn_with_outputs(
     details.insert("last_failure_at".into(), Value::String(now()));
     reason.details = Some(Value::Object(details));
     let mut reason = serde_json::to_value(&reason).expect("recovery reason serializes");
-    if let Some(at) = super::usage_limit_retry::retained_reset(tx, turn)? {
+    if let Some(at) = retained_reset {
         super::usage_limit_retry::mark_consumed(&mut reason, at);
     }
+    reason
+}
+
+pub(super) fn recover_turn_with_outputs(
+    tx: &rusqlite::Transaction<'_>,
+    thread: &str,
+    run: &str,
+    turn: &str,
+    generation: i64,
+    error: &ApiError,
+    outputs: &mut super::outputs::Batch,
+) -> Result<bool, crate::storage::StorageError> {
+    let reason = recovery_reason(error, super::usage_limit_retry::retained_reset(tx, turn)?);
     let changed=tx.execute("UPDATE turn SET state='recovery_wait',recovery_reason_json=?2 WHERE id=?1 AND generation=?3 AND state IN ('preparing','running','waiting')",params![turn,reason.to_string(),generation])?;
     if changed > 0 {
         let mut stmt = tx.prepare("UPDATE attachment_delivery SET status='held' WHERE thread_id=?1 AND status='accepted' RETURNING node_id")?;

@@ -599,6 +599,13 @@ fn timed_recovery(run: &Value) -> Value {
     reason
 }
 
+/// The hint says Core will not resume the Turn at its reset.
+fn manual_hint(reason: &Value) -> bool {
+    reason["hint"]
+        .as_str()
+        .is_some_and(|hint| hint.starts_with("Wait until the reported reset"))
+}
+
 fn limit(at: chrono::DateTime<chrono::Utc>) -> ApiError {
     ApiError::new(ErrorCode::IoFailed, "synthetic limit").details(json!({
         "usage_limit": {"kind":"usage_limit_reached", "resets_at":at.timestamp()}
@@ -670,6 +677,11 @@ async fn human_message_consumes_the_saved_usage_limit_reset() {
             assert_eq!(reply.result["delivery_status"], "held");
             ids.push(reply.result["message_id"].as_str().unwrap().to_owned());
         }
+        let promised = saved_run(&control, &snapshot.run).await;
+        assert!(
+            !manual_hint(&timed_recovery(&promised)),
+            "the first limit is promised"
+        );
         send(true, "Resume before reset".into()).await.unwrap();
 
         if held == 0 {
@@ -708,7 +720,10 @@ async fn human_message_consumes_the_saved_usage_limit_reset() {
         };
         let parked = saved_run(&control, &snapshot.run).await;
         assert_eq!(parked["turn_id"], snapshot.turn);
-        assert!(recovery(&parked).is_some());
+        assert!(
+            manual_hint(&recovery(&parked).unwrap()),
+            "the consumed reset is not promised again, held {held}"
+        );
         assert_eq!(turn_state().await, "recovery_wait");
         // No maintenance worker is running; crossing the reset is explicit.
         drive(&control, move || at).await.unwrap();
@@ -732,7 +747,7 @@ async fn owner_usage_limit_evaluation_respects_opt_out_after_reset() {
     let at = reset_time();
     recover(&control, &snapshot, limit(at), None).await.unwrap();
     let parked = saved_run(&control, &snapshot.run).await;
-    assert!(recovery(&parked).is_some());
+    assert!(manual_hint(&timed_recovery(&parked)));
     drive(&control, move || at + chrono::Duration::seconds(1))
         .await
         .unwrap();
@@ -889,7 +904,7 @@ async fn an_agent_usage_limit_arms_nothing_with_the_setting_off() {
     .await
     .unwrap();
     let parked = saved_run(&control, &snapshot.run).await;
-    assert!(recovery(&parked).is_some());
+    assert!(manual_hint(&timed_recovery(&parked)));
     drive(&control, move || at + chrono::Duration::seconds(1))
         .await
         .unwrap();

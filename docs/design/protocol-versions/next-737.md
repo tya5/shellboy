@@ -1,4 +1,4 @@
-# Agent usage limit (#737)
+# Protocol next (#737)
 
 ## Usage-limit failure reason
 
@@ -18,9 +18,11 @@ reset by the same owner path under `recovery.auto_retry_usage_limit`. A reset
 that is not ahead of the clock saves only the reason, and the message names the
 time and says a retry can work now; an omitted or invalid reset saves only the
 reason and says the reset is not known. Nothing is armed in either case and a
-person retries. The recovery hint says Core resumes only when the saved reset is
-armed, the setting is on and that reset was not consumed already; HTTP and agent
-failures share that one choice.
+person retries. The recovery hint promises a resume exactly when the scheduler
+would resume the Turn from the saved reason (waiting in recovery, the setting on,
+a reset newer than the one the Turn consumed); HTTP and agent failures share that
+one function, it runs again when a resume consumes the reset and the Turn stays
+in recovery, and a wake Turn, which settles failed, is never promised a resume.
 
 **Behaviour change for release notes:** agent Threads stopped by their plan limit
 now resume by themselves once, at the reset the agent reported, because

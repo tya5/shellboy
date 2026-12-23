@@ -5529,6 +5529,23 @@ mod tests {
             assert_eq!(finish(&key, &woken, Outcome::Failed, false).await["kind"], "reported");
             assert_eq!(run_ended(&grant["run_id"]).await, "completed");
             assert_eq!(turn_state(&woken["turn_id"]).await, "failed");
+            // A wake Turn that hits a limit with a future reset still settles failed, never
+            // parks, so its reason promises no resume (#737).
+            let thread = create().await;
+            let (key, grant, _) = begin(&thread).await;
+            let woken = wake_turn(&key, &grant).await;
+            assert_eq!(invoke(Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: woken["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Failed,
+                failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::UsageLimit { resets_at: Some(chrono::Utc::now().timestamp() + 3600) }),
+                usage: None, reported_selection: None, background_pending: false,
+            })).await["kind"], "reported");
+            assert_eq!(turn_state(&woken["turn_id"]).await, "failed");
+            let turn = woken["turn_id"].as_str().unwrap().to_owned();
+            let saved: String = owner.db.call(move |db| Ok(db.query_row("SELECT recovery_reason_json FROM turn WHERE id=?1", [turn], |row| row.get(0))?)).await.unwrap();
+            let saved: Value = serde_json::from_str(&saved).unwrap();
+            assert_eq!(saved["details"]["usage_limit"]["kind"], "usage_limit_reached");
+            let hint = saved["hint"].as_str().unwrap();
+            assert!(hint.starts_with("Wait until the reported reset") && !hint.contains("retries once"), "{hint}");
 
             // g) Owner restart while work is pending: handlers end with the owner,
             // and the live Run is stopped by the ordinary owner-stop drain.
