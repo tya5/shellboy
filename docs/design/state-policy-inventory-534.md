@@ -100,7 +100,7 @@ Source-only snapshot: [Core main c9e7e8a](https://github.com/tya5/shellboy/tree/
 | S `logging.files` | TOML | Owner Start. Log writer uses startup rotation policy |
 | S `compaction.auto_at_tokens` | TOML | Owner Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
 | S `compaction.summary_max_chars` | TOML | Owner Start. Global fallback retained at startup unlike per-connection and per-Thread settings |
-| S `recovery.auto_retry_usage_limit` | TOML | Owner Start. Owner uses loaded recovery policy, distinct from per-Run transport retries |
+| S `recovery.auto_retry_usage_limit` | TOML | Owner Start. Owner uses loaded recovery policy, distinct from per-Run transport retries. Covers a saved usage-limit reset from an HTTP attempt and from an agent handler's `usage_limit` failure reason (#737) |
 | D01 Docs source name/path | Running owner's `docs.source.add/update/remove`; initial copy from legacy TOML | Committed global registrations are used at next lookup. Offline browsing is bundled only. This registry is separate from RAG. |
 | T01 Thread creation / fork / rewind | Conversation DB; `thread create/fork/rewind` | At commit; root takes live defaults, descendants copy settings on creation, not by continuous inheritance; rewind keeps original settings |
 | T02 Thread title | DB; `thread set --title` | Committed readback now; empty clears explicit title, uses derived display |

@@ -221,8 +221,10 @@ For `agent.turn.finish` with `outcome: "failed"`, supply `failure_reason`
 only when it is one of `not_signed_in`, `selection_refused`,
 `session_resume_failed`, `agent_exited`, `refused`, `input_unsupported`,
 `{"agent_stopped":{"stop_reason":R}}` with R `max_tokens`, `max_turn_requests`
-or `refusal`, or `{"agent_error":{"code":N}}` with the integer JSON-RPC code of
-the agent's prompt reply. Omit it for an unclassified failure. Core rejects
+or `refusal`, `{"agent_error":{"code":N}}` with the integer JSON-RPC code of
+the agent's prompt reply, or `{"usage_limit":{"resets_at":N}}` (`resets_at`, Unix
+seconds UTC, only when the agent's error data gives it) when the agent's plan or
+quota limit ended the prompt. Omit it for an unclassified failure. Core rejects
 unknown reasons and supplies the display message itself.
 Check `ok` on every response; if a line cannot be decoded far enough to
 identify its operation, the error has an empty `operation_id`. Close stdin
@@ -423,7 +425,10 @@ For a classified external-agent failure, `run get` and `turn get` include
 `context.recovery_reason.message`. Reasons are `not_signed_in`,
 `selection_refused`, `session_resume_failed`, `agent_exited`, `refused`,
 `input_unsupported`, `{"agent_stopped":{"stop_reason":R}}` (R is `max_tokens`,
-`max_turn_requests` or `refusal`) and `{"agent_error":{"code":N}}`.
+`max_turn_requests` or `refusal`), `{"agent_error":{"code":N}}` and
+`{"usage_limit":{"resets_at":N}}`. A usage limit with a future reset also carries
+`details.usage_limit` and is resumed once at the reset (see Recovery). With no
+known reset the message says so and a person retries.
 Unclassified failures keep the generic message. No agent output or process diagnostics are relayed here.
 
 `run get` and `turn get` also include `usage_totals`. Counts use saved

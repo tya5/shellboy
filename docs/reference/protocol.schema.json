@@ -345,6 +345,29 @@
             "agent_error"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The agent's plan or quota limit ended the prompt (#737). `resets_at` is the\nagent-reported reset as Unix seconds UTC; the handler omits it when the agent\ngave none as data. Core never reads it from text and never guesses one.",
+          "properties": {
+            "usage_limit": {
+              "additionalProperties": false,
+              "properties": {
+                "resets_at": {
+                  "format": "int64",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "usage_limit"
+          ],
+          "type": "object"
         }
       ]
     },

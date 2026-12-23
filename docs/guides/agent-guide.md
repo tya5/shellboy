@@ -1905,7 +1905,9 @@ and optional limit window. For a saved `usage_limit_reached` reset the owner
 admits one `run retry` at reset (or on startup if it is already due and the Run
 is still eligible), not before. If over 128 held messages need admission, that
 one retry leaves the Run parked for another manual retry. Set
-`[recovery] auto_retry_usage_limit = false` to keep recovery manual. Other
+`[recovery] auto_retry_usage_limit = false` to keep recovery manual. The same
+applies to an agent Thread's reported limit (`agent_failure_reason`
+`usage_limit`); with no reset in the reason it stays for a person. Other
 conversations sharing the connection may be blocked locally until reset;
 changing only the model on that connection does not evade its cooldown. Only
 an explicit human retry can check for an early provider reset; a retry from

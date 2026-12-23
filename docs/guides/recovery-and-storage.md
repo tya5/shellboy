@@ -214,7 +214,7 @@ reported as deferred. Separate configured profiles wait independently even if
 they share an upstream quota and can each receive 429s. The owner forgets this
 in-memory gate on restart. The separate default-on `[recovery]`
 `auto_retry_usage_limit` policy uses a still-eligible Run's durable reset to admit
-one `run retry`; it does not reconstruct the connection gate.
+one `run retry`; it does not reconstruct the connection gate. The policy covers an agent Thread's `usage_limit` failure reason with a reported reset in the same way (#737).
 
 Partial output includes not only visible body text but reasoning items received via `response.output_item.added`, including encrypted reasoning (`encrypted_content`). Such an item is still recorded as partial output when an eligible failure retries.
 

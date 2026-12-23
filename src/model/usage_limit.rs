@@ -86,6 +86,14 @@ fn object(error: &Value, now: DateTime<Utc>) -> Option<UsageLimit> {
             .checked_add(i64::from(now.timestamp_subsec_nanos() > 0))?
             .checked_add(i64::try_from(seconds).ok()?)?
     };
+    reported(resets_at, now).map(|fact| UsageLimit {
+        limit_window_minutes: error.get("limit_window_minutes").and_then(Value::as_u64),
+        ..fact
+    })
+}
+/// A reset the owner can arm: after `now` and inside the supported year range.
+/// An agent handler's reported reset (#737) passes the same check as an HTTP body's.
+pub(crate) fn reported(resets_at: i64, now: DateTime<Utc>) -> Option<UsageLimit> {
     let at = DateTime::from_timestamp(resets_at, 0)?;
     if at <= now || at.year() > 9999 {
         return None;
@@ -93,7 +101,7 @@ fn object(error: &Value, now: DateTime<Utc>) -> Option<UsageLimit> {
     Some(UsageLimit {
         kind: LimitKind::UsageLimitReached,
         resets_at,
-        limit_window_minutes: error.get("limit_window_minutes").and_then(Value::as_u64),
+        limit_window_minutes: None,
         locally_blocked: false,
     })
 }

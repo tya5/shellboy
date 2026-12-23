@@ -104,7 +104,18 @@ fn finish_digest(
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
 
-fn reported_failure(reason: Option<AgentFailureReason>) -> ApiError {
+pub(super) fn reported_failure(
+    reason: Option<AgentFailureReason>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> ApiError {
+    // A reported reset arms the owner's retry only when it is still ahead (#737); an
+    // unknown or past one is said in the message and leaves the Turn for a person.
+    let usage_limit = match reason {
+        Some(AgentFailureReason::UsageLimit {
+            resets_at: Some(at),
+        }) => crate::model::usage_limit::reported(at, now),
+        _ => None,
+    };
     let message: String = match reason {
         Some(AgentFailureReason::NotSignedIn) => "The agent is not signed in.".into(),
         Some(AgentFailureReason::SelectionRefused) => {
@@ -131,11 +142,24 @@ fn reported_failure(reason: Option<AgentFailureReason>) -> ApiError {
         Some(AgentFailureReason::AgentError { code }) => {
             format!("The agent returned an error (code {code}).")
         }
+        Some(AgentFailureReason::UsageLimit { .. }) => match usage_limit {
+            Some(fact) => format!(
+                "The agent's usage limit was reached; it resets at {}.",
+                fact.reset_time()
+            ),
+            None => "The agent's usage limit was reached; its reset time is not known, so Core does not resume the Turn by itself.".into(),
+        },
         None => "Agent reported an unsuccessful Turn".into(),
     };
     let error = invalid(&message);
     match reason {
-        Some(reason) => error.details(json!({"agent_failure_reason":reason})),
+        Some(reason) => {
+            let mut details = json!({"agent_failure_reason":reason});
+            if let Some(fact) = usage_limit {
+                details["usage_limit"] = crate::model::usage_limit::details(&fact);
+            }
+            error.details(details)
+        }
         None => error,
     }
 }
@@ -914,7 +938,7 @@ pub(super) async fn drive(
                             return Ok(());
                         }
                     } else if outcome != Outcome::Completed {
-                        let error = reported_failure(reason);
+                        let error = reported_failure(reason, chrono::Utc::now());
                         recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason, reported_selection: selection.clone() })).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
