@@ -33,6 +33,7 @@ pub(crate) struct Fixture {
     pub(crate) incoming: mpsc::Receiver<Invocation>,
     calls: Arc<AtomicUsize>,
     endpoint: Endpoint,
+    admission: Arc<IpcAdmission>,
 }
 impl Fixture {
     fn new() -> Self {
@@ -70,6 +71,7 @@ impl Fixture {
         let (input, accept) = mpsc::channel(MAX_CONNECTIONS + 2);
         let (requests, incoming) = mpsc::channel(MAX_CONNECTIONS + 2);
         let calls = Arc::new(AtomicUsize::new(0));
+        let admission = Arc::new(IpcAdmission::default());
         let server = LocalServer::start(
             FakeAcceptor {
                 incoming: accept,
@@ -85,7 +87,7 @@ impl Fixture {
                 #[cfg(unix)]
                 socket,
             },
-            Arc::default(),
+            admission.clone(),
         );
         Self {
             root,
@@ -94,6 +96,7 @@ impl Fixture {
             incoming,
             calls,
             endpoint,
+            admission,
         }
     }
     async fn connect(&self, number: usize) -> Client {
@@ -975,4 +978,170 @@ fn shutdown_uses_existing_stop_reserve_without_expanding_any_budget() {
     drop((first, second, held));
     assert_eq!(work.control.available_permits(), MAX_CONTROL_WORK);
     assert_eq!(work.ordinary.available_permits(), MAX_IPC_WORK);
+}
+
+fn handler_key(token: &str) -> shellboy_protocol::agent::HandlerKey {
+    shellboy_protocol::agent::HandlerKey {
+        connection: "fixture".into(),
+        token: token.into(),
+    }
+}
+
+fn handler_commands(token: &str) -> Vec<Command> {
+    use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, Update, WaitArgs};
+    let attempt = "00000000-0000-4000-8000-000000000001".to_owned();
+    let wait = |attempt_id| {
+        Command::AgentTurnWait(WaitArgs {
+            handler: handler_key(token),
+            attempt_id,
+            input: false,
+        })
+    };
+    vec![
+        wait(None),
+        wait(Some(attempt.clone())),
+        Command::AgentTurnAppend(AppendArgs {
+            handler: handler_key(token),
+            attempt_id: attempt.clone(),
+            update: Update::Text {
+                delta: "fixture".into(),
+            },
+        }),
+        Command::AgentTurnFinish(FinishArgs {
+            handler: handler_key(token),
+            attempt_id: attempt,
+            outcome: Outcome::Completed,
+            failure_reason: None,
+            usage: None,
+            reported_selection: None,
+            background_pending: false,
+        }),
+    ]
+}
+
+fn assert_capacity_refusal(response: &Response<serde_json::Value>) {
+    let error = response.error.as_ref().expect("refused");
+    assert_eq!(error.code, ErrorCode::InvalidState);
+    let details = error.details.as_ref().unwrap();
+    assert_eq!(details["phase"], "admission");
+    assert_eq!(details["request_may_have_been_applied"], false);
+}
+
+/// #738: a Turn's own writes never wait for, or take, the class shared with clients.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test]
+async fn handler_work_is_admitted_under_its_slot_bound_while_ordinary_is_full() {
+    let first = "00000000-0000-4000-8000-00000000000a";
+    let second = "00000000-0000-4000-8000-00000000000b";
+    let mut fixture = Fixture::new();
+    let mut clients = Vec::new();
+    let mut held = Vec::new();
+    for number in 0..MAX_IPC_WORK {
+        clients.push(fixture.connect_ordinary(number).await);
+        held.push(fixture.accepted().await);
+    }
+    let refused = fixture
+        .connect_ordinary(MAX_IPC_WORK)
+        .await
+        .await
+        .unwrap()
+        .unwrap();
+    assert_capacity_refusal(&refused);
+    let reservations = [
+        fixture.admission.reserve_handler(first),
+        fixture.admission.reserve_handler(second),
+    ];
+    // Pull, observer, append and finish: the full bound of one live handler.
+    let commands = handler_commands(first);
+    assert_eq!(commands.len(), HANDLER_WORK);
+    for (number, command) in commands.into_iter().enumerate() {
+        clients.push(fixture.connect_command(100 + number, command).await);
+        let invocation = fixture.accepted().await;
+        assert!(invocation.request.command.name().starts_with("agent.turn."));
+        held.push(invocation);
+    }
+    // One handler cannot take more than its bound.
+    let over = handler_commands(first).remove(2);
+    let response = fixture
+        .connect_command(200, over.clone())
+        .await
+        .await
+        .unwrap()
+        .unwrap();
+    assert_capacity_refusal(&response);
+    assert!(fixture.incoming.try_recv().is_err());
+    // Another handler slot keeps its own bound.
+    let other = handler_commands(second).remove(2);
+    clients.push(fixture.connect_command(201, other).await);
+    held.push(fixture.accepted().await);
+    // A token that no live slot owns is refused before Control.
+    let unknown = handler_commands("00000000-0000-4000-8000-00000000000c").remove(2);
+    let response = fixture
+        .connect_command(202, unknown)
+        .await
+        .await
+        .unwrap()
+        .unwrap();
+    let error = response.error.unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidState);
+    assert_eq!(error.message, "Agent handler is not current");
+    assert!(fixture.incoming.try_recv().is_err());
+    let status = fixture.admission.snapshot();
+    assert_eq!(status.ordinary.refused, 1);
+    assert_eq!(status.handler.refused, 1);
+    assert_eq!(status.handler.limit, HANDLER_WORK);
+    assert_eq!(status.max_connections, MAX_CONNECTIONS + 2 * HANDLER_WORK);
+    // A retired slot gives back its share and no longer admits its token.
+    let [retired, _live] = reservations;
+    drop(retired);
+    assert_eq!(
+        fixture.admission.snapshot().max_connections,
+        MAX_CONNECTIONS + HANDLER_WORK
+    );
+    let response = fixture
+        .connect_command(203, over)
+        .await
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        response.error.unwrap().message,
+        "Agent handler is not current"
+    );
+    drop(held);
+    for client in clients {
+        assert!(!client.await.unwrap().unwrap().ok);
+    }
+    fixture.server.shutdown().await.unwrap();
+}
+
+/// #738: a live handler slot's connections never take the shared listener cap.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test]
+async fn a_live_handler_slot_raises_the_connection_cap_by_its_bound() {
+    let mut fixture = Fixture::new();
+    let mut pending = Vec::new();
+    for _ in 0..MAX_CONNECTIONS {
+        pending.push(fixture.pending_connection().await);
+    }
+    let extra = fixture.connect(MAX_CONNECTIONS).await;
+    assert!(fixture.incoming.try_recv().is_err());
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), MAX_CONNECTIONS);
+    let _slot = fixture
+        .admission
+        .reserve_handler("00000000-0000-4000-8000-00000000000a");
+    let next = fixture.accepted().await;
+    assert_eq!(
+        next.request.operation_id,
+        format!("fixture.0:{MAX_CONNECTIONS}")
+    );
+    next.reply
+        .send(Response::success(
+            next.request.operation_id,
+            serde_json::json!({"saved":true}),
+        ))
+        .unwrap();
+    assert!(extra.await.unwrap().unwrap().ok);
+    drop(pending);
+    fixture.server.shutdown().await.unwrap();
 }

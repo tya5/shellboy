@@ -95,7 +95,7 @@ async fn denied_temporary_bases_use_data_directory_and_cli_locator() {
         owner.operation_epoch.clone(),
         send,
         files,
-        owner.ipc_refusals.clone(),
+        owner.ipc_admission.clone(),
     );
     let data_dir = owner.loaded.data_dir.clone();
     let client = tokio::spawn(async move {

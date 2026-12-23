@@ -270,7 +270,7 @@ pub struct Control {
     data_dir: PathBuf,
     endpoint: Arc<std::sync::RwLock<Option<crate::app::Endpoint>>>,
     live: Arc<LiveRegistry>,
-    ipc_refusals: Arc<crate::ipc::AdmissionRefusals>,
+    ipc_admission: Arc<crate::ipc::IpcAdmission>,
     launch: Arc<crate::app::launch::LaunchInputs>,
     origins: Mutex<HashMap<String, IssuedOrigin>>,
     events: broadcast::Sender<EngineEvent>,
@@ -641,13 +641,13 @@ impl Control {
             compactor,
             boundaries: Mutex::new(HashMap::new()),
             compact_tasks: Mutex::new(HashMap::new()),
-            shell: ShellSupervisor::new(&config),
+            shell: ShellSupervisor::with_ipc(&config, owner.ipc_admission.clone()),
             agent_handlers: agent_handlers::AgentHandlers::default(),
             replay: replay::ReplayCache::new(config.cache.history_bytes),
             data_dir: owner.loaded.data_dir.clone(),
             endpoint: owner.endpoint.clone(),
             live: Arc::new(LiveRegistry::default()),
-            ipc_refusals: owner.ipc_refusals.clone(),
+            ipc_admission: owner.ipc_admission.clone(),
             launch: owner.launch.clone(),
             origins: Mutex::new(HashMap::new()),
             events,
@@ -1843,7 +1843,7 @@ impl Control {
                         if let Some(source) = &self.store.config.source {
                             effects.result["config_path"] = json!(source.path.to_string_lossy());
                         }
-                        effects.result["ipc_admission"] = json!(self.ipc_refusals.snapshot());
+                        effects.result["ipc_admission"] = json!(self.ipc_admission.snapshot());
                         if !self.launch.layers.is_empty() || !self.launch.docs.is_empty() {
                             effects.result["launch_inputs"] =
                                 json!(crate::status::LaunchInputStatus {

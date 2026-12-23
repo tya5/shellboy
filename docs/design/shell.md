@@ -281,8 +281,11 @@ shutdown gate and with no await before native creation) refuses unless
 - `spawn`: descriptors created inside native spawn after admission: three stdio
   pipes (6), std's exec-error pipe (2) and Tokio's reaper (a Linux pidfd, or the
   process-wide SIGCHLD pipe pair on first registration; 2 at most), 10 in total.
-- `reserve` for IPC: the owner's connection limit (`MAX_CONNECTIONS`), one socket
-  per admitted connection.
+- `reserve` for IPC: the owner's current connection cap, one socket per admitted
+  connection. That is `MAX_CONNECTIONS` (69) plus 4 for every live agent handler
+  slot, whose requests are admitted outside the shared classes
+  ([#738](protocol.md#handler-admission-738)). A supervisor outside an owner has no
+  handler slots, so its reserve is 69.
 
 The check is stateless: nothing is reserved, queued or counted between starts,
 and concurrent starts observe each other through the lock and the live count. A

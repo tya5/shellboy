@@ -315,6 +315,8 @@ impl SpawnOwner {
 #[derive(Clone)]
 pub struct ShellSupervisor {
     config: Config,
+    // The owner's IPC admission: its connection cap is the descriptor reserve.
+    ipc: Arc<crate::ipc::IpcAdmission>,
     // One-way owner-lifecycle fact, shared with the existing Quit mailbox.
     starts_closed: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(unix)]
@@ -392,11 +394,18 @@ async fn lock_start_gate(
 }
 
 impl ShellSupervisor {
+    /// A supervisor outside an owner: no live handler slot widens its reserve.
     pub fn new(config: &Config) -> Self {
+        Self::with_ipc(config, Arc::default())
+    }
+    /// The owner's supervisor keeps free one descriptor per connection its
+    /// listener may hold, including every live handler slot's bound (#738).
+    pub(crate) fn with_ipc(config: &Config, ipc: Arc<crate::ipc::IpcAdmission>) -> Self {
         #[cfg(unix)]
         descriptor_budget::ensure_floor();
         Self {
             config: config.clone(),
+            ipc,
             starts_closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(unix)]
             native_groups: Arc::new(StdMutex::new(std::collections::BTreeSet::new())),
@@ -462,7 +471,7 @@ impl ShellSupervisor {
             // Unix only: the caller holds the native ownership lock, so starts
             // are serialized against each other and this live count (#450).
             #[cfg(unix)]
-            descriptor_budget::admit(self.observe_descriptors())?;
+            descriptor_budget::admit(self.observe_descriptors(), self.ipc.max_connections())?;
             if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                 return Err(SpawnRefusal::Deadline);
             }

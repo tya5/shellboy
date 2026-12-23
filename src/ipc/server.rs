@@ -5,6 +5,7 @@ use crate::{
     protocol::{ApiError, Command, ErrorCode},
 };
 use std::{
+    collections::HashMap,
     future::Future,
     io,
     sync::{
@@ -15,7 +16,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch},
     task::{JoinHandle, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
@@ -41,8 +42,16 @@ const MAX_CONTROL_WORK: usize = 2;
 const MAX_OBSERVATION_WORK: usize = 2;
 const MAX_MEMORY_OBSERVATION_WORK: usize = 1;
 
+/// Requests one live agent handler can have in flight (#738): its pull, its
+/// write lane, its current attempt's observer, and the prior attempt's
+/// observer, which Core ends only when it closes that attempt's lane.
+pub(crate) const HANDLER_WORK: usize = 4;
+
+/// Owner-wide IPC admission: refusal counts and the live agent handler slots.
+/// A handler slot's requests are admitted only under that slot's own bound,
+/// never under a class shared with clients (#738).
 #[derive(Default)]
-pub(crate) struct AdmissionRefusals {
+pub(crate) struct IpcAdmission {
     waits: AtomicU64,
     ordinary: AtomicU64,
     bounded: AtomicU64,
@@ -50,8 +59,11 @@ pub(crate) struct AdmissionRefusals {
     stop: AtomicU64,
     status: AtomicU64,
     memory: AtomicU64,
+    handler: AtomicU64,
+    handlers: std::sync::Mutex<HashMap<String, Arc<Semaphore>>>,
+    handlers_added: Notify,
 }
-impl AdmissionRefusals {
+impl IpcAdmission {
     pub(crate) fn snapshot(&self) -> crate::status::IpcAdmissionStatus {
         use crate::status::{IpcAdmissionClass, IpcAdmissionStatus};
         let class = |limit, count: &AtomicU64| IpcAdmissionClass {
@@ -59,7 +71,7 @@ impl AdmissionRefusals {
             refused: count.load(Ordering::Relaxed),
         };
         IpcAdmissionStatus {
-            max_connections: MAX_CONNECTIONS,
+            max_connections: self.max_connections(),
             wait: class(MAX_WAIT_WORK, &self.waits),
             ordinary: class(MAX_IPC_WORK, &self.ordinary),
             bounded: class(MAX_BOUNDED_WORK, &self.bounded),
@@ -67,14 +79,74 @@ impl AdmissionRefusals {
             stop: class(MAX_CONTROL_WORK, &self.stop),
             status: class(MAX_OBSERVATION_WORK, &self.status),
             memory: class(MAX_MEMORY_OBSERVATION_WORK, &self.memory),
+            handler: class(HANDLER_WORK, &self.handler),
         }
     }
+
+    fn slots(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Semaphore>>> {
+        // No critical section below can panic; a poisoned map is still exact.
+        self.handlers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Admit the handler slot that owns `token` before its child can connect.
+    /// The slot's bound and its share of connections and descriptors last as
+    /// long as the returned reservation.
+    pub(crate) fn reserve_handler(self: &Arc<Self>, token: &str) -> HandlerReservation {
+        let previous = self
+            .slots()
+            .insert(token.to_owned(), Arc::new(Semaphore::new(HANDLER_WORK)));
+        assert!(previous.is_none(), "handler tokens are unique");
+        self.handlers_added.notify_one();
+        HandlerReservation {
+            admission: self.clone(),
+            token: token.to_owned(),
+        }
+    }
+
+    /// The listener's connection cap: the shared classes plus every live
+    /// handler slot's own bound. Shell start admission keeps the same number
+    /// of descriptors free.
+    pub(crate) fn max_connections(&self) -> usize {
+        MAX_CONNECTIONS + self.slots().len() * HANDLER_WORK
+    }
+
+    fn try_acquire_handler(&self, token: &str) -> Result<OwnedSemaphorePermit, ApiError> {
+        let Some(slot) = self.slots().get(token).cloned() else {
+            // The same definite refusal Control gives a retired or unknown handler.
+            return Err(ApiError::new(
+                ErrorCode::InvalidState,
+                "Agent handler is not current",
+            ));
+        };
+        slot.try_acquire_owned()
+            .map_err(|_| capacity_refusal(&self.handler))
+    }
+}
+
+/// A live handler slot's admission; dropping it retires the slot's bound.
+pub(crate) struct HandlerReservation {
+    admission: Arc<IpcAdmission>,
+    token: String,
+}
+impl Drop for HandlerReservation {
+    fn drop(&mut self) {
+        self.admission.slots().remove(&self.token);
+    }
+}
+
+fn capacity_refusal(refused: &AtomicU64) -> ApiError {
+    let _ = refused.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+    ApiError::new(ErrorCode::InvalidState,"Local IPC work capacity is busy; this request was not accepted")
+        .hint("Wait for pending work to complete, then retry with the same operation ID. Use shellboy status to observe work or stop the intended Run")
+        .details(serde_json::json!({"phase":"admission","request_may_have_been_applied":false,"retry_after_ms":RETRY_AFTER_MS}))
 }
 
 /// Transport budgets; accepted effects retain their permit after disconnection.
 #[derive(Clone)]
 pub(super) struct WorkAdmission {
-    refused: Arc<AdmissionRefusals>,
+    shared: Arc<IpcAdmission>,
     waits: Arc<Semaphore>,
     ordinary: Arc<Semaphore>,
     bounded: Arc<Semaphore>,
@@ -82,6 +154,20 @@ pub(super) struct WorkAdmission {
     control: Arc<Semaphore>,
     observation: Arc<Semaphore>,
     memory_observation: Arc<Semaphore>,
+}
+/// The handler slot a request belongs to: every command a handler sends.
+fn handler_key(command: &Command) -> Option<&shellboy_protocol::agent::HandlerKey> {
+    match command {
+        Command::AgentTurnWait(args) => Some(&args.handler),
+        Command::AgentTurnAppend(args) => Some(&args.handler),
+        Command::AgentTurnFinish(args) => Some(&args.handler),
+        Command::AgentTurnStart(args) => Some(&args.handler),
+        Command::AgentBackgroundReport(args) => Some(&args.handler),
+        Command::AgentCheckFinish(args) => Some(&args.handler),
+        Command::AgentProcessIssue(args) => Some(&args.handler),
+        Command::AgentProcessRetire(args) => Some(&args.handler),
+        _ => None,
+    }
 }
 pub(crate) fn is_wait(command: &Command) -> bool {
     matches!(
@@ -103,11 +189,11 @@ impl WorkAdmission {
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn new() -> Self {
-        Self::with_refusals(Arc::default())
+        Self::with_shared(Arc::default())
     }
-    fn with_refusals(refused: Arc<AdmissionRefusals>) -> Self {
+    fn with_shared(shared: Arc<IpcAdmission>) -> Self {
         Self {
-            refused,
+            shared,
             waits: Arc::new(Semaphore::new(MAX_WAIT_WORK)),
             ordinary: Arc::new(Semaphore::new(MAX_IPC_WORK)),
             bounded: Arc::new(Semaphore::new(MAX_BOUNDED_WORK)),
@@ -119,33 +205,33 @@ impl WorkAdmission {
     }
 
     pub(super) fn try_acquire(&self, command: &Command) -> Result<OwnedSemaphorePermit, ApiError> {
+        if let Some(key) = handler_key(command) {
+            return self.shared.try_acquire_handler(&key.token);
+        }
+        let shared = &self.shared;
         let (slots, refused) = match command {
             Command::RunStop(_)
             | Command::ShellStop(_)
             | Command::TurnInterrupt(_)
             | Command::ShellBackground(_)
             | Command::OperationCancel(_)
-            | Command::OwnerShutdown(_) => (&self.control, &self.refused.stop),
+            | Command::OwnerShutdown(_) => (&self.control, &shared.stop),
             Command::RunRetry(args) if args.expected_selection.is_some() => {
-                (&self.control, &self.refused.stop)
+                (&self.control, &shared.stop)
             }
-            Command::Status(args) if args.memory => {
-                (&self.memory_observation, &self.refused.memory)
-            }
-            Command::Status(_) => (&self.observation, &self.refused.status),
-            command if is_wait(command) => (&self.waits, &self.refused.waits),
+            Command::Status(args) if args.memory => (&self.memory_observation, &shared.memory),
+            Command::Status(_) => (&self.observation, &shared.status),
+            command if is_wait(command) => (&self.waits, &shared.waits),
             Command::MessageSend(_) | Command::MessageAsk(_) | Command::MessageReply(_) => {
-                (&self.message, &self.refused.message)
+                (&self.message, &shared.message)
             }
-            command if is_independent_read(command) => (&self.bounded, &self.refused.bounded),
-            _ => (&self.ordinary, &self.refused.ordinary),
+            command if is_independent_read(command) => (&self.bounded, &shared.bounded),
+            _ => (&self.ordinary, &shared.ordinary),
         };
-        slots.clone().try_acquire_owned().map_err(|_| {
-            let _ = refused.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
-            ApiError::new(ErrorCode::InvalidState,"Local IPC work capacity is busy; this request was not accepted")
-                .hint("Wait for pending work to complete, then retry with the same operation ID. Use shellboy status to observe work or stop the intended Run")
-                .details(serde_json::json!({"phase":"admission","request_may_have_been_applied":false,"retry_after_ms":RETRY_AFTER_MS}))
-        })
+        slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| capacity_refusal(refused))
     }
 }
 pub(super) const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
@@ -332,7 +418,9 @@ async fn accept_connections<A: Acceptor>(
             biased;
             _ = stop.accepting.cancelled() => break Ok(()),
             Some(_) = clients.join_next(), if !clients.is_empty() => {},
-            accepted = listener.accept(), if clients.len() < MAX_CONNECTIONS => {
+            // A newly live handler slot raises the cap; evaluate it again.
+            () = work.shared.handlers_added.notified() => {},
+            accepted = listener.accept(), if clients.len() < work.shared.max_connections() => {
                 match accepted {
                     Ok(stream) => {
                         backoff = ACCEPT_BACKOFF;
@@ -416,7 +504,7 @@ impl LocalServer {
             owner.operation_epoch.clone(),
             requests,
             files,
-            owner.ipc_refusals.clone(),
+            owner.ipc_admission.clone(),
         ))
     }
 
@@ -425,7 +513,7 @@ impl LocalServer {
         epoch: Arc<crate::control::OperationEpoch>,
         requests: mpsc::Sender<Invocation>,
         files: EndpointFiles,
-        refused: Arc<AdmissionRefusals>,
+        admission: Arc<IpcAdmission>,
     ) -> Self {
         let stop = TransportStop::default();
         let token = stop.clone();
@@ -437,7 +525,7 @@ impl LocalServer {
             token,
             files,
             failure_send,
-            WorkAdmission::with_refusals(refused),
+            WorkAdmission::with_shared(admission),
         ));
         Self {
             stop,

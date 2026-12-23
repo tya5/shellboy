@@ -25,12 +25,15 @@ pub(crate) use handler_relay::relay_line;
 mod peer;
 mod server;
 pub use server::LocalServer;
-#[cfg(unix)]
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(all(unix, test))]
 pub(crate) use server::MAX_CONNECTIONS;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 pub(crate) use server::tests::Fixture as TestServer;
-pub(crate) use server::{AdmissionRefusals, MAX_WAIT_WORK, is_independent_read, is_wait};
+pub(crate) use server::{
+    HandlerReservation, IpcAdmission, MAX_WAIT_WORK, is_independent_read, is_wait,
+};
 
 const FRAME_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
