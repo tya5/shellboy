@@ -94,6 +94,11 @@ impl ValidateArgument for ThreadListArgs {
     fn validate(&self) -> Result<(), ApiError> {
         limit(self.page_limit(), MAX_LIST_LIMIT)?;
         optional_nonempty(self.parent.as_deref(), "parent")?;
+        if self.roots && (self.parent.is_some() || self.count_only) {
+            return Err(invalid(
+                "roots cannot be combined with parent or count_only",
+            ));
+        }
         if self.count_only
             && (self.parent.is_none()
                 || self.root.is_some()
@@ -154,6 +159,7 @@ impl ValidateArgument for ThreadListArgs {
                 || !self.tags.is_empty()
                 || self.cwd.is_some()
                 || self.parent.is_some()
+                || self.roots
             {
                 return Err(invalid(
                     "thread_ids cannot be combined with a cursor, non-default order, or discovery filters other than state",

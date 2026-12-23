@@ -1048,6 +1048,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
         &store,
         Command::ThreadList(ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,
@@ -1073,6 +1074,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
         &store,
         Command::ThreadList(ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,
@@ -1101,6 +1103,7 @@ async fn list_watermark_and_query_cursor_are_bounded_and_filter_bound() {
         .execute(
             request(Command::ThreadList(ThreadListArgs {
                 count_only: false,
+                roots: false,
                 parent: None,
                 root: None,
                 include_descendant_count: false,
@@ -1193,6 +1196,7 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
         &store,
         Command::ThreadList(ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,
@@ -1248,6 +1252,7 @@ async fn thread_list_awaiting_human_pages_only_human_waits_with_oldest_timestamp
         &store,
         Command::ThreadList(ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,

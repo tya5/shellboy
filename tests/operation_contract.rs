@@ -490,6 +490,7 @@ async fn receipt_capacity_rejection_does_not_stop_owner_or_block_internal_gc_and
             &control.store.operation_epoch.current(),
             Command::ThreadList(ThreadListArgs {
                 count_only: false,
+                roots: false,
                 parent: None,
                 root: None,
                 include_descendant_count: false,
@@ -673,6 +674,7 @@ async fn full_receipt_budget_keeps_replay_status_gc_epoch_roll_and_owner_restart
                 &control.store.operation_epoch.current(),
                 Command::ThreadList(ThreadListArgs {
                     count_only: false,
+                    roots: false,
                     parent: None,
                     root: None,
                     include_descendant_count: false,

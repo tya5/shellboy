@@ -4793,6 +4793,7 @@ mod thread_list_plan_tests {
             &db,
             &ThreadListArgs {
                 count_only: false,
+                roots: false,
                 parent: None,
                 root: None,
                 include_descendant_count: false,
@@ -4838,6 +4839,7 @@ mod thread_list_plan_tests {
         }
         let args = |cursor| ThreadListArgs {
             count_only: false,
+            roots: false,
             parent: None,
             root: None,
             include_descendant_count: false,
@@ -4886,6 +4888,7 @@ mod thread_list_plan_tests {
                 db,
                 &ThreadListArgs {
                     count_only: false,
+                    roots: false,
                     parent: None,
                     root: None,
                     include_descendant_count: false,
@@ -4988,6 +4991,7 @@ mod thread_list_plan_tests {
                 None,
                 false,
                 false,
+                false,
             );
             let mut statement = db.prepare(&sql).unwrap();
             let ids = statement
@@ -5067,6 +5071,7 @@ mod activity_list_tests {
                 &db,
                 &ThreadListArgs {
                     count_only: false,
+                    roots: false,
                     parent: None,
                     root: None,
                     include_descendant_count: false,

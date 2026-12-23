@@ -236,6 +236,10 @@ pub(crate) fn thread_list(
                 .expect("serializable parent filter"),
         );
     }
+    if args.roots {
+        cursor_filter =
+            hash(serde_json::to_vec(&(cursor_filter, "roots")).expect("serializable roots filter"));
+    }
     let state = args.state.map(crate::protocol::thread_list_state_name);
     let scope = match (order, state) {
         (ThreadListOrder::Updated, Some(state)) => {
@@ -464,6 +468,7 @@ fn scan_page(
                 position.is_some(),
                 filter.cwd.is_some(),
                 root_json.is_some(),
+                args.roots,
             )
         }
         ThreadListOrder::Created => {
@@ -490,6 +495,7 @@ fn scan_page(
                 filter.state,
                 args.awaiting.is_some(),
                 args.parent.is_some(),
+                args.roots,
             )
         }
     };
@@ -944,8 +950,13 @@ mod tests {
                 second.items[0].thread_id,
                 format!("t{:06}", num_threads - 200)
             );
-            let sql =
-                thread_summary::updated_candidate_sql(ArchivedFilter::Include, true, false, false);
+            let sql = thread_summary::updated_candidate_sql(
+                ArchivedFilter::Include,
+                true,
+                false,
+                false,
+                false,
+            );
             let mut statement = db.prepare(&sql).unwrap();
             let rows = statement
                 .query_map(

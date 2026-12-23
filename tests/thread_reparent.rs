@@ -835,3 +835,228 @@ async fn thread_list_pages_direct_children_of_current_parent() {
     .unwrap_err();
     assert_eq!(missing.code, ErrorCode::ThreadNotFound);
 }
+
+#[tokio::test]
+async fn thread_list_roots_places_rows_from_saved_facts_in_each_archive_selection() {
+    use clap::Parser;
+    let (directory, store) = store().await;
+    // An old parent with newer descendants, and a plain independent root.
+    let old_root = create(&store, None).await;
+    let child = create(&store, Some(&old_root)).await;
+    let grandchild = create(&store, Some(&child)).await;
+    let plain = create(&store, None).await;
+    // A live child of an archived parent.
+    let archived_parent = create(&store, None).await;
+    let live_child = create(&store, Some(&archived_parent)).await;
+    // An archived child of a live parent.
+    let live_parent = create(&store, None).await;
+    let archived_child = create(&store, Some(&live_parent)).await;
+    // A live child of a deleted parent.
+    let deleted_parent = create(&store, None).await;
+    let orphan = create(&store, Some(&deleted_parent)).await;
+    run(
+        &store,
+        Command::ThreadArchive(ThreadArchiveArgs {
+            thread_ids: vec![archived_parent.clone(), archived_child.clone()],
+            descendants: false,
+        }),
+    )
+    .await
+    .unwrap();
+    run(
+        &store,
+        Command::ThreadDelete(ThreadDeleteArgs {
+            preview_marker: None,
+            thread_id: deleted_parent.clone(),
+            descendants: false,
+        }),
+    )
+    .await
+    .unwrap();
+
+    let list = |args| async {
+        run(&store, Command::ThreadList(args))
+            .await
+            .map(|value| serde_json::from_value::<ThreadListPage>(value).unwrap())
+    };
+    let ids = |page: &ThreadListPage| {
+        page.items
+            .iter()
+            .map(|item| item.thread_id.clone())
+            .collect::<Vec<_>>()
+    };
+    let cases = [
+        (
+            ArchivedFilter::Exclude,
+            vec![&old_root, &plain, &live_child, &live_parent, &orphan],
+            vec![&child, &grandchild],
+        ),
+        (
+            ArchivedFilter::Only,
+            vec![&archived_parent, &archived_child],
+            vec![],
+        ),
+        (
+            ArchivedFilter::Include,
+            vec![&old_root, &plain, &archived_parent, &live_parent, &orphan],
+            vec![&child, &grandchild, &live_child, &archived_child],
+        ),
+    ];
+    for order in [ThreadListOrder::Created, ThreadListOrder::Updated] {
+        for (archived, roots, nested) in &cases {
+            let base = ThreadListArgs {
+                archived: *archived,
+                order: Some(order),
+                ..Default::default()
+            };
+            // The unfiltered read fixes the order; roots is that order minus the nested rows.
+            let everything = ids(&list(base.clone()).await.unwrap());
+            assert_eq!(everything.len(), roots.len() + nested.len());
+            let expected = everything
+                .iter()
+                .filter(|id| roots.contains(id))
+                .cloned()
+                .collect::<Vec<_>>();
+            let whole = list(ThreadListArgs {
+                roots: true,
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+            assert_eq!(ids(&whole), expected, "{archived:?} {order:?}");
+            assert!(whole.next_cursor.is_none());
+            // The cursor walks every root exactly once with one row per page.
+            let mut walked = Vec::new();
+            let mut cursor = None;
+            loop {
+                let page = list(ThreadListArgs {
+                    roots: true,
+                    limit: Some(1),
+                    cursor,
+                    ..base.clone()
+                })
+                .await
+                .unwrap();
+                assert!(page.items.len() <= 1);
+                walked.extend(ids(&page));
+                cursor = page.next_cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(walked, expected, "{archived:?} {order:?} walk");
+            // A roots cursor belongs to the roots read.
+            let first = list(ThreadListArgs {
+                roots: true,
+                limit: Some(1),
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+            if let Some(token) = first.next_cursor {
+                let error = list(ThreadListArgs {
+                    limit: Some(1),
+                    cursor: Some(token),
+                    ..base.clone()
+                })
+                .await
+                .unwrap_err();
+                assert_eq!(error.code, ErrorCode::CursorExpired);
+            }
+        }
+    }
+
+    // Each nested row is reached from its parent's `--parent` read with the same selection.
+    for (archived, parent, nested) in [
+        (ArchivedFilter::Exclude, &old_root, &child),
+        (ArchivedFilter::Exclude, &child, &grandchild),
+        (ArchivedFilter::Include, &archived_parent, &live_child),
+        (ArchivedFilter::Include, &live_parent, &archived_child),
+    ] {
+        let children = list(ThreadListArgs {
+            parent: Some(parent.clone()),
+            archived,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert!(ids(&children).contains(nested), "{nested} under {parent}");
+    }
+    // `has_children` follows the same selection as the rows.
+    let exclude = list(ThreadListArgs {
+        roots: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let has_children = |id: &str| {
+        exclude
+            .items
+            .iter()
+            .find(|item| item.thread_id == id)
+            .unwrap()
+            .has_children
+    };
+    assert!(has_children(&old_root));
+    assert!(!has_children(&live_parent));
+    assert!(!has_children(&plain));
+
+    // Combinations the filter does not define are refused with the input error.
+    for refused in [
+        ThreadListArgs {
+            roots: true,
+            parent: Some(old_root.clone()),
+            ..Default::default()
+        },
+        ThreadListArgs {
+            roots: true,
+            parent: Some(old_root.clone()),
+            count_only: true,
+            ..Default::default()
+        },
+        ThreadListArgs {
+            roots: true,
+            thread_ids: Some(vec![old_root.clone()]),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            list(refused).await.unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
+    }
+    assert!(
+        shellboy::cli::Cli::try_parse_from([
+            "shellboy", "thread", "list", "--roots", "--parent", &old_root,
+        ])
+        .is_err()
+    );
+    assert!(
+        shellboy::cli::Cli::try_parse_from([
+            "shellboy",
+            "thread",
+            "list",
+            "--roots",
+            "--parent",
+            &old_root,
+            "--count-only",
+        ])
+        .is_err()
+    );
+    // The CLI flag is the wire argument, omitted when absent.
+    for (argv, roots) in [
+        (&["shellboy", "thread", "list", "--roots"][..], true),
+        (&["shellboy", "thread", "list"][..], false),
+    ] {
+        let cli = shellboy::cli::Cli::try_parse_from(argv).unwrap();
+        let Some(Command::ThreadList(args)) = cli.into_command(directory.path()).await.unwrap()
+        else {
+            panic!("expected thread.list");
+        };
+        assert_eq!(args.roots, roots);
+        assert_eq!(
+            serde_json::to_value(&args).unwrap().get("roots").is_some(),
+            roots
+        );
+    }
+}

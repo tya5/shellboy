@@ -1620,6 +1620,8 @@ To tidy mass-produced Threads, archive finished ones instead of deleting them: `
 
 Use `shellboy thread list --parent P --count-only` for the exact number of direct children without reading the rows. Read `total` from the result. Add `--state running` to count only children currently running. Archived children are excluded unless you pass `--archived include` or `--archived only`. The count excludes grandchildren and does not take a cursor or page limit.
 
+Use `shellboy thread list --roots` for the top-level Threads only: those with no parent, or whose parent is deleted or hidden by the `--archived` selection you pass. It cannot be combined with `--parent` or `--count-only`. Read a root's children with `--parent ID` and the same `--archived` value.
+
 Use `shellboy thread list --state failed --limit 50` (or `--state recovery_wait`) to page current Thread states in update order; keep all filters when passing `--cursor NEXT_CURSOR`. A short or empty page
 with `next_cursor` means more matches may exist; continue until the cursor is
 absent. Rows can move as activity changes, so this is not a frozen snapshot.

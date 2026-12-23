@@ -494,6 +494,37 @@ belongs to #253, so this is `0034_thread_tags`.
    order stays stable on drag), unlike the current title change?
 9. TUI keys for archive, archived view and folder filter.
 
+## Top-level rows of an archive selection (#732)
+
+`thread list --roots` (`thread.list` with `roots: true`) returns the rows that
+head their subtree inside the request's archive selection, so a client that
+shows Threads as a tree places a row from saved facts, not from which pages it
+has loaded. A row is a root when its parent is absent, deleted, or outside the
+selection:
+
+| `--archived` | roots |
+|---|---|
+| `exclude` (default) | live Threads with no parent, or whose parent is archived |
+| `only` | archived Threads with no parent, or whose parent is not archived |
+| `include` | Threads with no parent, or whose parent is deleted |
+
+The roots read and `--parent ID` with the same selection together cover every
+Thread in the selection; a row listed by its parent's read under the same
+selection is not a root unless that parent is outside it.
+
+The filter is one `NOT EXISTS` over the parent row (primary key probe; a
+parentless row costs no probe) added to the existing created-order and
+updated-order scans, so order, cursor, other filters and the row fields are the
+ones the read already has; the cursor's filter digest includes `roots`.
+`--roots` is refused with `--parent`, `--count-only` and exact `thread_ids`
+(`invalid_argument`) and has no count mode. No table, column, index or
+migration is added: whether a child is a root depends on its parent's archive
+and deletion state, so only a stored copy of it could be indexed, and Core keeps
+no such copy. The cost of a page is the rows between its first and last root
+(each skipped row is one index entry, one table read and one parent probe),
+bounded by the Thread table and not by `limit`. Core adds no section, pin or
+sidebar concept; pins stay a tag.
+
 ## Paging direct children (#529)
 
 Use `shellboy thread list --parent THREAD_ID` (`thread.list` with `parent`)
