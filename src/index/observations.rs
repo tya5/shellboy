@@ -68,8 +68,8 @@ pub(super) fn enrich(
     )?;
     status.retained_vector_payload_bytes = (retained_bytes > 0).then_some(retained_bytes as u64);
     status.shrink = shrink::status(db)?;
-    let mut q=db.prepare("SELECT value FROM app_meta WHERE key LIKE 'index.probe.%' ORDER BY json_extract(value,'$.checked_at') DESC,key DESC LIMIT 32")?;
-    for value in q.query_map([], |r| r.get::<_, String>(0))? {
+    let mut q=db.prepare("SELECT value FROM app_meta WHERE key>=?1 AND key<?2 ORDER BY json_extract(value,'$.checked_at') DESC,key DESC LIMIT 32")?;
+    for value in q.query_map(IndexKeys::probe_range(), |r| r.get::<_, String>(0))? {
         status
             .probes
             .push(decode_json::<IndexProbeObservation>(&value?)?);
@@ -187,8 +187,8 @@ fn retry_preview_tx(
         }
     }
     for key in &keys {
-        let mut q = db.prepare("SELECT value FROM app_meta WHERE key LIKE ?1")?;
-        for row in q.query_map([IndexKeys::new(key).bootstrap_pattern()], |r| {
+        let mut q = db.prepare("SELECT value FROM app_meta WHERE key>=?1 AND key<?2")?;
+        for row in q.query_map(IndexKeys::new(key).bootstrap_range(), |r| {
             r.get::<_, String>(0)
         })? {
             let work: Work = decode_json(&row?)?;
@@ -199,9 +199,7 @@ fn retry_preview_tx(
             }
         }
         if current.as_ref() == Some(key) {
-            for row in q.query_map([IndexKeys::new(key).auto_pattern()], |r| {
-                r.get::<_, String>(0)
-            })? {
+            for row in q.query_map(IndexKeys::new(key).auto_range(), |r| r.get::<_, String>(0))? {
                 let admission: AutoAdmission = decode_json(&row?)?;
                 if admission.state == "failed" {
                     sources.insert(admission.node_id.clone());

@@ -375,8 +375,8 @@ pub(super) fn maybe_activate_candidate(
         return Ok(false);
     }
     let auto_pending: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key LIKE ?1)",
-        [keys.auto_pattern()],
+        "SELECT EXISTS(SELECT 1 FROM app_meta WHERE key>=?1 AND key<?2)",
+        keys.auto_range(),
         |row| row.get(0),
     )?;
     if auto_pending {
@@ -389,8 +389,8 @@ pub(super) fn maybe_activate_candidate(
     if unfinished {
         return Ok(false);
     }
-    let mut statement = tx.prepare("SELECT value FROM app_meta WHERE key LIKE ?1")?;
-    for row in statement.query_map([keys.bootstrap_pattern()], |r| r.get::<_, String>(0))? {
+    let mut statement = tx.prepare("SELECT value FROM app_meta WHERE key>=?1 AND key<?2")?;
+    for row in statement.query_map(keys.bootstrap_range(), |r| r.get::<_, String>(0))? {
         let work: Work = decode_json(&row?)?;
         if work.group == group {
             return Ok(false);

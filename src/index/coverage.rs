@@ -19,7 +19,7 @@ impl IndexService {
         space: Option<String>,
     ) -> Result<Vec<CoverageJob>, ApiError> {
         let embedding_chunk_sql = "SELECT j.body_kind,j.source_hash,j.span_start,j.span_end,j.state,j.authorized_watermark,EXISTS(SELECT 1 FROM embedding_chunk c WHERE c.job_id=j.id AND c.space_id=j.space_id AND c.source_node_id=j.source_node_id AND c.source_revision=j.source_revision AND c.content_hash=j.source_hash AND c.span_start=j.span_start AND c.span_end=j.span_end) FROM embedding_job j WHERE j.space_id=?1 AND j.source_node_id=?2 ORDER BY j.span_start,j.span_end";
-        let app_meta_sql = "SELECT value FROM app_meta WHERE key LIKE ?1 AND json_extract(value,'$.witness.node_id')=?2";
+        let app_meta_sql = "SELECT value FROM app_meta WHERE key>=?1 AND key<?2 AND json_extract(value,'$.witness.node_id')=?3";
         let witness = source.witness.clone();
         let key = self.profile_key.clone();
         let rows = self
@@ -46,10 +46,10 @@ impl IndexService {
                         .collect::<Result<Vec<_>, _>>()?;
                 } else if let Some(key) = key {
                     let mut statement = db.prepare(app_meta_sql)?;
-                    for row in statement.query_map(
-                        params![IndexKeys::new(&key).bootstrap_pattern(), witness.node_id],
-                        |r| r.get::<_, String>(0),
-                    )? {
+                    let (start, end) = IndexKeys::new(&key).bootstrap_range();
+                    for row in statement.query_map(params![start, end, witness.node_id], |r| {
+                        r.get::<_, String>(0)
+                    })? {
                         let work: Work = decode_json(&row?)?;
                         if group_current(db, IndexKeys::new(&key), &work.group)? {
                             rows.push((

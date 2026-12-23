@@ -85,17 +85,15 @@ fn read_meta(db: &Connection, key: String, remaining: &mut usize) -> Result<Meta
 }
 fn read_prefix(
     db: &Connection,
-    prefix: &str,
+    (start, end): (String, String),
     cap: usize,
     remaining: &mut usize,
 ) -> Result<(Vec<MetaRow>, bool), StorageError> {
-    // All callers use an ASCII prefix ending in '.', so '/' is its exact next
-    // prefix. The PK range is bounded before window/copy accounting.
-    let end = format!("{}/", prefix.strip_suffix('.').ok_or_else(serde_error)?);
+    // The PK range is bounded before window/copy accounting.
     let mut q = db.prepare("WITH picked AS MATERIALIZED (SELECT rowid AS row_key,CASE WHEN octet_length(key)<=512 THEN key ELSE '' END AS key,octet_length(key)>512 AS scalar_limited,octet_length(value) AS size FROM app_meta WHERE key>=?1 AND key<?2 ORDER BY app_meta.key LIMIT ?3), budgeted AS (SELECT *,SUM(CASE WHEN size<=16384 THEN size ELSE 0 END) OVER(ORDER BY key) AS used,ROW_NUMBER()OVER(ORDER BY key) AS ordinal FROM picked) SELECT CASE WHEN octet_length(b.key)<=512 THEN b.key ELSE '' END,CASE WHEN NOT b.scalar_limited AND b.ordinal<=?5 AND b.size<=16384 AND b.used<=?4 THEN m.value END,b.scalar_limited FROM budgeted b JOIN app_meta m ON m.rowid=b.row_key ORDER BY b.key")?;
     let mut rows = q
         .query_map(
-            params![prefix, end, (cap + 1) as i64, *remaining as i64, cap as i64],
+            params![start, end, (cap + 1) as i64, *remaining as i64, cap as i64],
             |r| {
                 Ok(MetaRow {
                     body: r.get(1)?,
@@ -597,8 +595,8 @@ impl IndexService {
             // The source-expression index does not include profile. A join can
             // visit arbitrary old-profile rows before LIMIT; use the profile PK
             // prefix window first and filter requested source IDs off-worker.
-            let prefix = format!("index.bootstrap.{profile}.");
-            let (rows, more) = read_prefix(db, &prefix, limits.rows, &mut budget)?;
+            let range = IndexKeys::new(profile).bootstrap_range();
+            let (rows, more) = read_prefix(db, range, limits.rows, &mut budget)?;
             boot = rows;
             jobs_more = more;
         } else {
@@ -1008,9 +1006,10 @@ mod tests {
         .await
         .unwrap();
         db.call(move |db| {
-            let mut q = db.prepare("SELECT value FROM app_meta WHERE key LIKE ?1 ORDER BY key")?;
+            let mut q =
+                db.prepare("SELECT value FROM app_meta WHERE key>=?1 AND key<?2 ORDER BY key")?;
             let rows = q
-                .query_map([IndexKeys::new(&profile).bootstrap_pattern()], |r| {
+                .query_map(IndexKeys::new(&profile).bootstrap_range(), |r| {
                     r.get::<_, String>(0)
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

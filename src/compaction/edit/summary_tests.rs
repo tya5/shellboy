@@ -110,7 +110,7 @@ async fn omit_middle(fixture: &Fixture) -> String {
         .unwrap()
 }
 async fn raw_parts(fixture: &Fixture) -> i64 {
-    fixture.db.call(|db|Ok(db.query_row("SELECT count(*) FROM app_meta WHERE key LIKE 'summary.part.%' AND json_extract(value,'$.raw_response.status')='completed'",[],|row|row.get(0))?)).await.unwrap()
+    fixture.db.call(|db|Ok(db.query_row("SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2 AND json_extract(value,'$.raw_response.status')='completed'",crate::storage::key_range("summary.part"),|row|row.get(0))?)).await.unwrap()
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

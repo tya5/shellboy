@@ -1662,8 +1662,8 @@ mod idle_tests {
             db.execute("DELETE FROM app_meta WHERE key=?1", [saved_record])?;
             assert_eq!(
                 db.query_row(
-                    "SELECT count(*) FROM app_meta WHERE key LIKE 'index.pause.%'",
-                    [],
+                    "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                    crate::storage::key_range("index.pause"),
                     |r| r.get::<_, i64>(0)
                 )?,
                 0

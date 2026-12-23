@@ -68,8 +68,8 @@ async fn real_ipc_waiters_leave_status_and_run_stop_available() {
                     .db
                     .call(|db| {
                         Ok(db.query_row(
-                            "SELECT count(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",
-                            [],
+                            "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                            crate::storage::key_range("wait.pending"),
                             |r| r.get::<_, i64>(0),
                         )?)
                     })

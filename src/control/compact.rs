@@ -532,8 +532,8 @@ mod tests {
         );
         assert_eq!(
             db.query_row(
-                "SELECT count(*) FROM app_meta WHERE key LIKE 'compact.inflight.%'",
-                [],
+                "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                crate::storage::key_range("compact.inflight"),
                 |row| row.get::<_, i64>(0)
             )
             .unwrap(),
@@ -579,18 +579,43 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         control.clone().run_compact_queue("thread", cancel).await;
-        owner.db.call(move |db| {
-            let outcomes = operations.iter().map(|id|saved_outcome(db,id)).collect::<Vec<_>>();
-            assert_eq!(outcomes[0],outcomes[1]);
-            for saved in outcomes {
-                let saved:Value=serde_json::from_str(&saved).unwrap();
-                assert_eq!(saved["state"],"failed");
-                assert!(saved["outcome"]["error"]["message"].as_str().unwrap().contains("cancelled by stop"));
-            }
-            assert_eq!(db.query_row("SELECT count(*) FROM app_meta WHERE key LIKE 'compact.pending.%' OR key LIKE 'compact.inflight.%'",[],|row|row.get::<_,i64>(0))?,0);
-            assert_eq!(db.query_row("SELECT count(*) FROM model_attempt",[],|row|row.get::<_,i64>(0))?,0);
-            Ok(())
-        }).await.unwrap();
+        owner
+            .db
+            .call(move |db| {
+                let outcomes = operations
+                    .iter()
+                    .map(|id| saved_outcome(db, id))
+                    .collect::<Vec<_>>();
+                assert_eq!(outcomes[0], outcomes[1]);
+                for saved in outcomes {
+                    let saved: Value = serde_json::from_str(&saved).unwrap();
+                    assert_eq!(saved["state"], "failed");
+                    assert!(
+                        saved["outcome"]["error"]["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("cancelled by stop")
+                    );
+                }
+                for stem in ["compact.pending", "compact.inflight"] {
+                    assert_eq!(
+                        db.query_row(
+                            "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                            crate::storage::key_range(stem),
+                            |row| row.get::<_, i64>(0)
+                        )?,
+                        0
+                    );
+                }
+                assert_eq!(
+                    db.query_row("SELECT count(*) FROM model_attempt", [], |row| row
+                        .get::<_, i64>(0))?,
+                    0
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     }

@@ -2041,8 +2041,8 @@ mod unified_attempt_purpose_tests {
             );
             assert_eq!(
                 db.query_row(
-                    "SELECT count(*) FROM app_meta WHERE key LIKE 'summary.usage.%'",
-                    [],
+                    "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                    crate::storage::key_range("summary.usage"),
                     |r| r.get::<_, i64>(0)
                 )
                 .unwrap(),
@@ -2091,8 +2091,8 @@ mod unified_attempt_purpose_tests {
         }
         assert_eq!(
             db.query_row(
-                "SELECT count(*) FROM app_meta WHERE key LIKE 'summary.usage.%'",
-                [],
+                "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                crate::storage::key_range("summary.usage"),
                 |row| row.get::<_, i64>(0)
             )
             .unwrap(),

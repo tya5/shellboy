@@ -79,6 +79,8 @@ mod spill_override_decode_tests {
 }
 
 pub(crate) mod directory;
+mod key_range;
+pub(crate) use key_range::key_range;
 pub(crate) mod endpoint_temps;
 pub use endpoint_temps::clear_endpoint_temps;
 pub(crate) mod logs;

@@ -250,8 +250,8 @@ async fn rejected_enqueue_rolls_back_without_signal_or_saved_job_and_retry_noop_
     db.call(|db| {
         assert_eq!(
             db.query_row(
-                "SELECT COUNT(*) FROM app_meta WHERE key LIKE 'index.bootstrap.%'",
-                [],
+                "SELECT COUNT(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                crate::storage::key_range("index.bootstrap"),
                 |r| r.get::<_, i64>(0)
             )?,
             0
@@ -612,8 +612,8 @@ async fn recovered_explicit_admissions_keep_authorization_with_automatic_history
         db.call(move |db| {
             let keys = IndexKeys::new(&profile);
             let value: String = db.query_row(
-                "SELECT value FROM app_meta WHERE key LIKE ?1",
-                [keys.bootstrap_pattern()],
+                "SELECT value FROM app_meta WHERE key>=?1 AND key<?2",
+                keys.bootstrap_range(),
                 |r| r.get(0),
             )?;
             let work: Work = decode_json(&value)?;

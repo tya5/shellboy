@@ -1749,7 +1749,7 @@ mod tests {
         assert_eq!(task.await.unwrap().unwrap()["status"], "interrupted");
         assert!(control.waits.entries.lock().unwrap().is_empty());
         control.store.database.call(|db|{
-            assert_eq!(db.query_row("SELECT count(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",[],|r|r.get::<_,i64>(0))?,0);
+            assert_eq!(db.query_row("SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",crate::storage::key_range("wait.pending"),|r|r.get::<_,i64>(0))?,0);
             assert_eq!(db.query_row("SELECT state FROM shell_execution WHERE id='sa2'",[],|r|r.get::<_,String>(0))?,"running");
             db.execute_batch("CREATE TRIGGER reject_wait_snapshot BEFORE INSERT ON app_meta WHEN NEW.key LIKE 'wait.pending.%' BEGIN SELECT RAISE(ABORT,'injected wait snapshot failure'); END;")?;Ok(())
         }).await.unwrap();
@@ -1806,8 +1806,8 @@ mod tests {
             .database
             .call(|db| {
                 Ok(db.query_row(
-                    "SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",
-                    [],
+                    "SELECT COUNT(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                    crate::storage::key_range("wait.pending"),
                     |r| r.get::<_, i64>(0),
                 )?)
             })

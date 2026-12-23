@@ -4039,7 +4039,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 let receipts: i64 = control.store.database.call(|db| Ok(db.query_row(
-                    "SELECT (SELECT count(*) FROM operation_receipt)+(SELECT count(*) FROM app_meta WHERE key LIKE 'wait.pending.%')", [], |row| row.get(0),
+                    "SELECT (SELECT count(*) FROM operation_receipt)+(SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2)", crate::storage::key_range("wait.pending"), |row| row.get(0),
                 )?)).await.unwrap();
                 assert_eq!(receipts, 0);
                 if disconnect {

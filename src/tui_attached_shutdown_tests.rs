@@ -593,8 +593,8 @@ async fn cancel_stops_its_thread_while_all_ordinary_command_slots_are_waiting() 
                 .database
                 .call(|db| {
                     Ok(db.query_row(
-                        "SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",
-                        [],
+                        "SELECT COUNT(*) FROM app_meta WHERE key>=?1 AND key<?2",
+                        crate::storage::key_range("wait.pending"),
                         |row| row.get(0),
                     )?)
                 })
