@@ -527,6 +527,11 @@ time with the complete remaining automatic retry schedule. If reset is later, go
 directly to existing recovery wait; if shorter, keep ordinary retries.
 Missing/invalid facts do not change current retry behavior. Recovery uses the
 existing reason/message and symbols. No guessed reset or automatic provider switch. See [model HTTP](model-http.md).
+The saved fact has two sources: an HTTP attempt's error body, and an agent
+handler's failed `agent.turn.finish` with the `usage_limit` failure reason
+(#737, [external agent backends](external-agent-backends.md#failure-reasons-620-726-737)).
+The cutoff compares only the HTTP source's reset with a retry schedule; a handler
+reports no schedule.
 
 ## One retry at the saved usage-limit reset (#321)
 
@@ -543,6 +548,12 @@ continuation for remaining held messages beyond the existing one-batch limit.
 Startup and graceful shutdown preserve eligible parked waits, not in-flight
 attempts; a preserved overdue wait is eligible once at startup. Turning off
 `recovery.auto_retry_usage_limit` retains the old manual-only lifecycle.
+The same path serves both sources of the saved fact (#737): an agent Turn whose
+handler reported a future reset is parked with `details.usage_limit` and is
+resumed once at that reset, with the same setting, consumed marker and
+admission recheck; an agent Turn whose reset is unknown, past or invalid is not
+armed and stays in recovery for a person. A wake Turn settles `failed` and never
+arms. An HTTP connection's shared gate has no agent counterpart.
 
 ## Connection model lists (#319)
 

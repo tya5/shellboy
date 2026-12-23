@@ -1,0 +1,21 @@
+# Agent usage limit (#737)
+
+## Usage-limit failure reason
+
+`agent.turn.finish` with outcome `failed` accepts one more `failure_reason`:
+`{"usage_limit":{"resets_at":N}}`, where `resets_at` is optional and is the reset
+the agent reported as data, in Unix seconds UTC. The handler sends it when the
+agent's own error says its plan or quota limit ended the prompt; it never takes
+the reset from message text. The earlier values keep their form. Unknown fields
+in the new value are rejected.
+
+Core saves it as `details.agent_failure_reason` like the other reasons. When
+`resets_at` is later than Core's clock at the write (and its year is at most
+9999), Core also saves `details.usage_limit` with the same fields as an HTTP
+usage limit (`kind: usage_limit_reached`, `resets_at`, `resets_at_utc`), so the
+Turn's recovery wait is the saved fact of #321 and is resumed once at the
+reset by the same owner path under `recovery.auto_retry_usage_limit`. An omitted,
+past or invalid reset saves only the reason and a message that says the reset
+is not known; nothing is armed and a person retries.
+
+No table, column, op, state, timer or setting is added.

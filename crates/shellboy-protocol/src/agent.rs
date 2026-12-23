@@ -202,6 +202,13 @@ pub enum AgentFailureReason {
     AgentError {
         code: i64,
     },
+    /// The agent's plan or quota limit ended the prompt (#737). `resets_at` is the
+    /// agent-reported reset as Unix seconds UTC; the handler omits it when the agent
+    /// gave none as data. Core never reads it from text and never guesses one.
+    UsageLimit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<i64>,
+    },
 }
 
 /// The agent's own reason for ending a prompt unfinished.
