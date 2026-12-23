@@ -1,4 +1,4 @@
-# Handler admission in status (#742)
+# Protocol next (#742)
 
 ## `status.ipc_admission.handler`
 

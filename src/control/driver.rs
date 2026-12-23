@@ -1202,10 +1202,11 @@ async fn recover_with_observation(
         .call(move |db| {
             let tx = db.transaction()?;
             let mut error = error;
+            // A wake Turn settles failed below and never parks, so it is never promised a resume.
             super::usage_limit_retry::set_hint(
                 &tx,
                 &snapshot.turn,
-                auto_retry_usage_limit,
+                auto_retry_usage_limit && !wake,
                 &mut error,
             )?;
             let mut outputs = super::outputs::Batch::default();
