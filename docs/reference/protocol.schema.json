@@ -9850,6 +9850,10 @@
         "bounded": {
           "$ref": "#/definitions/IpcAdmissionClass"
         },
+        "handler": {
+          "$ref": "#/definitions/IpcAdmissionClass",
+          "description": "Each live agent handler slot's own bound; `refused` counts all slots."
+        },
         "max_connections": {
           "format": "uint",
           "minimum": 0,
@@ -9882,7 +9886,8 @@
         "message",
         "stop",
         "status",
-        "memory"
+        "memory",
+        "handler"
       ],
       "type": "object"
     },

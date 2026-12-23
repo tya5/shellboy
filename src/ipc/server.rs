@@ -59,6 +59,7 @@ pub(crate) struct IpcAdmission {
     stop: AtomicU64,
     status: AtomicU64,
     memory: AtomicU64,
+    handler: AtomicU64,
     handlers: std::sync::Mutex<HashMap<String, Arc<Semaphore>>>,
     // The live slot count; the listener re-evaluates its cap on each change.
     live: watch::Sender<usize>,
@@ -79,6 +80,7 @@ impl IpcAdmission {
             stop: class(MAX_CONTROL_WORK, &self.stop),
             status: class(MAX_OBSERVATION_WORK, &self.status),
             memory: class(MAX_MEMORY_OBSERVATION_WORK, &self.memory),
+            handler: class(HANDLER_WORK, &self.handler),
         }
     }
 
@@ -131,7 +133,10 @@ impl IpcAdmission {
                 "Agent handler is not current",
             ));
         };
-        slot.try_acquire_owned().map_err(|_| capacity_refusal())
+        slot.try_acquire_owned().map_err(|_| {
+            count_refusal(&self.handler);
+            capacity_refusal()
+        })
     }
 }
 
@@ -146,6 +151,10 @@ impl Drop for HandlerReservation {
         slots.remove(&self.token);
         self.admission.live.send_replace(slots.len());
     }
+}
+
+fn count_refusal(refused: &AtomicU64) {
+    let _ = refused.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
 }
 
 fn capacity_refusal() -> ApiError {
@@ -241,7 +250,7 @@ impl WorkAdmission {
             _ => (&self.ordinary, &shared.ordinary),
         };
         slots.clone().try_acquire_owned().map_err(|_| {
-            let _ = refused.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+            count_refusal(refused);
             capacity_refusal()
         })
     }

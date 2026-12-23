@@ -1114,6 +1114,8 @@ async fn handler_work_is_admitted_under_its_slot_bound_while_client_classes_are_
     let status = fixture.admission.snapshot();
     assert_eq!(status.ordinary.refused, 1);
     assert_eq!(status.wait.refused, 1);
+    assert_eq!(status.handler.refused, 1);
+    assert_eq!(status.handler.limit, HANDLER_WORK);
     assert_eq!(status.max_connections, MAX_CONNECTIONS + 2 * HANDLER_WORK);
     // A retired slot gives back its share and no longer admits its token.
     let [retired, _live] = reservations;
