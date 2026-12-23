@@ -108,12 +108,13 @@ pub(super) fn reported_failure(
     reason: Option<AgentFailureReason>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> ApiError {
-    // A reported reset arms the owner's retry only when it is still ahead (#737); an
-    // unknown or past one is said in the message and leaves the Turn for a person.
-    let usage_limit = match reason {
-        Some(AgentFailureReason::UsageLimit {
-            resets_at: Some(at),
-        }) => crate::model::usage_limit::reported(at, now),
+    // A reported reset arms the owner's retry only when it is still ahead (#737); a
+    // passed or unknown one is said in the message and leaves the Turn for a person.
+    use crate::model::usage_limit::{Reported, classify_reported};
+    let reported = match reason {
+        Some(AgentFailureReason::UsageLimit { resets_at }) => {
+            Some(classify_reported(resets_at, now))
+        }
         _ => None,
     };
     let message: String = match reason {
@@ -142,12 +143,16 @@ pub(super) fn reported_failure(
         Some(AgentFailureReason::AgentError { code }) => {
             format!("The agent returned an error (code {code}).")
         }
-        Some(AgentFailureReason::UsageLimit { .. }) => match usage_limit {
-            Some(fact) => format!(
+        Some(AgentFailureReason::UsageLimit { .. }) => match reported {
+            Some(Reported::Ahead(fact)) => format!(
                 "The agent's usage limit was reached; it resets at {}.",
                 fact.reset_time()
             ),
-            None => "The agent's usage limit was reached; its reset time is not known, so Core does not resume the Turn by itself.".into(),
+            Some(Reported::Passed(at)) => format!(
+                "The agent's usage limit was reached; the reset it reported ({}) is not in the future, so a retry can work now.",
+                at.to_rfc3339()
+            ),
+            _ => "The agent's usage limit was reached; its reset time is not known, so Core does not resume the Turn by itself.".into(),
         },
         None => "Agent reported an unsuccessful Turn".into(),
     };
@@ -155,7 +160,7 @@ pub(super) fn reported_failure(
     match reason {
         Some(reason) => {
             let mut details = json!({"agent_failure_reason":reason});
-            if let Some(fact) = usage_limit {
+            if let Some(Reported::Ahead(fact)) = reported {
                 details["usage_limit"] = crate::model::usage_limit::details(&fact);
             }
             error.details(details)

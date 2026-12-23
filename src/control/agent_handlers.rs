@@ -5157,12 +5157,16 @@ mod tests {
             // `thread get` as that same typed value, each with its own message.
             use shellboy_protocol::agent::{AgentFailureReason, AgentStopReason};
             let mut messages = std::collections::BTreeSet::new();
+            // #737: a reset ahead of Core's clock arms the saved fact; none arms nothing.
+            let reset = chrono::Utc::now().timestamp() + 3600;
             for (typed, wire) in [
                 (AgentFailureReason::InputUnsupported, json!("input_unsupported")),
                 (AgentFailureReason::AgentStopped { stop_reason: AgentStopReason::MaxTokens }, json!({"agent_stopped":{"stop_reason":"max_tokens"}})),
                 (AgentFailureReason::AgentStopped { stop_reason: AgentStopReason::MaxTurnRequests }, json!({"agent_stopped":{"stop_reason":"max_turn_requests"}})),
                 (AgentFailureReason::AgentStopped { stop_reason: AgentStopReason::Refusal }, json!({"agent_stopped":{"stop_reason":"refusal"}})),
                 (AgentFailureReason::AgentError { code: -32603 }, json!({"agent_error":{"code":-32603}})),
+                (AgentFailureReason::UsageLimit { resets_at: Some(reset) }, json!({"usage_limit":{"resets_at":reset}})),
+                (AgentFailureReason::UsageLimit { resets_at: None }, json!({"usage_limit":{}})),
             ] {
                 let thread = create().await;
                 let (baseline, _) = invoke(events(&thread, None), None).await;
@@ -5187,6 +5191,14 @@ mod tests {
                 assert_eq!(detail["state"], "recovery_wait");
                 let reason = &detail["context"]["recovery_reason"];
                 assert_eq!(reason["details"]["agent_failure_reason"], wire);
+                match wire["usage_limit"]["resets_at"].as_i64() {
+                    Some(at) => {
+                        assert_eq!(reason["details"]["usage_limit"]["kind"], "usage_limit_reached");
+                        assert_eq!(reason["details"]["usage_limit"]["resets_at"], at);
+                        assert!(reason["hint"].as_str().is_some_and(|hint| hint.contains("retries once")));
+                    }
+                    None => assert!(reason["details"].get("usage_limit").is_none()),
+                }
                 let (thread_read, _) = invoke(Command::ThreadGet(crate::protocol::ThreadGetArgs {
                     include_execution: false, thread_id: Some(thread.clone()), display: false,
                 }), None).await;

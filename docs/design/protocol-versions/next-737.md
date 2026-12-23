@@ -14,8 +14,17 @@ Core saves it as `details.agent_failure_reason` like the other reasons. When
 9999), Core also saves `details.usage_limit` with the same fields as an HTTP
 usage limit (`kind: usage_limit_reached`, `resets_at`, `resets_at_utc`), so the
 Turn's recovery wait is the saved fact of #321 and is resumed once at the
-reset by the same owner path under `recovery.auto_retry_usage_limit`. An omitted,
-past or invalid reset saves only the reason and a message that says the reset
-is not known; nothing is armed and a person retries.
+reset by the same owner path under `recovery.auto_retry_usage_limit`. A reset
+that is not ahead of the clock saves only the reason, and the message names the
+time and says a retry can work now; an omitted or invalid reset saves only the
+reason and says the reset is not known. Nothing is armed in either case and a
+person retries. The recovery hint says Core resumes only when the saved reset is
+armed, the setting is on and that reset was not consumed already; HTTP and agent
+failures share that one choice.
+
+**Behaviour change for release notes:** agent Threads stopped by their plan limit
+now resume by themselves once, at the reset the agent reported, because
+`recovery.auto_retry_usage_limit` defaults to on. Before, they stayed in recovery
+until a person ran `run retry`. Set the option to false to keep recovery manual.
 
 No table, column, op, state, timer or setting is added.
