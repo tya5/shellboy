@@ -367,30 +367,41 @@ frameの8MiB上限を先に検証し、payloadはTokioの長さ制限付きreade
 **agent handlerの受付（#738）。** handlerが送る要求（`HandlerKey`を持つ全command:
 `agent.turn.wait` / `append` / `finish` / `start`、`agent.background.report`、
 `agent.check.finish`、`agent.process.issue` / `retire`）は上の共有分類に入らない。
-そのhandler slot自身のpermit 4つでだけ受け付ける。Turnの進行に必要な書込みは、clientの要求が
+そのhandler slot自身のpermit 4つでだけ受け付ける。識別後のhandler要求は、clientの要求が
 分類を埋めても拒否されない。model Threadのdriverがprocess内でnodeを確定するのと同じ扱いである。
-4の内訳はpull 1、書込みlane 1、実行中attemptの観測1、直前attemptの観測1である。
-直前の観測は、Coreがそのattemptのlaneを閉じるまで終わらず、次のgrantより遅れて終わる
-ことがある（Services v0.11.0のrelay: pull・writes・attemptごとのobserverがそれぞれ直列）。
-slotはhandler子processの起動前にtokenを登録し、slotの`Handler`が破棄されるまで保持する。
+4の内訳はpull 1、書込みlane 1、実行中attemptの観測1、handlerが閉じた直後の観測1である。
+attempt指定の観測はreceipt不要の観測なので、peer切断で`disconnected`が取消され、Controlは
+その観測を捨ててpermitを返す（attempt未指定のpullはreceiptの規則どおり切断で取消さない）。
+閉じた観測は、Coreが切断を見て捨てるまでの短い間だけ数えられる。steerのたびに観測を
+閉じて開き直すhandlerも、自分の4枠を使い切らない（Services v0.11.0のrelay:
+pull・writes・attemptごとのobserverがそれぞれ直列）。
+slotはhandler子processの起動前にtokenを登録する。登録はhandlerのexit watcherが持ち、
+子processのcompletionが確定した時点で外す。slotの再利用・削除・接続変更を待たない。
+session報告前に落ちたhandlerや、終わった接続確認のhandlerも、接続と予約を残さない。
 登録されていないtokenは、Controlと同じ`invalid_state`「Agent handler is not current」で
 受付時に拒否する。slotの4枠が満杯なら共通の容量拒否を返す（`retry_after_ms`付き）。
 これはそのhandler自身の超過であり、他のhandlerやclientの枠は減らない。
-接続上限とshell起動のdescriptor予約は、live slotごとに4ずつ増える（69 + 4 × live slot数）。
-live slot数の上限は別に設けない。slotはagent接続のThreadごとに1つ、接続確認ごとに1つである。
-retire済みslotの残り接続は、閉じるまで一時的に接続上限を超えて数えられることがある。その間の
-acceptは拒否ではなく、接続が閉じるまで待つ。優先度・待ち行列・handler側の再試行は追加しない。
-`status.ipc_admission.handler`は`limit`（slotあたり4）と全slot合計の`refused`を返す。
-`max_connections`は現在のlive slot分を含む。
+接続上限とshell起動のdescriptor予約は、子processが生きているslotごとに4ずつ増える
+（69 + 4 × live slot数）。live slot数の上限は別に設けない。slotはagent接続のThreadごとに1つ、
+接続確認ごとに1つである。終了したhandlerの残り接続は、閉じるまで一時的に接続上限を超えて
+数えられることがある。その間のacceptは拒否ではなく、接続が閉じるまで待つ。
+accept・backlog・handshakeと要求frameの読取りは、要求を読んで識別するまで共有のままで、
+未識別の接続を別に数えない（leader判断、REVISE-1）。優先度・待ち行列・handler側の
+再試行は追加しない。
+`status.ipc_admission.max_connections`は現在の接続上限を返し、子processが生きている
+handler slotごとの4接続を含む。slotの拒否数をstatusへ出す欄はこの修正では足さない（#742、
+native IPCの版を変えないため）。
 
-69接続の受信payload合計は最大552 MiB（69 × 8 MiB）。Vec容量・JSON展開・返信・結果・cache/queueを
+接続上限（69 + 4 × live slot数）の受信payload合計は最大 (69 + 4n) × 8 MiB
+（handler slotがなければ552 MiB）。Vec容量・JSON展開・返信・結果・cache/queueを
 含むプロセス総メモリの上限ではない。prefixだけの接続にはこの全量を確保しない。
 Unix ownerは `ShellSupervisor` 構築時に1回（`std::sync::Once`）、soft `RLIMIT_NOFILE` をhard limitの範囲で1,024に設定する（#450）。
 継承値が大きい場合も1,024へ下げ、hard limitは変更しない。shellはこのsoft値を継承し、必要なら
 自分でhard limitまで上げられる。hardが1,024未満なら、その値が開始受付の上限になる。
 接続69とlistener 1、SQLite（writerと2 inspection）に最大9、owner lockとlogに各1を見込み、
 ほかにshellごとに定常時最大5 fdと起動時の付加分が必要なため、soft 256を前提にしない。
-Unix shellの起動受付は、生存中の開放fd数・起動1回の追加分・この69接続分の予約がsoft値に
+Unix shellの起動受付は、生存中の開放fd数・起動1回の追加分・現在の接続上限
+（69 + 4 × live handler slot数）分の予約がsoft値に
 収まる場合だけ許可する（[shell設計](shell.md#descriptor-headroom-at-shell-start-450)）。
 shell以外の負荷に対して受付を保証するものではない。
 owner全体の通常 `status` は `ipc_admission` に接続上限 `max_connections` と各分類の `limit` /

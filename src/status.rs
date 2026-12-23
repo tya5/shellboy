@@ -114,8 +114,6 @@ pub struct IpcAdmissionStatus {
     pub stop: IpcAdmissionClass,
     pub status: IpcAdmissionClass,
     pub memory: IpcAdmissionClass,
-    /// Each live agent handler slot's own bound; `refused` counts all slots.
-    pub handler: IpcAdmissionClass,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct IpcAdmissionClass {

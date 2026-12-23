@@ -1027,10 +1027,20 @@ fn assert_capacity_refusal(response: &Response<serde_json::Value>) {
     assert_eq!(details["request_may_have_been_applied"], false);
 }
 
-/// #738: a Turn's own writes never wait for, or take, the class shared with clients.
+fn client_wait() -> Command {
+    Command::Wait(crate::protocol::WaitArgs {
+        settlement_cursor: None,
+        conditions: vec![crate::protocol::WaitCondition::RunEnded {
+            run_id: "run".into(),
+        }],
+        timeout_ms: 60000,
+    })
+}
+
+/// #738: a handler's requests never wait for, or take, a class shared with clients.
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
-async fn handler_work_is_admitted_under_its_slot_bound_while_ordinary_is_full() {
+async fn handler_work_is_admitted_under_its_slot_bound_while_client_classes_are_full() {
     let first = "00000000-0000-4000-8000-00000000000a";
     let second = "00000000-0000-4000-8000-00000000000b";
     let mut fixture = Fixture::new();
@@ -1042,6 +1052,17 @@ async fn handler_work_is_admitted_under_its_slot_bound_while_ordinary_is_full() 
     }
     let refused = fixture
         .connect_ordinary(MAX_IPC_WORK)
+        .await
+        .await
+        .unwrap()
+        .unwrap();
+    assert_capacity_refusal(&refused);
+    for number in 0..MAX_WAIT_WORK {
+        clients.push(fixture.connect_command(50 + number, client_wait()).await);
+        held.push(fixture.accepted().await);
+    }
+    let refused = fixture
+        .connect_command(99, client_wait())
         .await
         .await
         .unwrap()
@@ -1061,7 +1082,11 @@ async fn handler_work_is_admitted_under_its_slot_bound_while_ordinary_is_full() 
         held.push(invocation);
     }
     // One handler cannot take more than its bound.
-    let over = handler_commands(first).remove(2);
+    let over = Command::AgentProcessIssue(shellboy_protocol::agent::ProcessIssueArgs {
+        handler: handler_key(first),
+        attempt_id: "00000000-0000-4000-8000-000000000001".into(),
+        launch_id: "fixture.0:00000000-0000-4000-8000-000000000002".into(),
+    });
     let response = fixture
         .connect_command(200, over.clone())
         .await
@@ -1088,8 +1113,7 @@ async fn handler_work_is_admitted_under_its_slot_bound_while_ordinary_is_full() 
     assert!(fixture.incoming.try_recv().is_err());
     let status = fixture.admission.snapshot();
     assert_eq!(status.ordinary.refused, 1);
-    assert_eq!(status.handler.refused, 1);
-    assert_eq!(status.handler.limit, HANDLER_WORK);
+    assert_eq!(status.wait.refused, 1);
     assert_eq!(status.max_connections, MAX_CONNECTIONS + 2 * HANDLER_WORK);
     // A retired slot gives back its share and no longer admits its token.
     let [retired, _live] = reservations;
