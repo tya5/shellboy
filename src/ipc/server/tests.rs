@@ -315,7 +315,7 @@ async fn refused_wait_frame_survives_native_pipe_close() {
         named_request_fence: None,
     });
     let work = WorkAdmission::new();
-    let refusals = work.refused.clone();
+    let refusals = work.shared.clone();
     let _held: Vec<_> = (0..MAX_WAIT_WORK)
         .map(|_| work.try_acquire(&command).unwrap())
         .collect();
