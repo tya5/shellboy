@@ -3939,6 +3939,8 @@ async fn handler_connect_relays_native_envelopes_in_order() {
     let Command::AgentTurnAppend(append) = &expected.command else {
         unreachable!()
     };
+    // The listener admits only a live handler slot's requests (#738).
+    let slot = owner.handler_slot_fixture(&append.handler.token);
     let nonce = uuid::Uuid::new_v4().to_string();
     let uncertain = Request::new(
         "lost-launch",
@@ -4045,6 +4047,7 @@ async fn handler_connect_relays_native_envelopes_in_order() {
     })
     .await
     .expect("handler relay did not complete");
+    drop(slot);
     server.shutdown().await.unwrap();
     assert!(incoming.recv().await.is_none(), "unexpected relay request");
     owner.shutdown().await.unwrap();

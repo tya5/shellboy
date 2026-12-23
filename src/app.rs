@@ -605,6 +605,12 @@ pub struct DataOwner {
     startup_progress: startup_stage::Publisher,
 }
 impl DataOwner {
+    /// A live handler slot for `token`, for tests that drive the handler relay
+    /// without a handler child. It lasts as long as the returned value.
+    #[doc(hidden)]
+    pub fn handler_slot_fixture(&self, token: &str) -> impl Send + use<> {
+        self.ipc_admission.reserve_handler(token)
+    }
     /// Keep owner exclusion alive during a background width-cache update.
     pub fn width_cache_guard(&self) -> Arc<OwnerLock> {
         self._lock.clone()
