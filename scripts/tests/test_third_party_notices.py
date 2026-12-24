@@ -1,5 +1,8 @@
+import csv
 from hashlib import sha256
 from html.parser import HTMLParser
+import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +11,8 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).parents[1] / 'complete-third-party-notices.py'
+sys.path.insert(0, str(SCRIPT.parent))
+import notice_packages
 
 
 class VisibleText(HTMLParser):
@@ -33,10 +38,21 @@ def report(*packages):
     ]}
 
 
+def texts_report(root, rows):
+    """A report whose rows are `(id, text, ((package, requirement, path), ...))`."""
+    packages = {name: package(name, root) for _, _, used in rows for name, _, _ in used}
+    return {'crates': [{'package': pkg} for pkg in packages.values()], 'licenses': [
+        {'id': kind, 'name': kind + ' License', 'text': text, 'source_path': 'LICENSE', 'used_by': [
+            {'crate': packages[name], 'requirement': requirement, 'path': path}
+            for name, requirement, path in used]}
+        for kind, text, used in rows]}
+
+
 class NoticeTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.output = self.root / 'notice.html'
+        self.listing = self.root / notice_packages.FILE
 
     def render(self, data, sources, templates=None):
         report_file, sources_file = self.root / 'report.json', self.root / 'sources.json'
@@ -50,6 +66,7 @@ class NoticeTests(unittest.TestCase):
     def assert_refused(self, data, sources):
         self.assertNotEqual(self.render(data, sources).returncode, 0)
         self.assertFalse(self.output.exists())
+        self.assertFalse(self.listing.exists())
 
     def assert_attributed(self, package_label, notice):
         document = VisibleText()
@@ -114,6 +131,7 @@ class NoticeTests(unittest.TestCase):
         self.assert_attributed('separate-attribution 1.0.0', holder)
 
         self.output.unlink()
+        self.listing.unlink()
         source_file.write_bytes(source + b'Unexpected change\n')
         self.assert_refused(data, sources)
 
@@ -130,3 +148,75 @@ class NoticeTests(unittest.TestCase):
         self.assert_attributed('unpackaged-mit 1.0.0', template.decode())
         output = self.output.read_text(encoding='utf-8')
         self.assertNotIn('Fixture Author', output)
+
+    MIT_A = 'Copyright (c) 2020 Alpha Authors\nPermission is hereby granted, free of charge.\n'
+    MIT_B = 'Copyright (c) 2021 Beta Authors\nPermission is hereby granted, free of charge.\n'
+    APACHE = ('Apache License\nVersion 2.0\nCopyright 2022 Gamma, Inc.\n'
+              'Copyright [yyyy] [name of copyright owner]\n')
+
+    def fixture(self):
+        return texts_report(self.root, [
+            ('MIT', self.MIT_A, [('alpha', 'MIT', 'LICENSE'), ('alpha-sys', 'MIT', 'LICENSE')]),
+            ('MIT', self.MIT_B, [('beta', 'MIT', 'LICENSE'), ('gamma', 'MIT', 'LICENSE')]),
+            ('Apache-2.0', self.APACHE, [('gamma', 'Apache-2.0', 'LICENSE')]),
+        ])
+
+    def test_the_notice_opens_with_one_count_per_license_kind_and_keeps_every_text(self):
+        result = self.render(self.fixture(), {})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        html = self.output.read_text(encoding='utf-8')
+        summary = html[:html.index('</table>')]
+        self.assertIn('<tr><td>Apache-2.0</td><td>1</td></tr>', summary)
+        self.assertIn('<tr><td>MIT</td><td>4</td></tr>', summary)
+        self.assertIn('<td>All packages</td><td>4</td>', summary)
+        # One heading per kind; each distinct text stays whole under it, with the packages that use it.
+        self.assertEqual(html.count('<h2>MIT</h2>'), 1)
+        self.assertEqual(html.count('<h2>'), 2)
+        for text in (self.MIT_A, self.MIT_B, self.APACHE):
+            self.assertIn(f'<pre>{text}</pre>', html)
+        self.assertIn('<li>alpha 1.0.0</li>\n<li>alpha-sys 1.0.0</li>\n</ul><pre>' + self.MIT_A, html)
+
+    def test_the_package_list_has_the_shared_shape(self):
+        result = self.render(self.fixture(), {})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = self.listing.read_bytes()
+        self.assertTrue(data.startswith(b'package,version,license,copyright,parts\r\n'))
+        rows = list(csv.DictReader(io.StringIO(data.decode('utf-8'), newline='')))
+        self.assertEqual([(item['package'], item['version']) for item in rows],
+                         [('alpha', '1.0.0'), ('alpha-sys', '1.0.0'), ('beta', '1.0.0'), ('gamma', '1.0.0')])
+        self.assertEqual({item['parts'] for item in rows}, {'Core'})
+        gamma = rows[3]
+        self.assertEqual(gamma['license'], 'Apache-2.0 AND MIT')
+        # Both texts' lines, each once; the year placeholder of the Apache appendix names nobody.
+        self.assertEqual(gamma['copyright'].split('\n'),
+                         ['Copyright (c) 2021 Beta Authors', 'Copyright 2022 Gamma, Inc.'])
+        self.assertEqual(rows[0]['copyright'], 'Copyright (c) 2020 Alpha Authors')
+        self.assertEqual(notice_packages.parse(data, 'Core'), rows)
+
+    def test_a_failure_replaces_neither_file(self):
+        self.output.write_text('old notice', encoding='utf-8')
+        self.listing.write_bytes(b'old list')
+        data = self.fixture()
+        del data['licenses'][0]['used_by'][0]['path']
+        self.assertNotEqual(self.render(data, {}).returncode, 0)
+        self.assertEqual(self.output.read_text(encoding='utf-8'), 'old notice')
+        self.assertEqual(self.listing.read_bytes(), b'old list')
+        self.assertEqual(sorted(path.name for path in self.root.glob('*.part')), [])
+
+    def test_a_list_that_differs_from_the_notice_is_refused(self):
+        spec = importlib.util.spec_from_file_location('complete_notices', SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sections = module.collect(self.fixture(), {'packages': {}, 'templates': {}})
+        rows = module.packages(sections)
+        html, data = module.render(sections, rows), notice_packages.render(rows)
+        everyone = {f"{item['package']} {item['version']}" for item in rows}
+        module.check_same_data(html, data, everyone)
+        with self.assertRaises(ValueError):
+            module.check_same_data(html, notice_packages.render(rows[1:]), everyone)
+        with self.assertRaises(ValueError):
+            module.check_same_data(html, data, everyone | {'missing 1.0.0'})
+        changed = [dict(item, copyright='Copyright (c) 2099 Someone Else') if item['package'] == 'beta' else item
+                   for item in rows]
+        with self.assertRaises(ValueError):
+            module.check_same_data(html, notice_packages.render(changed), everyone)
