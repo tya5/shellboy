@@ -1095,6 +1095,35 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_or_passed_agent_reset_is_said_and_saves_no_fact() {
+        let at = chrono::DateTime::from_timestamp(2_000_000_000, 0).unwrap();
+        let unknown = "The agent's usage limit was reached; its reset time is not known, so Core does not resume the Turn by itself.";
+        let passed = |at: chrono::DateTime<chrono::Utc>| {
+            format!(
+                "The agent's usage limit was reached; the reset it reported ({}) is not in the future, so a retry can work now.",
+                at.to_rfc3339()
+            )
+        };
+        for (resets_at, message) in [
+            (None, unknown.to_owned()),
+            (
+                Some(at.timestamp() - 1),
+                passed(at - chrono::Duration::seconds(1)),
+            ),
+            (Some(at.timestamp()), passed(at)),
+            (Some(0), unknown.to_owned()),
+            (Some(i64::MAX), unknown.to_owned()),
+        ] {
+            let error = reported_failure(Some(AgentFailureReason::UsageLimit { resets_at }), at);
+            assert_eq!(error.message, message, "{resets_at:?}");
+            assert!(
+                error.details.unwrap().get("usage_limit").is_none(),
+                "{resets_at:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_refused_selection_names_what_fits_and_saves_every_option() {
         use shellboy_protocol::agent::{AgentOption, SelectionField};
         let option = |n: usize, name: Option<&str>| AgentOption {

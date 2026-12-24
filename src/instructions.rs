@@ -1122,6 +1122,27 @@ mod extra_tests {
         assert!(body.local.is_none());
     }
 
+    /// A body that looks like a saved bundle stays literal text: only the saved
+    /// hash kind decides how a snapshot is read, never the body's JSON fields.
+    #[test]
+    fn raw_json_and_a_saved_raw_snapshot_never_become_internal_bundles() {
+        for body in [
+            r#"{"shellboy_instruction_bundle_v1":true,"local":"must remain literal JSON"}"#,
+            r#"{"shellboy_instruction_bundle_v1":true,"extra":[{"path":"fake","body":"not an instruction source"}]}"#,
+            "shellboy-saved-instruction-bundle-v1\n{\"extra\":[],\"local\":\"literal prefix\"}",
+        ] {
+            let head = CapturedHead {
+                local: Some(body.to_owned()),
+                ..CapturedHead::default()
+            };
+            let (saved, hash) = head.encode();
+            assert_eq!(CapturedHead::decode(saved, &hash, true).unwrap(), head);
+            let raw = CapturedHead::decode(body.to_owned(), &crate::digest::sha256_hex(body), true)
+                .unwrap();
+            assert_eq!(raw, head, "{body}");
+        }
+    }
+
     #[test]
     fn instruction_layers_require_bounded_absolute_paths() {
         assert!(Config::parse("instruction_layers=[]").is_err());

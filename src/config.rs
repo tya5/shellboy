@@ -1285,6 +1285,38 @@ mod spill_policy_tests {
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
+mod summary_settings_tests {
+    use super::{Connection, SummarySettings};
+
+    #[test]
+    fn thread_precedes_connection_then_builtin_and_manual_sets_only_output() {
+        let connection = Connection {
+            auto_compact_target_percent: Some(35),
+            summary_max_chars: Some(4_000),
+            ..Default::default()
+        };
+        let resolve = |thread_percent, thread_characters, connection, manual| {
+            let settings =
+                SummarySettings::resolve(thread_percent, thread_characters, connection, manual);
+            (settings.target_percent, settings.output_characters)
+        };
+        assert_eq!(resolve(None, None, Some(&connection), None), (35, 4_000));
+        assert_eq!(
+            resolve(Some(50), Some(900), Some(&connection), None),
+            (50, 900)
+        );
+        assert_eq!(resolve(None, None, None, None), (20, 20_000));
+        let unset = Connection::default();
+        assert_eq!(resolve(None, None, Some(&unset), None), (20, 20_000));
+        assert_eq!(
+            resolve(None, Some(900), Some(&connection), Some(77)),
+            (35, 77)
+        );
+    }
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
 mod palette_tests {
     use super::Config;
     use shellboy_protocol::startup::PaletteMode;

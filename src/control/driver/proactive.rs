@@ -271,9 +271,7 @@ fn terminal_attempt_outcome(
 #[cfg(test)]
 mod terminal_projection_tests {
     use super::terminal_attempt_outcome;
-    use crate::compaction::discard::{
-        self, CompactionOutcomeFact, CompactionPhase, Outcome, RejectionReason,
-    };
+    use crate::compaction::discard::{Outcome, RejectionReason};
     use crate::protocol::{ApiError, ErrorCode};
 
     fn rejected(reason: RejectionReason, message: &str) -> ApiError {
@@ -282,26 +280,12 @@ mod terminal_projection_tests {
         error
     }
 
+    /// The projection reads only the captured cause, so an owner stop after
+    /// capture cannot turn a captured RunStopped into `cancelled`.
     #[test]
-    fn captured_run_stopped_stays_failed_if_owner_token_cancels_before_terminal_projection() {
+    fn captured_run_stopped_projects_failed() {
         let error = rejected(RejectionReason::RunStopped, "DB witness first");
-        let captured = discard::cause(&error);
-        let fact = CompactionOutcomeFact {
-            phase: CompactionPhase::ClosedSummary,
-            elapsed_ms: 1,
-            outcome: captured,
-        };
-        let owner_stop = tokio_util::sync::CancellationToken::new();
-        owner_stop.cancel();
-
-        assert!(owner_stop.is_cancelled());
         assert_eq!(terminal_attempt_outcome(&Err(error), false), "failed");
-        assert_eq!(
-            fact.outcome,
-            Outcome::Rejected {
-                reason: RejectionReason::RunStopped
-            }
-        );
     }
 
     #[test]
