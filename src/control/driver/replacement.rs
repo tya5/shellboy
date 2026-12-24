@@ -256,3 +256,38 @@ impl Replacement {
         Ok(())
     }
 }
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lookup reads the index of adopted attempts, so later attempts that
+    /// were not adopted (failed retries) add no work to it.
+    #[test]
+    fn latest_adopted_cut_skips_later_unadopted_attempts() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/a','','','t');
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','t');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','t');
+            INSERT INTO model_attempt(id,turn_id,kind,state,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,input_manifest_json,started_at)
+            VALUES('older','u','conversation','completed','t',0,0,'','old',0,json_object('adoption',json_object('outcome','adopted'),'request_cut','older'),'2026-01-01T00:00:00+00:00'),
+                  ('latest','u','conversation','completed','t',0,0,'','new',0,json_object('adoption',json_object('outcome','adopted')),'2026-02-01T00:00:00+00:00');").unwrap();
+        let lookup = || {
+            let mut statement = db.prepare(LATEST_ADOPTED_CUT).unwrap();
+            let row = statement
+                .query_row(["t"], |r| {
+                    Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+                })
+                .unwrap();
+            assert_eq!(row, (None, "latest".into()));
+            statement.get_status(rusqlite::StatementStatus::VmStep)
+        };
+        let before = lookup();
+        db.execute_batch("WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<999)
+            INSERT INTO model_attempt(id,turn_id,kind,state,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,input_manifest_json,started_at)
+            SELECT 'failed-'||i,'u','conversation','failed','t',0,0,'','new',0,'{}',strftime('%Y-%m-%dT%H:%M:%S+00:00','2026-02-02',printf('+%d minutes',i)) FROM seq;").unwrap();
+        assert_eq!(lookup(), before);
+    }
+}

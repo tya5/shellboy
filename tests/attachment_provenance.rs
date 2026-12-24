@@ -2505,7 +2505,7 @@ impl RejectedSuffix {
     }
 }
 
-async fn rejected_suffix_witness(case: RejectedSuffix, month_of_failures: bool) {
+async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
     let root = tempfile::tempdir().unwrap();
     let (url, mut receive, server) = proxy().await;
     let config = root.path().join("config.toml");
@@ -2530,11 +2530,11 @@ async fn rejected_suffix_witness(case: RejectedSuffix, month_of_failures: bool) 
         baseline.reply.send((200, response)).unwrap();
         settled(&control, thread).await;
     }
-    if month_of_failures {
+    if later_failures {
         let thread = thread.to_owned();
         owner.db.call(move |db| {
             db.execute(
-                "WITH RECURSIVE minutes(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM minutes WHERE i<31*24*60),
+                "WITH RECURSIVE minutes(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM minutes WHERE i<64),
                  baseline AS (SELECT * FROM model_attempt WHERE thread_id=?1 AND kind='conversation' AND state='completed')
                  INSERT INTO model_attempt(id,turn_id,kind,state,thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,input_manifest_json,started_at)
                  SELECT 'fixture-failed-'||i,turn_id,kind,'failed',thread_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,'{}',
@@ -2854,6 +2854,6 @@ async fn request_replacement_never_resends_on_policy_stops() {
 }
 
 #[tokio::test]
-async fn request_replacement_uses_adopted_baseline_after_month_of_failures() {
+async fn request_replacement_uses_adopted_baseline_after_later_failures() {
     rejected_suffix_witness(RejectedSuffix::ResponsesImage, true).await;
 }
