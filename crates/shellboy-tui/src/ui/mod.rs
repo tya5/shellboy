@@ -8104,6 +8104,7 @@ mod tool_refresh_tests {
             parent_change: None,
             context: None,
             context_usage: None,
+            agent_context: None,
         }
     }
     fn frame(
