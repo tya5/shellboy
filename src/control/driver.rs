@@ -1919,3 +1919,7 @@ mod agent_hold_tests;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod awaiting_own_ask_tests;
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod delegated_replay_tests;

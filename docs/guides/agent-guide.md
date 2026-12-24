@@ -1430,6 +1430,8 @@ A connection can filter this model list for display; a model omitted from it can
 
 Listing does not change settings. Do not infer capabilities from model names; embedding models can appear too. `thread set` updates only the specified Thread, without changing new-Thread defaults or an omitted effort setting. It does not retroactively modify an HTTP request in progress; changes apply from the next safe boundary. Choose models within the work delegated by the user.
 
+After a Thread moves from an external agent connection to a model connection, the tool calls that agent made in earlier Turns reach you as calls to `external_tool`. Each one is a record of what the external agent did, not a tool you can call: its arguments hold the agent's tool `name` and `arguments` as saved, and its result is that tool's output. When the output was spilled, the result is the omitted marker with `output_read`, the command that shows it (`shellboy history read --node ID`). Your only tool is still `shell`.
+
 Once the conversation's purpose is clear, edit your own title with `shellboy thread set --title 'Investigation and fixes'`. Supply `--thread THREAD` for another Thread. `--title ''` clears a manual title and restores the automatic conversation-derived display. Omitting it preserves the title. Use a single line of at most 512 characters; this does not change message text or model settings.
 
 

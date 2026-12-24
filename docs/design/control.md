@@ -401,6 +401,33 @@ call/output pairs before HTTP; malformed paths fail locally without fabricated
 results or a paid provider rejection. All transient ordering structures are
 bounded by the existing lease's frames/items and released with that request.
 
+A delegated (external agent) step's tool calls and results were never Core
+function calls. The replay boundary (`control::replay`) sends each such pair as
+one fixed tool pair, to every model backend
+([#731](https://github.com/tya5/shellboy/issues/731)). The saved origin decides:
+an `assistant_response` saved with `delegated_step: true`, a `tool_result` node
+whose `group_id` belongs to such a step (the step precedes its results on the
+selected path, since one transaction appends them), or a spill node that kept
+the step's marker ([Compaction](compaction.md)). The conversion runs before the
+native shell projection and the pairing check, so the pair is still checked. A
+call becomes `function_call` with `name: "external_tool"` and `arguments` the
+object `{"name": <saved name>, "arguments": <saved arguments>}`; its result
+becomes `function_call_output` with the saved output unchanged. Both carry
+`external_` plus the first 24 hex digits of the SHA-256 of the saved `call_id`
+JSON value, so any agent's ID becomes a provider-safe ID with no table. A
+spilled result keeps the omitted marker as its output and gains `output_read:
+"shellboy history read --node <original_node_id>"`. The step's assistant text
+replays unchanged. The output therefore stays in the tool-result place (Chat
+`role: tool`, Messages `tool_result`), never in system, developer or user text:
+it is outside content and must not gain instruction authority. `external_tool`
+is not declared in `tools`; Core already replays undeclared history names, and
+a model call to it gets the unknown-tool result. The conversion is a pure
+function of the saved item, so the cached prefix stays byte-stable. Stored
+History, `history.window` rows and tool tables keep the external names; there is
+no sanitizer, name mapping, declared dummy tool or migration. Not proven: no
+real request has shown that Messages and Chat accept a history call to an
+undeclared tool; the first real switch on each format is that check.
+
 ## Preserving explicit stop at lifecycle boundaries (Issue #39)
 
 Startup interruption, drained Run shutdown, and final drained shutdown preserve an already recorded Run stop reason with COALESCE. A crash while an explicit stop is draining must retain `explicit_stop`; only an unclassified live/stopping Run receives the application-exit reason. Thread-list markers derive from the latest Run rather than a new persistent state.
