@@ -9,6 +9,7 @@ mod context_command;
 mod credential_ops;
 mod foreground;
 pub(crate) mod foreground_hold;
+mod handler_stderr;
 pub(crate) mod interruption;
 mod layers;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

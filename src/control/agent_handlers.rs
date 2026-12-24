@@ -118,6 +118,8 @@ struct Handler {
     token: String,
     handle: ShellHandle,
     completion: watch::Receiver<Option<ShellCompletion>>,
+    // The handler's stderr tail, published after its exit (#733).
+    stderr: super::handler_stderr::TailReceiver,
     profile_revision: Option<i64>,
     invalidated: bool,
     turns: Vec<TurnLane>,
@@ -465,13 +467,10 @@ impl Control {
                     env,
                 )
                 .await?;
-            // Check output is typed IPC only. Drain native pipes without retaining
-            // or publishing a competing Shell or History record.
-            tokio::spawn(async move {
-                let mut events = events;
-                while events.recv().await.is_some() {}
-            });
-            // Stderr is not retained; the exit status is the one durable diagnostic.
+            // Check output is typed IPC only. Drain native pipes without
+            // publishing a competing Shell or History record; keep only the
+            // bounded stderr tail for the failure of a Turn this exit ends (#733).
+            let stderr = super::handler_stderr::collect(events);
             let diagnostics = self.diagnostics.clone();
             let mut exited = completion.clone();
             let retiring = self.agent_handlers.retiring.clone();
@@ -519,6 +518,7 @@ impl Control {
                 token,
                 handle,
                 completion,
+                stderr,
                 profile_revision,
                 invalidated: false,
                 turns: Vec::new(),
@@ -745,7 +745,13 @@ impl Control {
         profile_revision: i64,
         generation: AgentGeneration,
         lane: TurnLane,
-    ) -> Result<watch::Receiver<Option<ShellCompletion>>, ApiError> {
+    ) -> Result<
+        (
+            watch::Receiver<Option<ShellCompletion>>,
+            super::handler_stderr::TailReceiver,
+        ),
+        ApiError,
+    > {
         let mut entries = loop {
             let mut entries = self.lock_agent_slot(slot, &generation).await?;
             if entries
@@ -786,7 +792,7 @@ impl Control {
         }
         handler.turns.push(lane);
         self.waits.keyed.publish([wake(slot)]);
-        Ok(handler.completion.clone())
+        Ok((handler.completion.clone(), handler.stderr.clone()))
     }
 
     async fn remember_handler_cleanup(
@@ -5789,6 +5795,116 @@ mod tests {
             eprintln!("fixture stderr must not appear in the report");
             std::process::exit(17);
         }
+    }
+
+    // A handler that runs `script` under `sh` and exits: the Turn it ends saves
+    // the handler's exit with the bounded stderr tail (#733).
+    #[cfg(unix)]
+    async fn handler_exit_details(script: &str) -> Value {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        let data = root.path().join("data");
+        let argv = ["/bin/sh", "-c", script];
+        std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+        let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into())
+            .await
+            .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let (rpc, receive) = tokio::sync::mpsc::channel(8);
+        let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+        let dispatch = tokio::spawn(control.clone().serve(receive));
+        control.start().await.unwrap();
+        let invoke = async |command| {
+            let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+            reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+        };
+        let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+            agents: None,
+            connection: None,
+            cwd: None,
+            model: None,
+            effort: None,
+            parent_thread_id: None,
+        }))
+        .await["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+            max_model_requests: None,
+            resume_recovery: false,
+            human: true,
+            sender_label: None,
+            deliver: crate::protocol::Deliver::Next,
+            thread_id: Some(thread),
+            text: "crash".into(),
+        }))
+        .await;
+        let waited = invoke(Command::Wait(crate::protocol::WaitArgs {
+            conditions: vec![crate::protocol::WaitCondition::RunEnded {
+                run_id: sent["run_id"].as_str().unwrap().into(),
+            }],
+            timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
+            settlement_cursor: None,
+        }))
+        .await;
+        assert_eq!(waited["status"], "recovery_wait");
+        let turn = invoke(Command::TurnGet(crate::protocol::TurnTarget {
+            turn_id: sent["turn_id"].as_str().unwrap().into(),
+        }))
+        .await;
+        let details = turn["context"]["recovery_reason"]["details"]["agent_stop"].clone();
+        server.shutdown().await.unwrap();
+        dispatch.await.unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        details
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn handler_exit_keeps_its_stderr_with_the_turn_failure() {
+        crate::test_watchdog::watchdog("handler exit stderr", async {
+            assert_eq!(
+                handler_exit_details("echo 'usage limit reached' >&2; echo 'try again at 5pm' >&2; exit 1").await,
+                json!({"kind":"handler_exited","exit_code":1,"exit_signal":null,"stderr_tail":"usage limit reached\ntry again at 5pm"})
+            );
+        }).await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn handler_exit_without_stderr_records_only_the_status() {
+        crate::test_watchdog::watchdog("handler exit without stderr", async {
+            assert_eq!(
+                handler_exit_details("echo only stdout; exit 3").await,
+                json!({"kind":"handler_exited","exit_code":3,"exit_signal":null})
+            );
+        })
+        .await
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn handler_exit_keeps_only_the_bounded_end_of_large_stderr() {
+        crate::test_watchdog::watchdog("handler exit large stderr", async {
+            let details = handler_exit_details(
+                "i=0; while [ $i -lt 3000 ]; do echo \"line $i\" >&2; i=$((i+1)); done; exit 1",
+            )
+            .await;
+            assert_eq!(details["stderr_truncated"], true);
+            let tail = details["stderr_tail"].as_str().unwrap();
+            assert!(tail.len() <= super::super::handler_stderr::TAIL_BYTES);
+            assert!(tail.ends_with("line 2999"));
+            // Whole lines only: the cut never leaves a partial first line.
+            assert!(
+                tail.lines()
+                    .all(|line| line.starts_with("line ") && line[5..].parse::<u32>().is_ok())
+            );
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
