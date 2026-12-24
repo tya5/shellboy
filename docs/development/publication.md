@@ -137,9 +137,10 @@ printed whole under the packages that use it; nothing is split or shortened.
 `package,version,license,copyright,parts`, UTF-8, RFC 4180 with CRLF, one row per
 package and version, `parts` is `Core`. The shape and the copyright rule
 (`scripts/notice_packages.py`) are the ones of Studio's list, which merges the
-lists of Studio, Core and Services. A package without a text, a package missing
-from either file, or a list that differs from the notice stops the generator;
-both files are replaced only after both were built and compared.
+lists of Studio, Core and Services. A line counts as copyright when it starts
+with `Copyright`, `©`, or `(c)`/`(C)` and a year; a row's lines are unique and
+sorted. One set of sections feeds both files; a package without a text stops the
+generator, and both files are replaced only after both were built.
 
 ## Historical v0.3.0 preparation (#62, superseded)
 

@@ -12,20 +12,17 @@ import re
 
 FILE = 'THIRD-PARTY-PACKAGES.csv'
 HEADER = ('package', 'version', 'license', 'copyright', 'parts')
-# Case-sensitive, so the Unicode text's "COPYRIGHT AND PERMISSION NOTICE" heading is no holder; a line with a
-# year placeholder (the Apache-2.0 appendix, blank templates) names nobody.
-COPYRIGHT = re.compile(r'^\s*(Copyright\b|\(c\)|\(C\)|©)')
+# Case-sensitive, so the Unicode text's "COPYRIGHT AND PERMISSION NOTICE" heading is no holder; `(c)` counts only
+# with a year, so the Apache-2.0 clause "(c) You must retain ..." is no holder; a line with a year placeholder
+# (the Apache-2.0 appendix, blank templates) names nobody.
+COPYRIGHT = re.compile(r'^\s*(Copyright\b|©|\([cC]\)\s*\d{4})')
 PLACEHOLDER = re.compile(r'[\[<{]\s*(yyyy|year)\s*[\]>}]', re.IGNORECASE)
 
 
 def copyright_lines(texts):
-    lines = []
-    for text in texts:
-        for line in text.splitlines():
-            line = line.strip()
-            if COPYRIGHT.match(line) and not PLACEHOLDER.search(line) and line not in lines:
-                lines.append(line)
-    return lines
+    """The copyright lines of the texts, each once, sorted: the order the scanner returns texts in is no part of the row."""
+    return sorted({line for text in texts for line in map(str.strip, text.splitlines())
+                   if COPYRIGHT.match(line) and not PLACEHOLDER.search(line)})
 
 
 def row(package, version, licenses, texts, part):
@@ -40,13 +37,3 @@ def render(rows):
     writer.writerows(sorted(rows, key=lambda item: (item['package'], item['version'])))
     return out.getvalue().encode('utf-8')
 
-
-def parse(data, part):
-    """Rows of one producer's list; each row must name that producer only."""
-    reader = csv.DictReader(io.StringIO(data.decode('utf-8'), newline=''))
-    if tuple(reader.fieldnames or ()) != HEADER:
-        raise ValueError(f'Unexpected package list header from {part}')
-    rows = list(reader)
-    if not rows or any(item['parts'] != part or None in item or not item['package'] or not item['version'] for item in rows):
-        raise ValueError(f'Invalid package list rows from {part}')
-    return rows
