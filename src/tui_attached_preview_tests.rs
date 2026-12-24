@@ -16,6 +16,10 @@ fn next_on_blocking_worker<T: Send + 'static>(
     async move {
         let (rx, result) = tokio::task::spawn_blocking(move || {
             let result = deadline.receive(&rx);
+            // This thread finishes even when the test watchdog cancelled the wait.
+            if let Err(error) = &result {
+                eprintln!("waiting for the attached update at {caller}: {error:?}");
+            }
             (rx, result)
         })
         .await
