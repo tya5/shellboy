@@ -6,7 +6,7 @@
 
 ## CLI contract version
 
-`shellboy protocol cli-contract` prints the local executable's current CLI contract number as one decimal integer followed by a newline. It does not contact an owner. Add `--require-cli-contract N` to every command that depends on that exact contract, for example `shellboy --require-cli-contract 1 status`. An invalid or different number is rejected before dispatch; an older executable that does not recognize the option also refuses the command. Without the option, invocation is unchanged. The CLI and owner still require an exact native IPC match.
+`shellboy protocol cli-contract` prints the local executable's current CLI contract number as one decimal integer followed by a newline. It does not contact an owner. Add `--require-cli-contract N` to every command that depends on that exact contract, for example `shellboy --require-cli-contract 2 status`. An invalid or different number is rejected before dispatch; an older executable that does not recognize the option also refuses the command. Without the option, invocation is unchanged. The CLI and owner still require an exact native IPC match.
 
 A mismatch uses the command's usual argument-error output and exit status, with `invalid_argument` and numeric `required_cli_contract` and `current_cli_contract` error details. No command may have been applied.
 
@@ -430,7 +430,9 @@ are omitted. This read has no cursor or usage totals.
 For a classified external-agent failure, `run get` and `turn get` include
 `context.recovery_reason.details.agent_failure_reason` and a Core-authored
 `context.recovery_reason.message`. Reasons are `not_signed_in`,
-`{"selection_refused":{"field":F,"accepted":[…]}}`, `session_resume_failed`,
+`{"selection_refused":{"field":F,"accepted":[…]}}` (the complete list the agent's
+session offered; a Turn saved before CLI contract 2 still shows the plain string
+`selection_refused`), `session_resume_failed`,
 `agent_exited`, `refused`, `input_unsupported`, `{"agent_stopped":{"stop_reason":R}}` (R is `max_tokens`,
 `max_turn_requests` or `refusal`), `{"agent_error":{"code":N}}` and
 `{"usage_limit":{"resets_at":N}}`. A usage limit with a future reset also carries

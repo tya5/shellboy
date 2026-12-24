@@ -5228,6 +5228,50 @@ mod tests {
                 assert_eq!(saved["message"], reason["message"]);
                 assert!(messages.insert(reason["message"].as_str().unwrap().to_owned()));
             }
+            // #739: a refused selection carries what the live session offered. The Turn
+            // keeps all of it; events and the execution image carry the reason without
+            // the list, so even 128 options of the largest size leave both readable.
+            let options: Vec<_> = (0..128).map(|n| shellboy_protocol::agent::AgentOption {
+                value: format!("{n:03}-{}", "v".repeat(252)),
+                name: (n > 0).then(|| "N".repeat(256)),
+            }).collect();
+            let thread = create().await;
+            let (baseline, _) = invoke(events(&thread, None), None).await;
+            let publication = subscribe(&thread);
+            let run = send(&thread, "report a refused selection").await;
+            publication.notify.notified().await;
+            let handler = key_of(Slot::turn("fixture", &thread)).await;
+            let (grant, _) = invoke(pull(&handler, None), None).await;
+            assert_eq!(grant["run_id"], run);
+            let mut refused = finish(&handler, &grant, Outcome::Failed);
+            if let Command::AgentTurnFinish(args) = &mut refused {
+                args.failure_reason = Some(AgentFailureReason::SelectionRefused {
+                    field: shellboy_protocol::agent::SelectionField::Model,
+                    accepted: options.clone(),
+                });
+            }
+            assert_eq!(invoke(refused, None).await.0["kind"], "reported");
+            let (page, _) = invoke(events(&thread, Some(baseline["change_cursor"].as_str().unwrap().into())), None).await;
+            let end = page["attempt_ends"].as_array().unwrap().iter()
+                .find(|event| event["attempt_id"] == grant["attempt_id"]).unwrap();
+            assert_eq!(end["agent_failure_reason"], json!({"selection_refused":{"field":"model"}}));
+            let (detail, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
+                turn_id: grant["turn_id"].as_str().unwrap().into(),
+            }), None).await;
+            let reason = &detail["context"]["recovery_reason"];
+            let saved = &reason["details"]["agent_failure_reason"]["selection_refused"];
+            assert_eq!(saved["field"], "model");
+            assert_eq!(saved["accepted"], serde_json::to_value(&options).unwrap());
+            let message = reason["message"].as_str().unwrap();
+            assert!(message.starts_with("The agent did not accept the selected model. It accepts: 000-"));
+            assert!(message.ends_with(" more."));
+            let (execution, _) = invoke(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                include_execution: true, thread_id: Some(thread.clone()), display: false,
+            }), None).await;
+            assert_eq!(execution["execution"]["recovering"], true);
+            let image: Value = serde_json::from_str(execution["execution"]["recovery_reason"].as_str().unwrap()).unwrap();
+            assert_eq!(image["message"], reason["message"]);
+            assert_eq!(image["details"]["agent_failure_reason"], json!({"selection_refused":{"field":"model"}}));
             assert!(!messages.contains(generic_message.as_str()));
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();

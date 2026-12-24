@@ -297,7 +297,7 @@
         },
         {
           "additionalProperties": false,
-          "description": "The agent's live session did not offer the selected value (#734, #739). `accepted`\nis what that session offered for `field`, as it reported it; empty means the\nsession gave no list, never \"nothing is accepted\".",
+          "description": "The agent's live session did not offer the selected value (#734, #739). `accepted`\nis what that session offered for `field`, as it reported it. Empty means only that\nthis form carries no list: the handler's report had none, or this is an attempt-end\nevent or the Thread's execution image, which never carry it; `turn get` and\n`run get` hold the complete list. It never means \"nothing is accepted\".",
           "properties": {
             "selection_refused": {
               "additionalProperties": false,
