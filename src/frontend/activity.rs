@@ -419,10 +419,14 @@ mod tests {
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now');
             INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','recovery_wait',2,'now');").unwrap();
-        let reason = serde_json::to_string(&ApiError::new(
-            crate::protocol::ErrorCode::IoFailed,
-            "provider: saved reason",
-        ))
+        // The writer names the attempt whose model error this is (#752).
+        let reason = serde_json::to_string(
+            &ApiError::new(
+                crate::protocol::ErrorCode::IoFailed,
+                "provider: saved reason",
+            )
+            .details(json!({"attempt_id":"a"})),
+        )
         .unwrap();
         db.execute(
             "UPDATE turn SET recovery_reason_json=?1 WHERE id='u'",
