@@ -84,3 +84,22 @@ impl From<String> for Effects {
         Self(vec![thread])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::image_reason;
+
+    #[test]
+    fn a_reason_saved_before_the_object_form_stays_readable_in_the_image() {
+        // A Turn saved by an earlier Core holds the plain string; it is not an
+        // `AgentFailureReason` any more, so the image carries it as saved.
+        let saved = r#"{"code":"invalid_state","details":{"agent_failure_reason":"selection_refused"},"message":"The agent did not accept the selected model or effort."}"#;
+        assert_eq!(image_reason(saved.into()), saved);
+        // The current form loses only its option list.
+        let current = r#"{"details":{"agent_failure_reason":{"selection_refused":{"field":"model","accepted":[{"value":"a"}]}}},"message":"m"}"#;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&image_reason(current.into())).unwrap(),
+            serde_json::json!({"details":{"agent_failure_reason":{"selection_refused":{"field":"model"}}},"message":"m"})
+        );
+    }
+}
