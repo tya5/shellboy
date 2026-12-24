@@ -1906,6 +1906,9 @@ mod overflow_tests;
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
+mod messages_context_limit_tests;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
 mod recovery_notification_tests;
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

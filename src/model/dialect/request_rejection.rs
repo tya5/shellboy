@@ -39,7 +39,10 @@ pub(crate) fn classify(api: Api, error: &ModelError) -> Option<Rejection> {
             _ => None,
         },
         // https://docs.anthropic.com/en/api/errors
-        Api::AnthropicMessages if error.status == Some(413) && error.request_too_large_type => {
+        Api::AnthropicMessages
+            if error.status == Some(413)
+                && error.provider_type == crate::model::ProviderErrorType::RequestTooLarge =>
+        {
             Some(Rejection::Content)
         }
         // https://platform.openai.com/docs/api-reference/chat/object

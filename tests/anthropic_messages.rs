@@ -463,14 +463,18 @@ async fn without_extra_body_no_optional_field_reaches_the_wire() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_errors_keep_their_provider_type_for_retry_decisions() {
     crate::test_watchdog::watchdog("tests/anthropic_messages.rs: http errors", async {
-        for (status, kind) in [
-            (529, "overloaded_error"),
-            (429, "rate_limit_error"),
-            (413, "request_too_large"),
-            (400, "invalid_request_error"),
+        // #748: only the documented 400 "prompt is too long" is a context limit.
+        let too_long = "prompt is too long: 215000 tokens > 200000 maximum";
+        for (status, kind, message, context_limit) in [
+            (529, "overloaded_error", "fixture", false),
+            (429, "rate_limit_error", "fixture", false),
+            (413, "request_too_large", "fixture", false),
+            (400, "invalid_request_error", "fixture", false),
+            (400, "invalid_request_error", too_long, true),
+            (413, "invalid_request_error", too_long, false),
         ] {
             let body: &'static str = Box::leak(
-                json!({"type":"error","error":{"type":kind,"message":"fixture"},"request_id":"req_x"})
+                json!({"type":"error","error":{"type":kind,"message":message},"request_id":"req_x"})
                     .to_string()
                     .into_boxed_str(),
             );
@@ -485,7 +489,12 @@ async fn http_errors_keep_their_provider_type_for_retry_decisions() {
             task.await.unwrap();
             assert_eq!(failure.facts.status, Some(status), "{kind}");
             assert_eq!(failure.error.status, Some(status));
-            assert_eq!(failure.error.message, "fixture");
+            assert_eq!(failure.error.message, message);
+            assert_eq!(
+                failure.error.is_context_limit(),
+                context_limit,
+                "{status} {message}"
+            );
         }
     })
     .await
