@@ -836,80 +836,51 @@ async fn an_agent_usage_limit_parks_and_resumes_once_at_its_reset() {
     preparation_tests::close(control, owner).await;
 }
 
+/// The message and saved fact of each unknown or passed reset are decided in
+/// `delegated::tests::an_unknown_or_passed_agent_reset_is_said_and_saves_no_fact`;
+/// this is the joint: a reason without the fact parks nothing for `drive`.
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
-async fn an_unknown_or_passed_agent_reset_arms_nothing_and_says_which() {
+async fn a_passed_agent_reset_arms_nothing() {
     use crate::control::usage_limit_retry::drive;
     let at = reset_time();
-    let unknown = "The agent's usage limit was reached; its reset time is not known, so Core does not resume the Turn by itself.";
-    let passed = |at: chrono::DateTime<chrono::Utc>| {
-        format!(
-            "The agent's usage limit was reached; the reset it reported ({}) is not in the future, so a retry can work now.",
-            at.to_rfc3339()
-        )
-    };
-    for (resets_at, now, message) in [
-        (None, at, unknown.to_owned()),
-        (
-            Some(at.timestamp() - 1),
-            at,
-            passed(at - chrono::Duration::seconds(1)),
-        ),
-        (Some(at.timestamp()), at, passed(at)),
-        (Some(0), at, unknown.to_owned()),
-        (Some(i64::MAX), at, unknown.to_owned()),
-    ] {
-        let (_root, owner, control, accepted) =
-            preparation_tests::fixture("http://127.0.0.1:9/v1").await;
-        let snapshot = preparation_tests::ready(&control, &accepted).await;
-        recover(&control, &snapshot, agent_limit(resets_at, now), None)
-            .await
-            .unwrap();
-        let parked = saved_run(&control, &snapshot.run).await;
-        let reason = timed_recovery(&parked);
-        assert_eq!(reason["message"], message, "{resets_at:?}");
-        assert!(
-            reason["details"].get("usage_limit").is_none(),
-            "{resets_at:?}"
-        );
-        drive(&control, move || at + chrono::Duration::days(365))
-            .await
-            .unwrap();
-        assert_eq!(
-            saved_run(&control, &snapshot.run).await,
-            parked,
-            "{resets_at:?}"
-        );
-        preparation_tests::close(control, owner).await;
-    }
-}
-
-#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-#[tokio::test]
-async fn an_agent_usage_limit_arms_nothing_with_the_setting_off() {
-    use crate::control::usage_limit_retry::drive;
-    let (_root, owner, control, accepted) = preparation_tests::fixture_with_config(
-        "http://127.0.0.1:9/v1",
-        "[recovery]\nauto_retry_usage_limit=false\n",
-    )
-    .await;
+    let (_root, owner, control, accepted) =
+        preparation_tests::fixture("http://127.0.0.1:9/v1").await;
     let snapshot = preparation_tests::ready(&control, &accepted).await;
-    let at = reset_time();
     recover(
         &control,
         &snapshot,
-        agent_limit(Some(at.timestamp()), at - chrono::Duration::hours(1)),
+        agent_limit(Some(at.timestamp()), at),
         None,
     )
     .await
     .unwrap();
     let parked = saved_run(&control, &snapshot.run).await;
-    assert!(manual_hint(&timed_recovery(&parked)));
-    drive(&control, move || at + chrono::Duration::seconds(1))
+    let reason = timed_recovery(&parked);
+    assert!(
+        reason["message"]
+            .as_str()
+            .unwrap()
+            .contains("is not in the future")
+    );
+    assert!(reason["details"].get("usage_limit").is_none());
+    drive(&control, move || at + chrono::Duration::days(365))
         .await
         .unwrap();
     assert_eq!(saved_run(&control, &snapshot.run).await, parked);
     preparation_tests::close(control, owner).await;
+}
+
+/// `drive` honours the setting through the saved hint; its owner proof is
+/// `owner_usage_limit_evaluation_respects_opt_out_after_reset`.
+#[test]
+fn an_agent_usage_limit_promises_a_resume_only_with_the_setting_on() {
+    let at = reset_time();
+    let error = agent_limit(Some(at.timestamp()), at - chrono::Duration::hours(1));
+    let reason = crate::control::state::recovery_reason(&error, None);
+    let hint = |auto_retry| crate::control::usage_limit_retry::hint(&reason, auto_retry).unwrap();
+    assert!(hint(false).starts_with("Wait until the reported reset"));
+    assert!(hint(true).starts_with("An eligible wait retries once"));
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

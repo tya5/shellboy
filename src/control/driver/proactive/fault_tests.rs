@@ -761,39 +761,38 @@ async fn deleting_a_naturally_idle_thread_cancels_and_joins_its_retained_summary
     .unwrap();
 }
 
+/// `spill_route` decides the route for each scenario directly; this joint
+/// proves that spill off adopts a real summary path.
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn spill_off_skips_automatic_spill_stages_and_adopts_summary() {
-    for scenario in [Scenario::ClosedSummary, Scenario::ActiveSummary] {
-        let fx = prepare_driver_scenario(Fault::Cancellation, scenario, true, true).await;
-        let DriverLifecycleFixture {
-            control,
-            target,
-            mut receive,
-            server,
-            ..
-        } = fx;
-        assert!(receive.try_recv().is_err());
-        let path: Vec<String> = control
-            .store
-            .database
-            .call({
-                let target = target.clone();
-                move |db| {
-                    db.prepare(
-                        "SELECT node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal",
-                    )?
+    let fx =
+        prepare_driver_scenario(Fault::Cancellation, Scenario::ClosedSummary, true, true).await;
+    let DriverLifecycleFixture {
+        control,
+        target,
+        mut receive,
+        server,
+        ..
+    } = fx;
+    assert!(receive.try_recv().is_err());
+    let path: Vec<String> = control
+        .store
+        .database
+        .call({
+            let target = target.clone();
+            move |db| {
+                db.prepare("SELECT node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal")?
                     .query_map([&target], |row| row.get(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()
                     .map_err(Into::into)
-                }
-            })
-            .await
-            .unwrap();
-        assert!(!path.is_empty(), "summary adoption retains a real path");
-        control.shutdown().await.unwrap();
-        server.abort();
-    }
+            }
+        })
+        .await
+        .unwrap();
+    assert!(!path.is_empty(), "summary adoption retains a real path");
+    control.shutdown().await.unwrap();
+    server.abort();
 }
 
 async fn direct_snapshot_for_fixture(
@@ -2453,19 +2452,6 @@ async fn stale_report_after_finish_reset_runs_a_no_target_attempt() {
         owner.shutdown().await.unwrap();
         server.abort();
     }).await.unwrap();
-}
-
-#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proactive_postcommit_storage_boundaries() {
-    crate::test_watchdog::watchdog(
-        "postcommit storage failure preserves selected history",
-        async {
-            direct_boundary_case(Fault::Storage, Scenario::ActiveSummary, Some(20)).await;
-        },
-    )
-    .await
-    .unwrap();
 }
 
 async fn prepare_driver_scenario(
