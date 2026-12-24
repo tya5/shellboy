@@ -157,6 +157,36 @@ mod tests {
         assert_eq!(AgentSession::recover("opaque", "agent", &old), None);
     }
 
+    /// #745: a binary from before the pair (v0.30.1) reads the envelope that carries it: its
+    /// `AgentSession` had exactly these two fields and no `deny_unknown_fields`.
+    #[test]
+    fn an_older_binary_reads_the_envelope_with_a_context_pair() {
+        #[derive(Deserialize)]
+        struct V0301 {
+            definition: String,
+            session: String,
+        }
+        let cfg = Config::parse("[connections.agent]\nkind='agent'\nhandler.command=['fixture']\n")
+            .unwrap();
+        let agent = cfg.connections["agent"].agent.clone().unwrap();
+        let bound = AgentSession::bind("agent", &agent, "opaque".into()).encode();
+        assert!(
+            !bound.contains("context"),
+            "a session without a pair writes no field"
+        );
+        let pair = ContextOccupancy { used: 5, size: 10 };
+        let with = AgentSession::with_context(&bound, "opaque", &agent, "agent", pair).unwrap();
+        assert!(with.contains("context"));
+        let old: V0301 = serde_json::from_str(&with).unwrap();
+        assert_eq!(old.session, "opaque");
+        assert_eq!(old.definition, agent.definition_digest("agent"));
+        assert_eq!(AgentSession::context(&with, "agent", &agent), Some(pair));
+        assert_eq!(
+            AgentSession::recover(&with, "agent", &agent).as_deref(),
+            Some("opaque")
+        );
+    }
+
     #[test]
     fn parses_agent_argv_without_model_http_validation() {
         let cfg = Config::parse(
