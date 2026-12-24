@@ -85,6 +85,7 @@ impl From<String> for Effects {
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
     use super::image_reason;
