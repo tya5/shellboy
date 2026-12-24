@@ -278,7 +278,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
         crate::frontend::activity::prepare(details.activity)
     };
     control.store.database.call(|db| {
-        let reason = serde_json::json!({"code":"io_failed","message":"provider: fixture failure"});
+        let reason = serde_json::json!({"code":"io_failed","message":"provider: fixture failure","details":{"attempt_id":"a"}});
         let model = serde_json::json!({"error":{"kind":"provider","message":"fixture failure","status":500}});
         db.execute("UPDATE turn SET created_at='2026-10-25T00:00:00Z',recovery_reason_json=?1 WHERE id='target-run'",[reason.to_string()])?;
         db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,started_at,ended_at) VALUES('conversation',(SELECT thread_id FROM turn WHERE id='target-run'),'a','target-run',0,0,'fixture','fixture-model',0,'incomplete','{}',?1,'2026-10-25T00:00:00Z','2026-10-25T00:00:02Z')",[model.to_string()])?;

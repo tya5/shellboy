@@ -662,7 +662,9 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
         .await
         .unwrap();
     let model = ModelError::new("provider", "上流から応答を取得できませんでした");
-    let error = ApiError::new(ErrorCode::InvalidState, model.to_string());
+    // The writer names the attempt whose model error this is (#752).
+    let error = ApiError::new(ErrorCode::InvalidState, model.to_string())
+        .details(serde_json::json!({"attempt_id":"a"}));
     let saved = serde_json::to_string(&error).unwrap();
     let saved_model = serde_json::to_string(&serde_json::json!({"error": &model})).unwrap();
     let (receipt, attempt) = (saved.clone(), saved_model.clone());
