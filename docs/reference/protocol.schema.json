@@ -4479,6 +4479,27 @@
       },
       "type": "object"
     },
+    "ContextOccupancy": {
+      "additionalProperties": false,
+      "description": "The agent's own context occupancy (#745): ACP `usage_update`'s `used` and `size`, in\ntokens as the agent reported them. Core stores the latest pair with the native session\nit belongs to; it is not billed usage and Core never estimates it.",
+      "properties": {
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "used": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "used",
+        "size"
+      ],
+      "type": "object"
+    },
     "ContextSetArgs": {
       "additionalProperties": false,
       "properties": {
@@ -6252,6 +6273,17 @@
         "background_pending": {
           "description": "The agent still has background work that can start a cycle of its own\nafter this Turn (#713). Core keeps the Run live while this is true.",
           "type": "boolean"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ContextOccupancy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The agent's latest context occupancy, from its own `usage_update` (#745). Absent\nwhen the agent reported none; Core keeps the previous pair then."
         },
         "failure_reason": {
           "anyOf": [
@@ -20277,6 +20309,16 @@
             }
           ]
         },
+        "agent_context": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ContextOccupancy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "agents_path": {
           "type": "string"
         },
@@ -26477,6 +26519,16 @@
           "anyOf": [
             {
               "$ref": "#/definitions/ThreadActivity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agent_context": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ContextOccupancy"
             },
             {
               "type": "null"
