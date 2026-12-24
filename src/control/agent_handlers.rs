@@ -2099,6 +2099,7 @@ mod tests {
                                 Command::AgentTurnFinish(FinishArgs {
                                     background_pending: false,
                                     reported_selection: None,
+                                    context: None,
                                     failure_reason: None,
                                     handler: key.clone(),
                                     attempt_id: attempt_id.clone(),
@@ -2231,6 +2232,12 @@ mod tests {
                     }
                     let finish = Command::AgentTurnFinish(FinishArgs {
                         background_pending: false,
+                        context: (prompt == 0).then_some(
+                            shellboy_protocol::agent::ContextOccupancy {
+                                used: 4321,
+                                size: 200_000,
+                            },
+                        ),
                         reported_selection: (prompt == 0).then(|| {
                             shellboy_protocol::agent::ReportedSelection {
                                 model: Some("fixture/substitute".into()),
@@ -2454,6 +2461,7 @@ mod tests {
                         let finished = invoke(Command::AgentTurnFinish(FinishArgs {
                             background_pending: false,
                             reported_selection: None,
+                            context: None,
                             failure_reason: None,
                             handler: key.clone(),
                             attempt_id: attempt_id.clone(),
@@ -2764,6 +2772,7 @@ mod tests {
                     let finished = invoke(Command::AgentTurnFinish(FinishArgs {
                         background_pending,
                         reported_selection: None,
+                        context: None,
                         failure_reason: None,
                         handler: key.clone(),
                         attempt_id,
@@ -3591,6 +3600,15 @@ mod tests {
             let run = accepted["run_id"].as_str().unwrap().to_owned();
             let waited = invoke(Command::Wait(crate::protocol::WaitArgs { conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.clone() }], timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None })).await.unwrap();
             assert!(waited.ok, "{:?}", waited.error);
+            // #745: the first Turn's finish stored the agent's own pair with its session; Core's
+            // summary threshold is not shown for an agent.
+            let occupancy = async |thread: &str| {
+                let read = invoke(Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(thread.into()), display: false })).await.unwrap();
+                read.result.unwrap_or_else(|| panic!("{:?}", read.error))
+            };
+            let read = occupancy(&thread).await;
+            assert_eq!(read["agent_context"], json!({"used":4321,"size":200000}));
+            assert!(read.get("effective_auto_compact_at").is_none());
             let page = invoke(Command::Status(crate::protocol::StatusArgs {
                 thread_id: Some(thread.clone()), all: true, ..Default::default()
             })).await.unwrap().result.unwrap();
@@ -3615,6 +3633,8 @@ mod tests {
             })).await.unwrap().result.unwrap();
             let attempt = page["items"].as_array().unwrap().iter().find(|row| row["kind"] == "attempt" && row["run_id"] == ask_run).unwrap();
             assert!(attempt.get("reported_selection").is_none());
+            // A finish without a pair keeps the stored one of the same session.
+            assert_eq!(occupancy(&thread).await["agent_context"], json!({"used":4321,"size":200000}));
             let quiet = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "quiet cancellation".into() })).await.unwrap();
             let quiet = quiet.result.unwrap_or_else(|| panic!("{:?}", quiet.error));
             let quiet_run = quiet["run_id"].as_str().unwrap().to_owned();
@@ -3640,6 +3660,8 @@ mod tests {
             assert!(crash_turn["recovery_hint"].is_string());
             let session = saved_session(&owner, &thread, "fixture").await;
             assert_eq!(session, (Some("replacement".into()), vec![json!(["fresh","no_saved"]), json!(["handoff","not_found"])]));
+            // The replacement session reported no pair, and the old one is not carried over.
+            assert!(occupancy(&thread).await.get("agent_context").is_none());
             let completion = control.agent_handlers.entries.lock().await[&Slot::turn("fixture", &thread)].completion.clone();
             let mut completion = completion;
             assert!(confirm_cleanup(completion.clone()).await);
@@ -3771,6 +3793,7 @@ mod tests {
                 let finished = invoke(Command::AgentTurnFinish(FinishArgs {
                     background_pending: false,
                     reported_selection: None,
+                    context: None,
                     failure_reason: None,
                     handler: key.clone(),
                     attempt_id,
@@ -3952,7 +3975,7 @@ mod tests {
             assert_eq!(appended["kind"], "accepted");
             let finished = invoke(Command::AgentTurnFinish(FinishArgs {
                 handler: key.clone(), attempt_id, outcome: Outcome::Completed,
-                failure_reason: None, usage: None, reported_selection: None, background_pending: false,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: false,
             })).await;
             assert_eq!(finished["kind"], "reported");
             server.shutdown().await.unwrap();
@@ -4252,6 +4275,7 @@ mod tests {
                             ),
                             usage: None,
                             reported_selection: None,
+                            context: None,
                         }))
                         .await
                         .unwrap();
@@ -4399,6 +4423,7 @@ mod tests {
                         usage: None,
                         failure_reason: None,
                         reported_selection: None,
+                        context: None,
                     }))
                     .await
                     .unwrap();
@@ -4809,7 +4834,7 @@ mod tests {
             assert_eq!(invoke(pull(&handler, Some(quiet_attempt)), None).await.0, cancelled);
             assert_eq!(invoke(pull(&handler, None), Some(quiet_pull.clone())).await.0, cancelled);
             let finish = |handler: &HandlerKey, grant: &Value, outcome| Command::AgentTurnFinish(FinishArgs { background_pending: false,
-                reported_selection: None,
+                reported_selection: None, context: None,
                 failure_reason: None,
                 handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
                 outcome,
@@ -5090,7 +5115,7 @@ mod tests {
             }), None).await;
             assert_eq!(preview["kind"], "accepted");
             let failure = Command::AgentTurnFinish(FinishArgs { background_pending: false,
-                reported_selection: None,
+                reported_selection: None, context: None,
                 failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::NotSignedIn),
                 handler: competing.clone(), attempt_id: attempt_id.clone(), outcome: Outcome::Failed,
                 usage: Some(shellboy_protocol::agent::AttemptUsage {
@@ -5273,6 +5298,62 @@ mod tests {
             assert_eq!(image["message"], reason["message"]);
             assert_eq!(image["details"]["agent_failure_reason"], json!({"selection_refused":{"field":"model"}}));
             assert!(!messages.contains(generic_message.as_str()));
+
+            // #745: the agent's occupancy pair goes with the session it was reported for. A
+            // Turn whose session was reset or replaced meanwhile writes nothing on the new state.
+            use shellboy_protocol::agent::{ContextOccupancy, SessionCapabilities, SessionUpdate, Update};
+            let pair = ContextOccupancy { used: 900, size: 1000 };
+            let fixture_definition = owner.loaded.config.connections["fixture"].agent.clone().unwrap();
+            let replacement = crate::config::AgentSession::bind("fixture", &fixture_definition, "session-b".into()).encode();
+            for scenario in ["kept", "reset", "replaced"] {
+                let thread = create().await;
+                let publication = subscribe(&thread);
+                let run = send(&thread, "report an occupancy pair").await;
+                publication.notify.notified().await;
+                let handler = key_of(Slot::turn("fixture", &thread)).await;
+                let (grant, _) = invoke(pull(&handler, None), None).await;
+                assert_eq!(grant["run_id"], run);
+                let (opened, _) = invoke(Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
+                    handler: handler.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                    update: Update::Session {
+                        session: SessionUpdate::Fresh { id: "session-a".into() },
+                        capabilities: SessionCapabilities { load_session: false, mid_turn_input: false },
+                    },
+                }), None).await;
+                assert_eq!(opened["kind"], "accepted", "{scenario}");
+                match scenario {
+                    "reset" => {
+                        let reset = invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                            thread_id: Some(thread.clone()), agent_session_reset: true, ..Default::default()
+                        })), None).await.0;
+                        assert_eq!(reset["thread_id"], thread.as_str());
+                    }
+                    "replaced" => {
+                        let (id, raw) = (thread.clone(), replacement.clone());
+                        owner.db.call(move |db| Ok(db.execute("UPDATE thread SET backend_session=?2 WHERE id=?1", rusqlite::params![id, raw])?)).await.unwrap();
+                    }
+                    _ => {}
+                }
+                let mut occupied = finish(&handler, &grant, Outcome::Failed);
+                if let Command::AgentTurnFinish(args) = &mut occupied {
+                    args.context = Some(pair);
+                }
+                assert_eq!(invoke(occupied, None).await.0["kind"], "reported", "{scenario}");
+                let read = invoke(Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(thread.clone()), display: false }), None).await.0;
+                let id = thread.clone();
+                let raw: Option<String> = owner.db.call(move |db| Ok(db.query_row("SELECT backend_session FROM thread WHERE id=?1", [id], |row| row.get(0))?)).await.unwrap();
+                match scenario {
+                    "kept" => assert_eq!(read["agent_context"], json!({"used":900,"size":1000})),
+                    "reset" => {
+                        assert!(read.get("agent_context").is_none());
+                        assert_eq!(raw, None, "a reset session stays reset");
+                    }
+                    _ => {
+                        assert!(read.get("agent_context").is_none());
+                        assert_eq!(raw.as_deref(), Some(replacement.as_str()), "a replaced session keeps its own envelope");
+                    }
+                }
+            }
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
@@ -5331,7 +5412,7 @@ mod tests {
             let pull = async |key: &HandlerKey| invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }), None).await.0;
             let finish = async |key: &HandlerKey, grant: &Value, background_pending| invoke(Command::AgentTurnFinish(FinishArgs {
                 handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
-                failure_reason: None, usage: None, reported_selection: None, background_pending,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending,
             }), None).await.0;
             let start = |key: &HandlerKey| Command::AgentTurnStart(TurnStartArgs { handler: key.clone() });
             let report = |key: &HandlerKey, pending| Command::AgentBackgroundReport(BackgroundReportArgs { handler: key.clone(), pending });
@@ -5489,7 +5570,7 @@ mod tests {
             };
             let finish = async |key: &HandlerKey, grant: &Value, outcome, background_pending| invoke(Command::AgentTurnFinish(FinishArgs {
                 handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome,
-                failure_reason: None, usage: None, reported_selection: None, background_pending,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending,
             })).await;
             let start = async |key: &HandlerKey| invoke(Command::AgentTurnStart(TurnStartArgs { handler: key.clone() })).await;
             // Pending work, then the agent's own cycle: the wake grant.
@@ -5597,7 +5678,7 @@ mod tests {
             assert_eq!(invoke(Command::AgentTurnFinish(FinishArgs {
                 handler: key.clone(), attempt_id: woken["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Failed,
                 failure_reason: Some(shellboy_protocol::agent::AgentFailureReason::UsageLimit { resets_at: Some(chrono::Utc::now().timestamp() + 3600) }),
-                usage: None, reported_selection: None, background_pending: false,
+                usage: None, reported_selection: None, context: None, background_pending: false,
             })).await["kind"], "reported");
             assert_eq!(turn_state(&woken["turn_id"]).await, "failed");
             let turn = woken["turn_id"].as_str().unwrap().to_owned();
@@ -5680,7 +5761,7 @@ mod tests {
             };
             let finish = async |key: &HandlerKey, grant: &Value| invoke(Command::AgentTurnFinish(FinishArgs {
                 handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
-                failure_reason: None, usage: None, reported_selection: None, background_pending: false,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: false,
             })).await;
             let run_completed = async |run: &Value| {
                 let result = invoke(Command::Wait(crate::protocol::WaitArgs {
@@ -5812,7 +5893,7 @@ mod tests {
                 })).await["kind"], "accepted");
                 assert_eq!(invoke(Command::AgentTurnFinish(FinishArgs {
                     handler: key, attempt_id, outcome: Outcome::Completed,
-                    failure_reason: None, usage: None, reported_selection: None, background_pending: false,
+                    failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: false,
                 })).await["kind"], "reported");
                 let ended = invoke(Command::Wait(crate::protocol::WaitArgs {
                     conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: grant["run_id"].as_str().unwrap().into() }],

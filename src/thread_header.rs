@@ -182,6 +182,7 @@ pub(crate) fn read_tx(db: &Connection, thread: &str) -> Result<RawHeader, Storag
         parent_change: None,
         shells_count: row.get::<_, i64>(11)? as u64,
         context_usage: None,
+        agent_context: None,
         context: None,
     };
     let updated_at = row.get::<_, String>(7)?;

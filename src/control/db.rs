@@ -1924,6 +1924,8 @@ impl Store {
                     details
                 };
                 details.context_usage = Some(context_usage_tx(tx, &details.thread_id)?);
+                details.agent_context =
+                    self.agent_context(tx, &details.thread_id, &details.connection)?;
                 details.activity = thread_activity::read(tx, &details.thread_id)
                     .map_err(StorageError::into_api_error)?;
                 MutationResult::value(details)
@@ -2084,12 +2086,31 @@ impl Store {
                     let details = thread_details(tx, &thread)?;
                     let mut details = details;
                     self.project_thread_details(&mut details, true);
-                    result.result["effective_auto_compact_at"] =
-                        serde_json::json!(details.effective_auto_compact_at);
-                    result.result["effective_auto_compact_target_percent"] =
-                        serde_json::json!(details.effective_auto_compact_target_percent);
-                    result.result["effective_summary_max_chars"] =
-                        serde_json::json!(details.effective_summary_max_chars);
+                    // Absent for an agent connection, whose own context Core's summary does not
+                    // manage (#745), exactly as `thread get`.
+                    for (key, value) in [
+                        (
+                            "effective_auto_compact_at",
+                            details.effective_auto_compact_at,
+                        ),
+                        (
+                            "effective_auto_compact_target_percent",
+                            details.effective_auto_compact_target_percent,
+                        ),
+                        (
+                            "effective_summary_max_chars",
+                            details.effective_summary_max_chars,
+                        ),
+                    ] {
+                        match value {
+                            Some(value) => result.result[key] = value.into(),
+                            None => {
+                                if let Some(object) = result.result.as_object_mut() {
+                                    object.remove(key);
+                                }
+                            }
+                        }
+                    }
                     result.result["effective_spill"] = serde_json::json!(details.effective_spill);
                     // Absent when no limit is configured, exactly as `thread get`.
                     match details.effective_max_tokens {
@@ -2593,20 +2614,49 @@ impl Store {
         if !include_limits {
             return;
         }
-        details.effective_auto_compact_at = Some(crate::config::auto_at_tokens_for(
-            details.auto_compact_at,
-            connection,
-        ));
-        let settings = crate::config::SummarySettings::resolve(
-            details.auto_compact_target_percent,
-            details.summary_max_chars,
-            connection,
-            None,
-        );
-        details.effective_auto_compact_target_percent = Some(settings.target_percent);
-        details.effective_summary_max_chars = Some(settings.output_characters);
+        // Core's summary does not run for an agent: it keeps its own context (#745).
+        if !connection.is_some_and(|connection| connection.agent.is_some()) {
+            details.effective_auto_compact_at = Some(crate::config::auto_at_tokens_for(
+                details.auto_compact_at,
+                connection,
+            ));
+            let settings = crate::config::SummarySettings::resolve(
+                details.auto_compact_target_percent,
+                details.summary_max_chars,
+                connection,
+                None,
+            );
+            details.effective_auto_compact_target_percent = Some(settings.target_percent);
+            details.effective_summary_max_chars = Some(settings.output_characters);
+        }
         details.effective_max_tokens =
             connection.and_then(|connection| connection.effective_max_tokens(details.max_tokens));
+    }
+
+    /// The agent's own context occupancy saved with the Thread's native session (#745); absent
+    /// for a direct model and for a session of another definition.
+    fn agent_context(
+        &self,
+        tx: &Transaction<'_>,
+        thread: &str,
+        connection: &str,
+    ) -> Result<Option<shellboy_protocol::agent::ContextOccupancy>> {
+        let config = self.config.current();
+        let Some(agent) = config
+            .connections
+            .get(connection)
+            .and_then(|connection| connection.agent.as_ref())
+        else {
+            return Ok(None);
+        };
+        let raw: Option<String> = tx
+            .query_row(
+                "SELECT backend_session FROM thread WHERE id=?1",
+                [thread],
+                |row| row.get(0),
+            )
+            .map_err(sql_error)?;
+        Ok(raw.and_then(|raw| crate::config::AgentSession::context(&raw, connection, agent)))
     }
 
     fn set_thread(
@@ -2619,6 +2669,7 @@ impl Store {
         let config = &self.config.current();
         let id = target(args.thread_id.as_deref(), caller)?;
         let current = thread_details(tx, &id)?;
+        reject_summary_settings_for_agent(config, args, &current)?;
         let title = args.title.as_deref().map(str::trim);
         // Parent first, in the same transaction: a later failure rolls the move back.
         let moved = match args.parent_thread_id.as_deref() {
@@ -3441,6 +3492,42 @@ fn target(id: Option<&str>, caller: Option<&Origin>) -> Result<String> {
 
 /// A Thread output limit next to the same native key in the connection's
 /// `extra_body` would fail every request; refuse the change that creates it.
+/// Core's own summary settings do nothing for an agent, which keeps its own context (#745). A
+/// value that is accepted and has no effect misleads, so any of the three, even a clear, is
+/// refused when the connection in effect after this call is an agent. Other fields pass.
+fn reject_summary_settings_for_agent(
+    config: &crate::config::Config,
+    args: &ThreadSetArgs,
+    current: &ThreadDetails,
+) -> Result<()> {
+    let name = args.connection.as_deref().unwrap_or(&current.connection);
+    if !config
+        .connections
+        .get(name)
+        .is_some_and(|connection| connection.agent.is_some())
+    {
+        return Ok(());
+    }
+    for (field, given) in [
+        ("auto_compact_at", args.auto_compact_at.is_some()),
+        (
+            "auto_compact_target_percent",
+            args.auto_compact_target_percent.is_some(),
+        ),
+        ("summary_max_chars", args.summary_max_chars.is_some()),
+    ] {
+        if given {
+            return Err(error(
+                ErrorCode::InvalidArgument,
+                format!(
+                    "{field} applies to Core's own summary; the selected agent connection {name} manages its own context"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn reject_output_limit_clash(
     config: &crate::config::Config,
     args: &ThreadSetArgs,
@@ -3475,7 +3562,7 @@ fn read_thread_details(
     id: &str,
     include_summarizing: bool,
 ) -> Result<ThreadDetails> {
-    let mut details=connection.query_row("SELECT title,cwd,profile_id,model_id,effort,parent_thread_id,agents_path,auto_compact_at,archived_at,auto_compact_target_percent,summary_max_chars,max_tokens,spill_override,detail_revision FROM thread WHERE id=?1 AND deleted_at IS NULL",[id],|row|Ok(ThreadDetails { detail_revision: row.get::<_, i64>(13)? as u64, display_coverage:None, instruction_warnings: Vec::new(), instruction_sources: None, archived_at: row.get(8)?, tags: Vec::new(), auto_compact_at: row.get::<_,Option<i64>>(7)?.map(|v|v as u64), effective_auto_compact_at: None, auto_compact_target_percent: row.get::<_,Option<i64>>(9)?.map(|v|v as u64), summary_max_chars:row.get::<_,Option<i64>>(10)?.map(|v|v as u64), effective_auto_compact_target_percent:None,effective_summary_max_chars:None,max_tokens:row.get::<_,Option<i64>>(11)?.map(|v|v as u64),spill:crate::storage::decode_spill_override(row.get_ref(12)?,12)?,effective_spill:false,effective_max_tokens:None,pending_replies: Default::default(), last_end_message: None, last_input: None,  last_compaction:None,summarizing:false,activity:None,agents_path: row.get(6)?,context_usage:None,thread_id:id.into(),title:row.get(0)?,cwd:row.get(1)?,connection:row.get(2)?,model:row.get(3)?,effort:row.get(4)?,parent_thread_id:row.get(5)?,run_id:None,turn_id:None,shells_count:0,recovery_reason:None,parent_change:None,context:None})).optional().map_err(sql_error)?.ok_or_else(||error(ErrorCode::ThreadNotFound,"Thread not found"))?;
+    let mut details=connection.query_row("SELECT title,cwd,profile_id,model_id,effort,parent_thread_id,agents_path,auto_compact_at,archived_at,auto_compact_target_percent,summary_max_chars,max_tokens,spill_override,detail_revision FROM thread WHERE id=?1 AND deleted_at IS NULL",[id],|row|Ok(ThreadDetails { detail_revision: row.get::<_, i64>(13)? as u64, display_coverage:None, instruction_warnings: Vec::new(), instruction_sources: None, archived_at: row.get(8)?, tags: Vec::new(), auto_compact_at: row.get::<_,Option<i64>>(7)?.map(|v|v as u64), effective_auto_compact_at: None, auto_compact_target_percent: row.get::<_,Option<i64>>(9)?.map(|v|v as u64), summary_max_chars:row.get::<_,Option<i64>>(10)?.map(|v|v as u64), effective_auto_compact_target_percent:None,effective_summary_max_chars:None,max_tokens:row.get::<_,Option<i64>>(11)?.map(|v|v as u64),spill:crate::storage::decode_spill_override(row.get_ref(12)?,12)?,effective_spill:false,effective_max_tokens:None,pending_replies: Default::default(), last_end_message: None, last_input: None,  last_compaction:None,summarizing:false,activity:None,agents_path: row.get(6)?,context_usage:None,agent_context:None,thread_id:id.into(),title:row.get(0)?,cwd:row.get(1)?,connection:row.get(2)?,model:row.get(3)?,effort:row.get(4)?,parent_thread_id:row.get(5)?,run_id:None,turn_id:None,shells_count:0,recovery_reason:None,parent_change:None,context:None})).optional().map_err(sql_error)?.ok_or_else(||error(ErrorCode::ThreadNotFound,"Thread not found"))?;
     let files = crate::instructions::latest_global_metadata(connection, id).map_err(sql_error)?;
     if !files.is_empty() {
         details.instruction_sources =
@@ -6190,6 +6277,189 @@ mod agents_reference_tests {
                 .unwrap();
             assert_eq!(session.as_deref(), expected_session);
         }
+    }
+
+    /// #745: an agent Thread reports the agent's own occupancy and shows no Core summary
+    /// threshold; the three summary settings are refused by the connection in effect after the
+    /// call (a clear too), other settings are not, and the saved values stay for a direct model.
+    #[tokio::test]
+    async fn agent_threads_show_their_occupancy_and_refuse_core_summary_settings() {
+        use shellboy_protocol::agent::ContextOccupancy;
+        let root = tempfile::tempdir().unwrap();
+        let db = DbWorker::open(root.path().join("agent-context.db"))
+            .await
+            .unwrap();
+        let config = Config::parse(
+            r#"
+            default_connection = 'agent'
+            default_model = 'synthetic'
+            [connections.agent]
+            kind = 'agent'
+            handler = {command = ['unused-handler']}
+            [connections.model]
+            base_url = 'http://127.0.0.1:1/v1'
+        "#,
+        )
+        .unwrap();
+        let agent = config.connections["agent"].agent.clone().unwrap();
+        let pair = ContextOccupancy {
+            used: 123_456,
+            size: 1_000_000,
+        };
+        let bound = crate::config::AgentSession::bind("agent", &agent, "session-1".into()).encode();
+        let with_pair =
+            crate::config::AgentSession::with_context(&bound, "session-1", &agent, "agent", pair)
+                .unwrap();
+        // Another session's or another definition's envelope takes no pair; the same pair is no write.
+        assert!(
+            crate::config::AgentSession::with_context(&bound, "session-2", &agent, "agent", pair)
+                .is_none()
+        );
+        assert!(
+            crate::config::AgentSession::with_context(&bound, "session-1", &agent, "other", pair)
+                .is_none()
+        );
+        assert!(
+            crate::config::AgentSession::with_context(
+                &with_pair,
+                "session-1",
+                &agent,
+                "agent",
+                pair
+            )
+            .is_none()
+        );
+        let store = Store::new(db, Arc::new(config), root.path().into(), "fixture".into());
+        let created = store
+            .execute(req(create(None, None, None)), None)
+            .await
+            .unwrap()
+            .result;
+        let thread = created["thread_id"].as_str().unwrap().to_owned();
+        let seed = thread.clone();
+        store
+            .database
+            .call(move |db| {
+                db.execute(
+                    "UPDATE thread SET backend_session=?2 WHERE id=?1",
+                    params![seed, with_pair],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let get = |display| {
+            store.execute(
+                req(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    include_execution: false,
+                    thread_id: Some(thread.clone()),
+                    display,
+                })),
+                None,
+            )
+        };
+        let set = |args: ThreadSetArgs| {
+            store.execute(
+                req(Command::ThreadSet(Box::new(ThreadSetArgs {
+                    thread_id: Some(thread.clone()),
+                    ..args
+                }))),
+                None,
+            )
+        };
+        for display in [false, true] {
+            let details = get(display).await.unwrap().result;
+            assert_eq!(
+                details["agent_context"],
+                json!({"used":123456,"size":1000000})
+            );
+            for key in [
+                "effective_auto_compact_at",
+                "effective_auto_compact_target_percent",
+                "effective_summary_max_chars",
+            ] {
+                assert!(details.get(key).is_none(), "{key} display={display}");
+            }
+        }
+        for (field, args) in [
+            (
+                "auto_compact_at",
+                ThreadSetArgs {
+                    auto_compact_at: Some("100000".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "auto_compact_at",
+                ThreadSetArgs {
+                    auto_compact_at: Some(String::new()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "auto_compact_target_percent",
+                ThreadSetArgs {
+                    auto_compact_target_percent: Some("50".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "summary_max_chars",
+                ThreadSetArgs {
+                    summary_max_chars: Some("4000".into()),
+                    ..Default::default()
+                },
+            ),
+            // The connection after the call decides, so the same call cannot slip the setting in.
+            (
+                "auto_compact_at",
+                ThreadSetArgs {
+                    auto_compact_at: Some("100000".into()),
+                    connection: Some("agent".into()),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let refused = set(args).await.unwrap_err();
+            assert_eq!(refused.code, ErrorCode::InvalidArgument, "{field}");
+            assert!(refused.message.starts_with(field), "{}", refused.message);
+        }
+        // Another field on the same Thread is not refused.
+        let renamed = set(ThreadSetArgs {
+            title: Some("renamed".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .result;
+        assert_eq!(renamed["title"], "renamed");
+        // Moving to a direct model in the same call accepts them; they apply there and stay saved.
+        let moved = set(ThreadSetArgs {
+            connection: Some("model".into()),
+            model: Some("synthetic".into()),
+            auto_compact_at: Some("150000".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .result;
+        assert_eq!(moved["effective_auto_compact_at"], 150_000);
+        let details = get(false).await.unwrap().result;
+        assert!(details.get("agent_context").is_none());
+        assert_eq!(details["effective_auto_compact_at"], 150_000);
+        let back = set(ThreadSetArgs {
+            connection: Some("agent".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .result;
+        assert!(back.get("effective_auto_compact_at").is_none());
+        assert_eq!(
+            get(false).await.unwrap().result["auto_compact_at"],
+            150_000,
+            "the saved value stays for a direct model"
+        );
     }
 
     #[tokio::test]
