@@ -3490,8 +3490,6 @@ fn target(id: Option<&str>, caller: Option<&Origin>) -> Result<String> {
         })
 }
 
-/// A Thread output limit next to the same native key in the connection's
-/// `extra_body` would fail every request; refuse the change that creates it.
 /// Core's own summary settings do nothing for an agent, which keeps its own context (#745). A
 /// value that is accepted and has no effect misleads, so any of the three, even a clear, is
 /// refused when the connection in effect after this call is an agent. Other fields pass.
@@ -3528,6 +3526,8 @@ fn reject_summary_settings_for_agent(
     Ok(())
 }
 
+/// A Thread output limit next to the same native key in the connection's
+/// `extra_body` would fail every request; refuse the change that creates it.
 fn reject_output_limit_clash(
     config: &crate::config::Config,
     args: &ThreadSetArgs,
