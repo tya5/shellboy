@@ -963,6 +963,34 @@ async fn unreducible_explicit_overflow_recovers_without_any_resend() {
             .unwrap()
             .contains("no further automatic input reduction")
     );
+    // The activity shows the model's own message; the hint keeps this fact (#752).
+    assert!(
+        reason["hint"]
+            .as_str()
+            .unwrap()
+            .starts_with("No further automatic input reduction is available. "),
+        "{reason}"
+    );
+    // The activity reads the kind from the attempt the reason names (#752).
+    let thread = f
+        .control
+        .request(Request::new(
+            format!(
+                "{}:{}",
+                f.control.store.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            ),
+            Command::ThreadGet(ThreadGetArgs {
+                thread_id: Some(f.accepted.thread_id.clone()),
+                display: false,
+                include_execution: false,
+            }),
+        ))
+        .await;
+    let attempt = &thread.result.unwrap()["activity"]["current_attempt"];
+    assert_eq!(reason["details"]["attempt_id"], attempt["attempt_id"]);
+    assert_eq!(attempt["error_kind"], "model_context_limit");
+    assert_eq!(attempt["error_message"], "explicit capacity rejection");
     assert!(
         f.requests.try_recv().is_err(),
         "no outbound request is queued after terminal recovery"

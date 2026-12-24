@@ -824,7 +824,7 @@ async fn retry_projection_requires_current_failed_attempt_and_live_running_turn(
 }
 
 #[tokio::test]
-async fn exhausted_retry_recovery_stage_requires_exact_saved_model_and_counts() {
+async fn recovery_stage_requires_the_reason_to_name_this_attempt() {
     use serde_json::json;
     use shellboy::{
         model::ModelError,
@@ -836,83 +836,26 @@ async fn exhausted_retry_recovery_stage_requires_exact_saved_model_and_counts() 
         .unwrap();
     change(&db, "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','p','m','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','recovery_wait',2,'now'); INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='u'),'a','u',2,0,'p','m',0,'incomplete','{}','now');").await;
     let model = ModelError::new("provider", "rate limited; original provider message");
-    let suffix = " (automatic retries exhausted: 2/2)";
-    let message = format!("{model}{suffix}");
-    // Only the complete typed diagnostic, with current-generation incomplete
-    // ownership, is proof that the recovery failure came from this model.
-    for (metadata, reason, generation, state, known) in [
-        (
-            Some(json!({"retries":2,"limit":2})),
-            message.clone(),
-            2,
-            "incomplete",
-            true,
-        ),
-        (None, message.clone(), 2, "incomplete", false),
-        (
-            Some(json!({"retries":1,"limit":2})),
-            message.clone(),
-            2,
-            "incomplete",
-            false,
-        ),
-        (
-            Some(json!({"retries":2,"limit":1})),
-            message.clone(),
-            2,
-            "incomplete",
-            false,
-        ),
-        (
-            Some(json!({"retries":0,"limit":0})),
-            message.clone(),
-            2,
-            "incomplete",
-            false,
-        ),
-        (
-            Some(json!({"retries":6,"limit":6})),
-            message.clone(),
-            2,
-            "incomplete",
-            false,
-        ),
-        (
-            Some(json!({"retries":"2","limit":2})),
-            message.clone(),
-            2,
-            "incomplete",
-            false,
-        ),
-        (Some(json!(2)), message.clone(), 2, "incomplete", false),
-        (
-            Some(json!({"retries":2,"limit":2})),
-            format!("provider: forged reason{suffix}"),
-            2,
-            "incomplete",
-            false,
-        ),
-        (
-            Some(json!({"retries":2,"limit":2})),
-            message.clone(),
-            1,
-            "incomplete",
-            false,
-        ),
-        (
-            Some(json!({"retries":2,"limit":2})),
-            message.clone(),
-            2,
-            "failed",
-            false,
-        ),
+    let reason = format!("{model} (automatic retries exhausted: 2/2)");
+    // Only a reason that names this current-generation incomplete attempt is
+    // proof that the recovery failure came from its model error (#752).
+    for (named, generation, state, known) in [
+        (Some("a"), 2, "incomplete", true),
+        (None, 2, "incomplete", false),
+        (Some("other"), 2, "incomplete", false),
+        (Some("a"), 1, "incomplete", false),
+        (Some("a"), 2, "failed", false),
     ] {
-        let mut saved = json!({"error": &model});
-        if let Some(metadata) = metadata {
-            saved["automatic_retry_exhausted"] = metadata;
-        }
+        let saved =
+            json!({"error": &model, "automatic_retry_exhausted": {"retries": 2, "limit": 2}});
         let saved = saved.to_string();
-        let recovery = serde_json::to_string(&ApiError::new(ErrorCode::IoFailed, &reason)).unwrap();
+        let mut details = json!({"automatic_retries": 2, "retry_limit": 2});
+        if let Some(named) = named {
+            details["attempt_id"] = json!(named);
+        }
+        let recovery =
+            serde_json::to_string(&ApiError::new(ErrorCode::IoFailed, &reason).details(details))
+                .unwrap();
         let original = (recovery.clone(), saved.clone());
         db.call(move |db| {
             db.execute("UPDATE turn SET recovery_reason_json=?1", [recovery])?;
@@ -927,7 +870,7 @@ async fn exhausted_retry_recovery_stage_requires_exact_saved_model_and_counts() 
         let recovery = projection(&db).await.snapshot.recovery.unwrap();
         if known {
             assert_eq!(recovery.stage, "モデル要求");
-            assert_eq!(recovery.message, format!("{}{suffix}", model.message));
+            assert_eq!(recovery.message, model.message);
         } else {
             assert_eq!(recovery.stage, "処理（段階の記録なし）");
             assert_eq!(recovery.message, reason);

@@ -590,11 +590,14 @@ async fn drive_inner(
                     &failure.error,
                 );
                 if replacement_finished {
+                    // The reason is this attempt's own model error (#752).
+                    let mut details = json!(failure.error);
+                    details["attempt_id"] = json!(attempt);
                     recover_with_observation(
                         &control,
                         &snapshot,
                         ApiError::new(ErrorCode::IoFailed, failure.error.message.clone())
-                            .details(json!(failure.error)),
+                            .details(details),
                         Some(attempt),
                         None,
                         partial_attempts,

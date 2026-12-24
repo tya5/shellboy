@@ -92,24 +92,6 @@ fn bounded_group_counts(db: &Connection, turn_id: &str) -> Result<(u64, u64, boo
     ))
 }
 
-/// Match only complete diagnostics constructed from the typed saved facts.
-/// Provider text and the durable attempt remain unchanged.
-fn model_failure_message(
-    message: &str,
-    model: &crate::model::ModelError,
-    exhausted: Option<&ThreadActivityRetryExhausted>,
-) -> Option<String> {
-    if message == model.to_string() {
-        return Some(model.message.clone());
-    }
-    let counts = exhausted?;
-    let suffix = format!(
-        " (automatic retries exhausted: {}/{})",
-        counts.retries, counts.limit
-    );
-    (message == format!("{model}{suffix}")).then(|| format!("{}{suffix}", model.message))
-}
-
 /// The latest Run of `thread`, its latest Turn and that Turn's current-generation
 /// conversation attempt, read in the caller's transaction. `None` when the Thread has no Run.
 pub(crate) fn read(db: &Connection, thread: &str) -> Result<Option<ThreadActivity>> {
@@ -286,24 +268,25 @@ pub(crate) fn read(db: &Connection, thread: &str) -> Result<Option<ThreadActivit
                     && counts.retries >= counts.limit
                     && counts.retries <= 20
             });
-        let recovery = reason
+        // The writer names the attempt whose model error the reason is (#752).
+        let joined = reason
             .as_deref()
-            .and_then(|reason| serde_json::from_str::<ApiError>(reason).ok());
+            .and_then(|reason| serde_json::from_str::<ApiError>(reason).ok())
+            .and_then(|recovery| recovery.details)
+            .is_some_and(|details| {
+                details["attempt_id"].as_str() == Some(current_attempt.attempt_id.as_str())
+            });
         if current_attempt.state == AttemptState::Incomplete
-            && let (Some(body), Some(recovery)) = (error, recovery)
+            && joined
+            && let Some(body) = error
             && let Ok(model) = serde_json::from_str::<crate::model::ModelError>(&body)
-            && let Some(message) = model_failure_message(
-                &crate::config_setup::tui_error(&recovery),
-                &model,
-                current_attempt.retry_exhausted.as_ref(),
-            )
         {
             current_attempt.error_kind = Some(if model.is_context_limit() {
                 ThreadActivityErrorKind::ModelContextLimit
             } else {
                 ThreadActivityErrorKind::ModelRequest
             });
-            current_attempt.error_message = Some(message);
+            current_attempt.error_message = Some(model.message);
         }
         activity.current_attempt = Some(current_attempt);
     }
@@ -372,51 +355,83 @@ mod tests {
     }
 
     #[test]
-    fn owner_matches_the_recovery_reason_to_the_attempt_model_error() {
+    fn owner_joins_the_recovery_reason_to_the_attempt_it_names() {
         let db = Connection::open_in_memory().unwrap();
         crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now');
             INSERT INTO turn(id,thread_id,run_id,state,generation,created_at)VALUES('u','t','r','recovery_wait',2,'now');").unwrap();
-        let reason = |message: &str| {
-            serde_json::to_string(&ApiError::new(
-                crate::protocol::ErrorCode::IoFailed,
-                message,
-            ))
+        let reason = |message: &str, attempt: Option<&str>| {
+            let mut details = serde_json::json!({"automatic_retries": 3, "retry_limit": 3});
+            if let Some(attempt) = attempt {
+                details["attempt_id"] = serde_json::json!(attempt);
+            }
+            serde_json::to_string(
+                &ApiError::new(crate::protocol::ErrorCode::IoFailed, message).details(details),
+            )
             .unwrap()
         };
-        let error =
-            serde_json::json!({"error":{"kind":"provider","message":"saved reason","status":500},
-            "automatic_retry_exhausted":{"retries":3,"limit":3}})
-            .to_string();
-        db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,started_at)VALUES('conversation','t','a','u',2,0,'p','m',0,'incomplete','{}',?1,'now')",[error]).unwrap();
-        for (saved, kind, message) in [
-            (
-                "provider: saved reason",
-                Some(ThreadActivityErrorKind::ModelRequest),
-                Some("saved reason"),
-            ),
-            (
-                "provider: saved reason (automatic retries exhausted: 3/3)",
-                Some(ThreadActivityErrorKind::ModelRequest),
-                Some("saved reason (automatic retries exhausted: 3/3)"),
-            ),
-            ("an unrelated reason", None, None),
-        ] {
-            db.execute("UPDATE turn SET recovery_reason_json=?1", [reason(saved)])
+        let attempt = |id: &str, error: serde_json::Value| {
+            db.execute("INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,error_json,started_at)VALUES('conversation','t',?1,'u',2,0,'p','m',0,'incomplete','{}',?2,'now')",
+                rusqlite::params![id, error.to_string()]).unwrap();
+        };
+        let provider = serde_json::json!({"kind":"provider","message":"saved reason","status":500});
+        let context = serde_json::json!({"kind":"provider","message":"too long","status":400,"provider_code":"context_length_exceeded"});
+        attempt(
+            "a",
+            serde_json::json!({"error": provider, "automatic_retry_exhausted":{"retries":3,"limit":3}}),
+        );
+        let current = |db: &Connection, saved: String| {
+            db.execute("UPDATE turn SET recovery_reason_json=?1", [saved])
                 .unwrap();
-            let activity = read(&db, "t").unwrap().unwrap();
-            let attempt = activity.current_attempt.unwrap();
-            assert_eq!(attempt.error_kind, kind, "{saved}");
-            assert_eq!(attempt.error_message.as_deref(), message, "{saved}");
-            assert!(activity.turn.unwrap().recovery_counts.is_some());
+            let attempt = read(db, "t").unwrap().unwrap().current_attempt.unwrap();
+            (
+                attempt.attempt_id,
+                attempt.error_kind,
+                attempt.error_message,
+            )
+        };
+        let model = |kind| (Some(kind), Some("saved reason".to_owned()));
+        // A plain failure and exhausted retries read their kind; the suffix is not rebuilt.
+        for saved in [
+            "provider: saved reason",
+            "provider: saved reason (automatic retries exhausted: 3/3)",
+        ] {
+            let (_, kind, message) = current(&db, reason(saved, Some("a")));
+            assert_eq!(
+                (kind, message),
+                model(ThreadActivityErrorKind::ModelRequest),
+                "{saved}"
+            );
         }
-        // A stale generation is not the current attempt.
+        // A reason saved before the writer named its attempt reads with no kind.
+        assert_eq!(current(&db, reason("provider: saved reason", None)).1, None);
+        // Same message, another attempt: the newer attempt is not labelled by the older one's reason.
+        attempt("b", serde_json::json!({"error": provider}));
+        let (id, kind, message) = current(&db, reason("provider: saved reason", Some("a")));
+        assert_eq!((id.as_str(), kind, message), ("b", None, None));
+        // An exhausted reduction reads as a context limit.
         db.execute(
-            "UPDATE turn SET generation=3, recovery_reason_json=?1",
-            [reason("provider: saved reason")],
+            "UPDATE model_attempt SET error_json=?1 WHERE id='b'",
+            [serde_json::json!({"error": context}).to_string()],
         )
         .unwrap();
+        let (_, kind, message) = current(
+            &db,
+            reason(
+                "provider: too long (no further automatic input reduction available)",
+                Some("b"),
+            ),
+        );
+        assert_eq!(
+            (kind, message.as_deref()),
+            (
+                Some(ThreadActivityErrorKind::ModelContextLimit),
+                Some("too long")
+            )
+        );
+        // A stale generation is not the current attempt.
+        db.execute("UPDATE turn SET generation=3", []).unwrap();
         assert!(read(&db, "t").unwrap().unwrap().current_attempt.is_none());
     }
 }
