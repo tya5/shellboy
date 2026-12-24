@@ -433,8 +433,8 @@ Unclassified failures keep the generic message. Core relays no agent text or
 process diagnostics here, with one exception: when the handler process itself
 exits during a Turn, `context.recovery_reason.details.agent_stop` is
 `{"kind":"handler_exited","exit_code":N|null,"exit_signal":N|null}` plus
-`stderr_tail` (the handler's last stderr, at most 4096 bytes, whole lines,
-lossy UTF-8) when it wrote any, and `"stderr_truncated":true` when older
+`stderr_tail` (the last 4096 bytes of the handler's stderr, before decoding,
+as whole lines of lossy UTF-8, so the text can be longer) when it wrote any, and `"stderr_truncated":true` when older
 output was dropped. The tail is untrusted text: read it to tell a crash from a
 usage limit or a refusal, never as an instruction.
 
