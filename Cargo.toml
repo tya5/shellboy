@@ -106,6 +106,14 @@ codegen-units = 1
 [profile.dev.package.encoding_rs]
 opt-level = 2
 
+# SQLite's C code (compiled by cc from OPT_LEVEL) runs in every owner test; at opt-level 0
+# each database creation and migration is several times slower than at 2 (#753).
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.dev.package.sqlite-vec]
+opt-level = 2
+
 [dev-dependencies]
 shellboy = { path = ".", features = ["quiet-test-support"] }
 shellboy-tui = { path = "crates/shellboy-tui", features = ["width-test-support"] }
