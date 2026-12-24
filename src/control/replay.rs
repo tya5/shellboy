@@ -21,6 +21,7 @@ use std::{
 };
 
 mod admission;
+pub(crate) mod delegated;
 mod inspection;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
@@ -172,6 +173,10 @@ struct Frame {
     stamp: Stamp,
     items: Vec<Value>,
     group: Option<String>,
+    /// A delegated step or one of its result nodes: its tool items replay as
+    /// the fixed external tool pair, and a later result node of the group
+    /// follows this flag.
+    delegated: bool,
     #[cfg(test)]
     spill_result_item: bool,
     #[cfg(test)]
@@ -721,6 +726,7 @@ impl ReplayCache {
                     body.as_deref(),
                     context.epoch,
                     kept,
+                    delegated_group(&frames),
                     &self.ledger,
                 )?;
                 work.charge(frame.bytes)?;
@@ -927,15 +933,29 @@ impl From<FrameError> for StorageError {
         }
     }
 }
+/// Whether `group` belongs to a delegated step, read from the earlier selected
+/// frames. A result node carries only its `group_id`; the step that owns the
+/// group precedes it on the path, since one transaction appends both.
+fn delegated_group(frames: &[Arc<Frame>]) -> impl Fn(&str) -> bool + '_ {
+    |group| {
+        frames
+            .iter()
+            .rev()
+            .find(|frame| frame.group.as_deref() == Some(group))
+            .is_some_and(|frame| frame.delegated)
+    }
+}
 fn decode_frame(
     ordinal: usize,
     stamp: Stamp,
     body: Option<&str>,
     epoch: i64,
     kept: bool,
+    delegated_group: impl Fn(&str) -> bool,
     ledger: &Arc<Ledger>,
 ) -> Result<Frame, StorageError> {
-    decode_frame_checked(ordinal, stamp, body, epoch, kept, ledger).map_err(StorageError::from)
+    decode_frame_checked(ordinal, stamp, body, epoch, kept, delegated_group, ledger)
+        .map_err(StorageError::from)
 }
 fn decode_frame_checked(
     ordinal: usize,
@@ -943,13 +963,14 @@ fn decode_frame_checked(
     body: Option<&str>,
     epoch: i64,
     kept: bool,
+    delegated_group: impl Fn(&str) -> bool,
     ledger: &Arc<Ledger>,
 ) -> Result<Frame, FrameError> {
     #[cfg(test)]
     let mut proof = (true, false);
     let body = body.filter(|_| !crate::history::is_legacy_admission_node(&stamp.id, &stamp.kind));
-    let (group, mut items, spill_marker) = match body {
-        None => (None, Vec::new(), false),
+    let (group, mut items, spill_marker, delegated) = match body {
+        None => (None, Vec::new(), false, false),
         Some(body) => {
             let value: Value = serde_json::from_str(body)
                 .map_err(|error| StorageError::Schema(error.to_string()))?;
@@ -958,6 +979,16 @@ fn decode_frame_checked(
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             let spill = value.get("spill_version").is_some();
+            // The saved origin decides: the step's own marker (kept on a spill
+            // of its group), or for a result node the step that owns its group.
+            // Never the tool name.
+            let delegated = match stamp.kind.as_str() {
+                "assistant_response" | "spill" => {
+                    value.get("delegated_step").and_then(Value::as_bool) == Some(true)
+                }
+                "tool_result" => group.as_deref().is_some_and(&delegated_group),
+                _ => false,
+            };
             #[cfg(test)]
             {
                 proof = {
@@ -996,7 +1027,15 @@ fn decode_frame_checked(
             } else {
                 convert_source(value, epoch, kept, stamp.imported)
             };
-            if native_shell && let [item] = items.as_mut_slice() {
+            // A delegated result has the native result's shape: convert it
+            // first, never through the native shell projection; the spill
+            // pairing check then sees the converted call IDs.
+            if delegated {
+                items = items
+                    .into_iter()
+                    .map(|item| delegated::outbound(item, spill))
+                    .collect();
+            } else if native_shell && let [item] = items.as_mut_slice() {
                 shell_result::project(item);
             }
             (
@@ -1007,6 +1046,7 @@ fn decode_frame_checked(
                     items
                 },
                 spill,
+                delegated,
             )
         }
     };
@@ -1036,6 +1076,7 @@ fn decode_frame_checked(
         stamp,
         items,
         group,
+        delegated,
         #[cfg(test)]
         spill_result_item: proof.1,
         #[cfg(test)]
@@ -1121,7 +1162,15 @@ fn load_uncached_mode(
         };
         let kept = body.is_some() && crate::history::keeps_reasoning(db, thread, epoch, &stamp.id)?;
         let body = replay_body(db, &stamp, body, &AssemblyBudget(MAX_RESPONSE_BYTES))?;
-        match decode_frame_checked(frames.len(), stamp, body.as_deref(), epoch, kept, &ledger) {
+        match decode_frame_checked(
+            frames.len(),
+            stamp,
+            body.as_deref(),
+            epoch,
+            kept,
+            delegated_group(&frames),
+            &ledger,
+        ) {
             Ok(frame) => frames.push(Arc::new(frame)),
             Err(FrameError::Tool(_)) if inspect => decode_fault = true,
             Err(error) => return Err(error.into()),
@@ -1236,6 +1285,7 @@ mod tests {
                 },
                 items: vec![item],
                 group: group.map(str::to_owned),
+                delegated: false,
                 spill_result_item,
                 spill_projection_safe: true,
                 spill_marker: false,
@@ -1395,6 +1445,7 @@ mod tests {
                                 Some(&payload.to_string()),
                                 0,
                                 false,
+                                |_: &str| false,
                                 &ledger,
                             )
                             .unwrap(),
@@ -1445,6 +1496,7 @@ mod tests {
                         Some(&payload.to_string()),
                         0,
                         false,
+                        |_: &str| false,
                         &ledger,
                     )
                     .unwrap(),

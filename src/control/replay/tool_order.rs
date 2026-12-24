@@ -243,6 +243,7 @@ mod tests {
             },
             group: group.map(str::to_owned),
             items,
+            delegated: false,
             spill_result_item: false,
             spill_projection_safe: true,
             spill_marker: false,
