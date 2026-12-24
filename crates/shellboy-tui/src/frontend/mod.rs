@@ -755,7 +755,13 @@ where
             if spawn_read(&mut read_workers, &read_slots, &read_cancel, async move {
                 let owner = crate::selected_history::Owner::<H>::new(&data_dir, &instance);
                 let result = owner
-                    .call(Command::IndexStatus(Default::default()))
+                    // Only the pause is read, on every index mark: no inventory counts (#743).
+                    .call(Command::IndexStatus(
+                        shellboy_protocol::command_args::IndexStatusArgs {
+                            inventory: false,
+                            ..Default::default()
+                        },
+                    ))
                     .await
                     .map(|status: shellboy_protocol::index_reply::IndexStatus| status.pause_kind);
                 let _ = sender.send(BackgroundResult::IndexPause(result)).await;

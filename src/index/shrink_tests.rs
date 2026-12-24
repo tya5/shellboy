@@ -734,7 +734,7 @@ async fn unfinished_jobs_follow_the_switch_and_gc_waits_for_them() {
     assert_eq!(counter, oracle);
     let status = f.service.status(Default::default()).await.unwrap();
     let space = status.spaces.iter().find(|s| s.space_id == active).unwrap();
-    assert_eq!(space.vector_payload_bytes, 3 * 4);
+    assert_eq!(space.vector_payload_bytes, Some(3 * 4));
     assert!(space.int8_scale.is_some());
     f.db.shutdown().await.unwrap();
 }

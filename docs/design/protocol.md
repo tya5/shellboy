@@ -1360,7 +1360,7 @@ after any committed change to saved index state, including the profile pause
 (`index.status`). GC records `retention_changed` after a committed tombstone of a saved
 source, a raw-output deletion or a new raw retention generation, and a managed-file
 deletion (availability of saved data). Neither carries a value, and both ignore the
-Thread filter; readers reread `index.status` or the affected saved reads. Change
+Thread filter; readers reread `index.status` (with `inventory: false` when they need only the pause, #743: that read counts no jobs or chunks of the indexed history and leaves the inventory fields absent) or the affected saved reads. Change
 entries also cover owner work state: every owner notification that concerns one
 Thread (a pending receipt, a finished compaction queue, a running foreground shell)
 goes through `Control::changed`. A runtime receipt announces its reservation and its

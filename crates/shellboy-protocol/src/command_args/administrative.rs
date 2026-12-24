@@ -13,7 +13,7 @@ args!(IdResolveArgs {
     include_pending_duties: bool
 });
 args!(#[derive(Default)] IndexArgs { #[serde(default, skip_serializing_if = "Option::is_none")] dimensions: Option<usize>, #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "Vec::is_empty")] kinds: Vec<String> });
-args!(#[derive(Default)] IndexStatusArgs { #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "is_false")] #[schemars(description = "Also report `coverage_window`: one bounded window of per-source coverage for the selected scope.")] coverage: bool, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "`coverage_window.next_cursor` of the previous window; requires `coverage` and the same selection.")] coverage_cursor: Option<String> });
+args!(IndexStatusArgs { #[serde(default)] scope: Option<IndexScope>, #[serde(default)] space_id: Option<String>, #[serde(default)] thread_ids: Vec<String>, #[serde(default)] source_ids: Vec<String>, #[serde(default, skip_serializing_if = "is_false")] #[schemars(description = "Also report `coverage_window`: one bounded window of per-source coverage for the selected scope.")] coverage: bool, #[serde(default, skip_serializing_if = "Option::is_none")] #[schemars(description = "`coverage_window.next_cursor` of the previous window; requires `coverage` and the same selection.")] coverage_cursor: Option<String>, #[serde(default = "crate::wire_defaults::default_true", skip_serializing_if = "crate::wire_defaults::is_true")] #[schemars(description = "Default true. False leaves out the inventory counts (`done`, `spaces[].segments`, `spaces[].vector_payload_bytes`, `retained_vector_payload_bytes`, `shrink`), which grow with the indexed history; they are then absent, never 0.")] inventory: bool });
 args!(StorageArgs { #[serde(default)] category: Option<StorageCategory> });
 args!(StatusArgs { #[serde(default)] memory: bool, #[serde(default)] thread_id: Option<String>, #[serde(default)] run_id: Option<String>, #[serde(default)] since: Option<String>, #[serde(default, skip_serializing_if = "Option::is_none")] ended_after: Option<String>, #[serde(default)] state: Vec<String>, #[serde(default)] all: bool, #[serde(default = "list_limit")] limit: u32, #[serde(default)] cursor: Option<String> });
 // Receipt-free long-poll over the owner's in-memory change clock (#243).
@@ -138,7 +138,14 @@ impl From<IndexArgs> for IndexStatusArgs {
             source_ids: value.source_ids,
             coverage: false,
             coverage_cursor: None,
+            inventory: true,
         }
+    }
+}
+
+impl Default for IndexStatusArgs {
+    fn default() -> Self {
+        IndexArgs::default().into()
     }
 }
 

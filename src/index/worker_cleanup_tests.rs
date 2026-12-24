@@ -93,7 +93,10 @@ async fn old_integer_reset_migrates_before_real_workers_and_exhausted_failures_t
         f.proxy.push(Reply::Error(503, "server_error"));
     }
     let (workers, status) = run_until_pause_is_drained(&f).await;
-    assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
+    assert_eq!(
+        (status.done, status.failed, status.pending),
+        (Some(1), 0, 0)
+    );
     assert!(status.reason.unwrap().contains("server_error"));
     workers.shutdown().await;
     assert_eq!(
@@ -140,7 +143,10 @@ async fn malformed_current_counter_preserves_provider_failure_and_pauses_real_wo
     }
     f.proxy.push(Reply::Error(400, "unknown_failure"));
     let (workers, status) = run_until_pause_is_drained(&f).await;
-    assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
+    assert_eq!(
+        (status.done, status.failed, status.pending),
+        (Some(1), 0, 0)
+    );
     let reason = status.reason.unwrap();
     assert!(reason.contains("index_failure_adoption"), "{reason}");
     assert!(reason.contains("unknown_failure"), "{reason}");
@@ -176,12 +182,18 @@ async fn malformed_current_counter_preserves_provider_failure_and_pauses_real_wo
     f.drain().await;
     let status = f.service.status(args().into()).await.unwrap();
     assert!(!status.paused);
-    assert_eq!((status.done, status.failed, status.pending), (1, 0, 0));
+    assert_eq!(
+        (status.done, status.failed, status.pending),
+        (Some(1), 0, 0)
+    );
     let mut gap = args();
     gap.source_ids = vec!["pending-0".into(), "pending-1".into()];
     f.service.backfill(gap).await.unwrap();
     f.drain().await;
     let status = f.service.status(args().into()).await.unwrap();
-    assert_eq!((status.done, status.failed, status.pending), (3, 0, 0));
+    assert_eq!(
+        (status.done, status.failed, status.pending),
+        (Some(3), 0, 0)
+    );
     f.close().await;
 }
