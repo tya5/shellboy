@@ -528,6 +528,13 @@ Core if you want to validate the file, then use `config get` to confirm the owne
   handler. If no capabilities are published or the handler declares no IDs, the list is empty.
   A later handshake that reports a launch or protocol failure, or a handler replacement, can
   clear previously published capabilities.
+- Switching a Thread between an agent and a model connection keeps its History; nothing is summarized
+  at the switch. The first model request after a long agent period sends the whole History. If the
+  model refuses it as too long, Shellboy omits older parts without a model request (`/restore` brings
+  them back), or the Turn stops for recovery and `/compact-max` does the same by hand. If you prefer
+  a summary, summarize ranges before the first request with `shellboy compact --summary --from FIRST
+  --to LAST --thread THREAD` (one model request per range). Back on the agent, it reads the History,
+  including any summary, with `shellboy history window`.
 
 See [the CLI reference](cli-reference.md#stored-keys-and-connection-test-3-commands) for diagnostic
 outcomes and [the handler relay](cli-reference.md#handler-stdio-relay) if you maintain a handler.
