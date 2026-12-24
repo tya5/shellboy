@@ -471,20 +471,10 @@ impl Compactor {
         let dispatched = match dispatched {
             Ok(result) => result,
             Err(error) => {
-                let cause = discard::cause(&error);
-                let stored_value = if cause.deterministic() {
-                    Some(identity.0.clone())
-                } else if matches!(
-                    cause,
-                    discard::Outcome::Failed {
-                        reason: discard::FailureReason::ProviderError,
-                        origin: discard::FailureOrigin::ProviderResponse,
-                        ..
-                    }
-                ) {
-                    provider_identity.clone()
-                } else {
-                    None
+                let stored_value = match discard::cause(&error).failure_memory() {
+                    discard::FailureMemory::Identity => Some(identity.0.clone()),
+                    discard::FailureMemory::Provider => provider_identity.clone(),
+                    discard::FailureMemory::None => None,
                 };
                 if let Some(value) = stored_value {
                     let thread = snapshot.thread.clone();
@@ -781,93 +771,19 @@ impl Compactor {
                             "Compaction cancelled; original path retained",
                         ));
                     }
-                    let actual_status = failure.facts.status;
-                    let veto_halving = matches!(actual_status, Some(401 | 403 | 404 | 429))
-                        || failure.error.usage_limit.is_some();
-                    let context_refusal = failure.error.is_context_limit() && !veto_halving;
-                    let complete_http_refusal = failure.facts.http_error_complete
-                        && failure.error.kind == "provider"
-                        && failure.error.status == actual_status
-                        && matches!(actual_status, Some(400 | 413 | 422));
-                    let trusted_stream_refusal = failure.facts.terminal_received
-                        && actual_status.is_some_and(|status| (200..=299).contains(&status))
-                        && failure.error.kind == "provider"
-                        && failure
-                            .error
-                            .stream_provider_status
-                            .is_some_and(|witness| matches!(witness.value, 400 | 413 | 422));
-                    let input_refusal =
-                        !veto_halving && (complete_http_refusal || trusted_stream_refusal);
-                    let shrink = context_refusal || input_refusal;
-                    if !shrink {
-                        // Keep the provider's reason: the user needs it to act
-                        // (credentials, quota, a rejected request).
-                        let cause = discard::model_cause(&failure.error, failure.facts.status);
-                        return Err(discard::attach(
-                            invalid(&format!(
-                                "Summary request failed; original path retained: {}",
-                                failure.error.message
-                            ))
-                            .details(json!({
-                                "provider_status": failure.error.status,
-                                "provider_code": failure.error.provider_code,
-                            })),
-                            cause,
-                        ));
+                    let failed = failed_summary(
+                        &failure.error,
+                        &failure.facts,
+                        trial.selected.len(),
+                        input.source_count(trial.selected.clone()),
+                    );
+                    if failed.shrink
+                        && let Next::RetryPrefix(_) =
+                            trial.finish_input(input, Err(&failure.error), true, &eligible)
+                    {
+                        continue;
                     }
-                    match trial.finish_input(input, Err(&failure.error), shrink, &eligible) {
-                        Next::RetryPrefix(_) => continue,
-                        Next::Done | Next::Failed => {
-                            if context_refusal {
-                                let groups = trial.selected.end - trial.selected.start;
-                                let nodes = input.source_count(trial.selected.clone());
-                                return Err(discard::attach(
-                                    invalid(
-                                        "Summary context refusal at final eligible prefix; original path retained",
-                                    ),
-                                    discard::Outcome::Failed {
-                                        reason: discard::FailureReason::ContextLimitTerminal,
-                                        origin: discard::FailureOrigin::ProviderResponse,
-                                        http_status: actual_status
-                                            .filter(|s| (100..=599).contains(s)),
-                                        provider_status: None,
-                                        provider_status_source: None,
-                                        final_group_count: Some(groups as u64).filter(|n| *n > 0),
-                                        final_source_nodes: Some(nodes).filter(|n| *n > 0),
-                                    },
-                                ));
-                            }
-                            if input_refusal && trial.selected.len() == 1 {
-                                let nodes = input.source_count(trial.selected.clone());
-                                return Err(discard::attach(
-                                    invalid(
-                                        "Summary input refused at minimum eligible group; original path retained",
-                                    ),
-                                    discard::Outcome::Failed {
-                                        reason: discard::FailureReason::RejectedAtMinimum,
-                                        origin: discard::FailureOrigin::ProviderResponse,
-                                        http_status: actual_status
-                                            .filter(|s| (100..=599).contains(s)),
-                                        provider_status: failure
-                                            .error
-                                            .stream_provider_status
-                                            .map(|witness| witness.value),
-                                        provider_status_source: failure
-                                            .error
-                                            .stream_provider_status
-                                            .map(|witness| witness.source),
-                                        final_group_count: Some(1),
-                                        final_source_nodes: Some(nodes).filter(|n| *n > 0),
-                                    },
-                                ));
-                            }
-                            let cause = discard::model_cause(&failure.error, actual_status);
-                            return Err(discard::attach(
-                                invalid("Summary request failed; original path retained"),
-                                cause,
-                            ));
-                        }
-                    }
+                    return Err(failed.into_error(&failure.error));
                 }
             };
             if is_typed_refusal(&response.output) {
@@ -897,6 +813,99 @@ impl Compactor {
                 size,
             });
         }
+    }
+}
+
+/// What one failed summary request means, decided from the response alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FailedSummary {
+    /// A smaller prefix may succeed; the trial decides whether one is left.
+    shrink: bool,
+    /// The recorded cause when no smaller prefix is sent.
+    cause: discard::Outcome,
+}
+impl FailedSummary {
+    fn into_error(self, error: &model::ModelError) -> ApiError {
+        if !self.shrink {
+            // Keep the provider's reason: the user needs it to act
+            // (credentials, quota, a rejected request).
+            return discard::attach(
+                invalid(&format!(
+                    "Summary request failed; original path retained: {}",
+                    error.message
+                ))
+                .details(json!({
+                    "provider_status": error.status,
+                    "provider_code": error.provider_code,
+                })),
+                self.cause,
+            );
+        }
+        let message = match self.cause {
+            discard::Outcome::Failed {
+                reason: discard::FailureReason::ContextLimitTerminal,
+                ..
+            } => "Summary context refusal at final eligible prefix; original path retained",
+            discard::Outcome::Failed {
+                reason: discard::FailureReason::RejectedAtMinimum,
+                ..
+            } => "Summary input refused at minimum eligible group; original path retained",
+            _ => "Summary request failed; original path retained",
+        };
+        discard::attach(invalid(message), self.cause)
+    }
+}
+
+/// `groups` and `nodes` describe the prefix the failed request carried.
+fn failed_summary(
+    error: &model::ModelError,
+    facts: &model::http::ResponseFacts,
+    groups: usize,
+    nodes: u64,
+) -> FailedSummary {
+    let actual_status = facts.status;
+    let veto_halving =
+        matches!(actual_status, Some(401 | 403 | 404 | 429)) || error.usage_limit.is_some();
+    let context_refusal = error.is_context_limit() && !veto_halving;
+    let complete_http_refusal = facts.http_error_complete
+        && error.kind == "provider"
+        && error.status == actual_status
+        && matches!(actual_status, Some(400 | 413 | 422));
+    let trusted_stream_refusal = facts.terminal_received
+        && actual_status.is_some_and(|status| (200..=299).contains(&status))
+        && error.kind == "provider"
+        && error
+            .stream_provider_status
+            .is_some_and(|witness| matches!(witness.value, 400 | 413 | 422));
+    let input_refusal = !veto_halving && (complete_http_refusal || trusted_stream_refusal);
+    let http_status = actual_status.filter(|s| (100..=599).contains(s));
+    let nodes = Some(nodes).filter(|n| *n > 0);
+    let cause = if context_refusal {
+        discard::Outcome::Failed {
+            reason: discard::FailureReason::ContextLimitTerminal,
+            origin: discard::FailureOrigin::ProviderResponse,
+            http_status,
+            provider_status: None,
+            provider_status_source: None,
+            final_group_count: Some(groups as u64).filter(|n| *n > 0),
+            final_source_nodes: nodes,
+        }
+    } else if input_refusal && groups == 1 {
+        discard::Outcome::Failed {
+            reason: discard::FailureReason::RejectedAtMinimum,
+            origin: discard::FailureOrigin::ProviderResponse,
+            http_status,
+            provider_status: error.stream_provider_status.map(|witness| witness.value),
+            provider_status_source: error.stream_provider_status.map(|witness| witness.source),
+            final_group_count: Some(1),
+            final_source_nodes: nodes,
+        }
+    } else {
+        discard::model_cause(error, actual_status)
+    };
+    FailedSummary {
+        shrink: context_refusal || input_refusal,
+        cause,
     }
 }
 
@@ -1539,6 +1548,313 @@ mod tests {
                     "transient failure must not select a shorter prefix"
                 )),
                 Next::Failed
+            );
+        }
+    }
+
+    /// Each case is one response the summary owner fixture sends; the case name
+    /// is the former owner case. A refusal a smaller input can fix halves to one
+    /// group; anything else stops on its first answer, with the retry rule below.
+    #[test]
+    fn a_failed_summary_has_one_meaning_cause_memory_and_retry_rule() {
+        use crate::model::StreamProviderStatusSource::StreamErrorCode;
+        use crate::model::http::{AttemptFailure, ResponseFacts};
+        use crate::model::request_path::{AttemptKind, RetryBudget};
+        use crate::model::retry_class::RetryPolicy;
+        use discard::{FailureMemory as M, FailureOrigin as O, FailureReason as R};
+        let http = |status: u16, complete: bool, body: Value| {
+            let facts = ResponseFacts {
+                status: Some(status),
+                http_error_complete: complete,
+                ..Default::default()
+            };
+            (model::ModelError::provider(Some(status), &body), facts)
+        };
+        let error_body =
+            |code: &str| json!({"error":{"message":"SECRET_PROVIDER_MESSAGE","code":code}});
+        let sse = |api: crate::config::Api, raw: &str| {
+            let mut stream = model::dialect::Stream::new(api);
+            let pushed = stream.push(raw.as_bytes());
+            let facts = ResponseFacts {
+                status: Some(200),
+                terminal_received: stream.is_terminal(),
+                ..Default::default()
+            };
+            let error = pushed
+                .err()
+                .unwrap_or_else(|| stream.finish(false).unwrap_err());
+            (error, facts)
+        };
+        use crate::config::Api::{ChatCompletions as Chat, Responses};
+        let untyped = |code: u16| {
+            format!(
+                "data: {{\"error\":{{\"code\":\"{code}\",\"message\":\"SECRET_PROVIDER_MESSAGE\"}}}}\n\n"
+            )
+        };
+        let responses_eof = "data: {\"type\":\"response.created\",\"response\":{\"id\":\"eof\",\"status\":\"in_progress\"}}\n\n";
+        let chat_eof = "data: {\"id\":\"eof\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":null}]}\n\n";
+        let quota = {
+            let (delay, fact) =
+                model::usage_limit::parse_retry_after("3600", chrono::Utc::now()).unwrap();
+            let mut error = model::usage_limit::error(fact.expect("a long Retry-After is a quota"));
+            error.status = Some(429);
+            let facts = ResponseFacts {
+                status: Some(429),
+                retry_after: Some(delay),
+                retry_after_present: true,
+                ..Default::default()
+            };
+            (error, facts)
+        };
+        let truncated = (
+            {
+                let mut error = model::ModelError::new("http", "{\"error\":{\"message\":\"SECRET");
+                error.status = Some(413);
+                error
+            },
+            ResponseFacts {
+                status: Some(413),
+                ..Default::default()
+            },
+        );
+        let protocol = (
+            model::ModelResponse::completed(
+                json!({"status":"completed","output":"SECRET_PROVIDER_MESSAGE"}),
+                false,
+            )
+            .unwrap_err(),
+            ResponseFacts {
+                status: Some(200),
+                terminal_received: true,
+                ..Default::default()
+            },
+        );
+        let failed = |reason, origin, http_status, provider_status: Option<u16>, minimum: bool| {
+            discard::Outcome::Failed {
+                reason,
+                origin,
+                http_status,
+                provider_status,
+                provider_status_source: provider_status.map(|_| StreamErrorCode),
+                final_group_count: minimum.then_some(1),
+                final_source_nodes: minimum.then_some(1),
+            }
+        };
+        let provider = |status| {
+            failed(
+                R::ProviderError,
+                O::ProviderResponse,
+                Some(status),
+                None,
+                false,
+            )
+        };
+        let unclassified = failed(R::Unclassified, O::Protocol, None, None, false);
+        // (case, response, shrink, cause on one group, memory, retried while budget remains)
+        let cases = [
+            (
+                "provider",
+                http(401, true, error_body("SECRET_PROVIDER_CODE")),
+                false,
+                provider(401),
+                M::Provider,
+                false,
+            ),
+            (
+                "provider429",
+                http(429, true, error_body("SECRET_PROVIDER_CODE")),
+                false,
+                provider(429),
+                M::Provider,
+                true,
+            ),
+            (
+                "provider500",
+                http(500, true, error_body("SECRET_PROVIDER_CODE")),
+                false,
+                provider(500),
+                M::Provider,
+                true,
+            ),
+            (
+                "context",
+                http(400, true, error_body("context_length_exceeded")),
+                true,
+                failed(
+                    R::ContextLimitTerminal,
+                    O::ProviderResponse,
+                    Some(400),
+                    None,
+                    true,
+                ),
+                M::Identity,
+                false,
+            ),
+            (
+                "s2_minimum_http400_body500",
+                http(400, true, error_body("500")),
+                true,
+                failed(
+                    R::RejectedAtMinimum,
+                    O::ProviderResponse,
+                    Some(400),
+                    None,
+                    true,
+                ),
+                M::Identity,
+                false,
+            ),
+            (
+                "s2_http500_body400",
+                http(500, true, error_body("400")),
+                false,
+                provider(500),
+                M::Provider,
+                true,
+            ),
+            (
+                "s2_veto_401_context",
+                http(401, true, error_body("context_length_exceeded")),
+                false,
+                provider(401),
+                M::Provider,
+                false,
+            ),
+            (
+                "s2_veto_429_context",
+                http(429, true, error_body("context_length_exceeded")),
+                false,
+                provider(429),
+                M::Provider,
+                false,
+            ),
+            (
+                "s2_incomplete_http400",
+                http(400, false, error_body("invalid_request_error")),
+                false,
+                provider(400),
+                M::Provider,
+                false,
+            ),
+            (
+                "s2_truncated_http413",
+                truncated,
+                false,
+                failed(R::Unclassified, O::Internal, None, None, false),
+                M::None,
+                false,
+            ),
+            (
+                "s2_retry_after_429",
+                quota,
+                false,
+                provider(429),
+                M::Provider,
+                false,
+            ),
+            ("protocol", protocol, false, unclassified, M::None, false),
+            (
+                "sse_terminal_responses",
+                sse(Responses, &untyped(400)),
+                true,
+                failed(
+                    R::RejectedAtMinimum,
+                    O::ProviderResponse,
+                    Some(200),
+                    Some(400),
+                    true,
+                ),
+                M::Identity,
+                false,
+            ),
+            (
+                "sse_terminal_chat",
+                sse(Chat, &untyped(400)),
+                true,
+                failed(
+                    R::RejectedAtMinimum,
+                    O::ProviderResponse,
+                    Some(200),
+                    Some(400),
+                    true,
+                ),
+                M::Identity,
+                false,
+            ),
+            (
+                "sse_terminal_429_responses",
+                sse(Responses, &untyped(429)),
+                false,
+                failed(
+                    R::ProviderError,
+                    O::ProviderResponse,
+                    Some(200),
+                    Some(429),
+                    false,
+                ),
+                M::Provider,
+                false,
+            ),
+            (
+                "sse_eof_responses",
+                sse(Responses, responses_eof),
+                false,
+                unclassified,
+                M::None,
+                true,
+            ),
+            (
+                "sse_eof_chat",
+                sse(Chat, chat_eof),
+                false,
+                unclassified,
+                M::None,
+                true,
+            ),
+        ];
+        let snapshot = fixture(&[40, 40]);
+        let connection = |response_max_retries| crate::config::Connection {
+            response_max_retries,
+            ..Default::default()
+        };
+        for (case, (error, facts), shrink, cause, memory, retried) in cases {
+            let decided = failed_summary(&error, &facts, 1, 1);
+            assert_eq!(decided, FailedSummary { shrink, cause }, "{case}");
+            assert_eq!(cause.failure_memory(), memory, "{case}");
+            // A refusal halves the whole range first; every other failure stops.
+            assert_eq!(
+                failed_summary(&error, &facts, 2, 2).shrink,
+                shrink,
+                "{case}"
+            );
+            assert_eq!(
+                transition(&snapshot, 0..2, Err(&error), shrink, |_| true),
+                if shrink {
+                    Next::RetryPrefix(0..1)
+                } else {
+                    Next::Failed
+                },
+                "{case}"
+            );
+            let failure = AttemptFailure {
+                facts,
+                ..AttemptFailure::from(error)
+            };
+            let budget = RetryBudget::default();
+            let (policy, delay) = budget.decision(AttemptKind::Summary, &connection(2), &failure);
+            assert_eq!(
+                matches!(policy, RetryPolicy::Retry { .. }),
+                retried,
+                "{case}"
+            );
+            assert_eq!(delay.is_some(), retried, "{case}");
+            // A zero retry budget posts once (the former `_r0_` and 429/500 cases).
+            assert_eq!(
+                budget
+                    .decision(AttemptKind::Summary, &connection(0), &failure)
+                    .1,
+                None,
+                "{case}"
             );
         }
     }

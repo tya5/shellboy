@@ -172,6 +172,13 @@ pub enum FailureOrigin {
     Cancellation,
     Internal,
 }
+/// The same captured sources (`Identity`) or the provider scope (`Provider`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FailureMemory {
+    None,
+    Identity,
+    Provider,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Outcome {
@@ -211,6 +218,23 @@ impl Outcome {
                 ..
             }
         )
+    }
+    /// Which failure-memory slot a failed summary with this cause writes.
+    pub(super) fn failure_memory(self) -> FailureMemory {
+        if self.deterministic() {
+            FailureMemory::Identity
+        } else if matches!(
+            self,
+            Self::Failed {
+                reason: FailureReason::ProviderError,
+                origin: FailureOrigin::ProviderResponse,
+                ..
+            }
+        ) {
+            FailureMemory::Provider
+        } else {
+            FailureMemory::None
+        }
     }
     fn valid(self) -> bool {
         const SAFE: u64 = (1u64 << 53) - 1;

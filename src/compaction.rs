@@ -992,7 +992,7 @@ impl Compactor {
             };
             let failure_write=dispatched.as_ref().err().and_then(|error|{
                 let cause=discard::cause(error);let setup=failure_setup.as_ref().ok()?;
-                let value=if cause.deterministic(){Some(setup.identity.clone())}else if matches!(cause,discard::Outcome::Failed{reason:discard::FailureReason::ProviderError,origin:discard::FailureOrigin::ProviderResponse,..}){setup.provider.clone()}else{None};
+                let value=match cause.failure_memory(){discard::FailureMemory::Identity=>Some(setup.identity.clone()),discard::FailureMemory::Provider=>setup.provider.clone(),discard::FailureMemory::None=>None};
                 value.map(|value|GcFailureMemory{key:setup.key.clone(),observed:setup.observed.clone(),value})
             });
             let usage=ledger.usage().clone();
