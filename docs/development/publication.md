@@ -94,14 +94,16 @@ user's explicit approval.
 
 ## Third-party notices (#557)
 
-Core release archives include `THIRD-PARTY-NOTICES.html` alongside `LICENSE`.
-The release workflow generates it once from the exact release checkout and
+Core release archives include `THIRD-PARTY-NOTICES.html` and
+`THIRD-PARTY-PACKAGES.csv` alongside `LICENSE`.
+The release workflow generates both once from the exact release checkout and
 packages those same bytes for macOS arm64, Windows x64, and Linux x64. The
-archive smoke step verifies the extracted file against the generated artifact.
+archive smoke step verifies the extracted files against the generated artifact.
 The normal CI quality job also runs the generator against the locked graph;
 there is no checked-in report to go stale.
 
-`sh scripts/generate-third-party-notices.sh OUTPUT.html` uses cargo-about
+`sh scripts/generate-third-party-notices.sh OUTPUT.html` (the list is written
+beside it) uses cargo-about
 0.9.3 with its own locked build, outside Core's runtime dependencies. A small
 patch to the checksum-pinned tool records each package's complete SPDX
 requirement and source path before identical texts are grouped. It
@@ -120,6 +122,24 @@ MIT terms and discloses the missing copyright notice without naming a holder.
 All other fallbacks require a reviewed source for that crate version, either
 from the locked crate or a checked-in copy from a pinned upstream revision.
 The combined AWS-LC notice is always included for the locked AWS-LC package.
+
+What is covered (#751): the dependency graph of the release targets, including
+build-only crates and proc-macro crates and everything under them; only dev
+dependencies are left out. A notice may therefore name a build tool that is not
+in the binary. That is deliberate: a graph cannot show what a build script
+writes into the output, and a notice that names one tool too many is correct
+while one that misses a shipped part is not.
+
+The notice opens with a table of license kind and package count, then holds one
+section per license kind. Each distinct license text, copyright line included, is
+printed whole under the packages that use it; nothing is split or shortened.
+`THIRD-PARTY-PACKAGES.csv` is written beside the notice from the same sections:
+`package,version,license,copyright,parts`, UTF-8, RFC 4180 with CRLF, one row per
+package and version, `parts` is `Core`. The shape and the copyright rule
+(`scripts/notice_packages.py`) are the ones of Studio's list, which merges the
+lists of Studio, Core and Services. A package without a text, a package missing
+from either file, or a list that differs from the notice stops the generator;
+both files are replaced only after both were built and compared.
 
 ## Historical v0.3.0 preparation (#62, superseded)
 
