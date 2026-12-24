@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-pub const CLI_CONTRACT_VERSION: u32 = 1;
+pub const CLI_CONTRACT_VERSION: u32 = 2;
 
 pub const MAX_STDIN_TEXT_BYTES: usize = wire::MAX_FRAME_BYTES;
 

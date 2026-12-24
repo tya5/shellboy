@@ -235,8 +235,10 @@ pub struct ReportedSelection {
 pub enum AgentFailureReason {
     NotSignedIn,
     /// The agent's live session did not offer the selected value (#734, #739). `accepted`
-    /// is what that session offered for `field`, as it reported it; empty means the
-    /// session gave no list, never "nothing is accepted".
+    /// is what that session offered for `field`, as it reported it. Empty means only that
+    /// this form carries no list: the handler's report had none, or this is an attempt-end
+    /// event or the Thread's execution image, which never carry it; `turn get` and
+    /// `run get` hold the complete list. It never means "nothing is accepted".
     SelectionRefused {
         field: SelectionField,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
