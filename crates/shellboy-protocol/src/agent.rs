@@ -152,6 +152,10 @@ pub struct FinishArgs {
     pub usage: Option<AttemptUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_selection: Option<ReportedSelection>,
+    /// The agent's latest context occupancy, from its own `usage_update` (#745). Absent
+    /// when the agent reported none; Core keeps the previous pair then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<ContextOccupancy>,
     /// The agent still has background work that can start a cycle of its own
     /// after this Turn (#713). Core keeps the Run live while this is true.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -212,6 +216,16 @@ impl AgentOption {
 pub enum SelectionField {
     Model,
     Effort,
+}
+
+/// The agent's own context occupancy (#745): ACP `usage_update`'s `used` and `size`, in
+/// tokens as the agent reported them. Core stores the latest pair with the native session
+/// it belongs to; it is not billed usage and Core never estimates it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ContextOccupancy {
+    pub used: u64,
+    pub size: u64,
 }
 
 /// Last values reported by the agent for this attempt, not the requested values.

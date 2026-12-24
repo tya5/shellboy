@@ -959,6 +959,7 @@ impl Control {
                         args.usage,
                         args.failure_reason,
                         args.reported_selection,
+                        args.context,
                     ),
                     args.background_pending,
                 )

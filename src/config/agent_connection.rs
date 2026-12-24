@@ -1,6 +1,7 @@
 //! Only the agent discriminator and handler argv belong to Core.
 use super::*;
 use serde::{Deserializer, Serializer};
+use shellboy_protocol::agent::ContextOccupancy;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +53,10 @@ impl AgentConnection {
 pub(crate) struct AgentSession {
     definition: String,
     session: String,
+    /// The agent's latest context occupancy for this very session (#745). A new session is a
+    /// new envelope, so it starts without one. An older binary ignores the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<ContextOccupancy>,
 }
 
 impl AgentSession {
@@ -60,11 +65,45 @@ impl AgentSession {
         Self {
             definition,
             session,
+            context: None,
         }
     }
 
     pub(crate) fn encode(&self) -> String {
         serde_json::to_string(self).expect("session envelope serializes")
+    }
+
+    /// The envelope with `context`, when `raw` is the envelope of exactly this session under
+    /// this definition; `None` when it is another session's or a stale definition's (nothing
+    /// to write) or when the pair is already stored.
+    pub(crate) fn with_context(
+        raw: &str,
+        session: &str,
+        definition: &AgentConnection,
+        connection: &str,
+        context: ContextOccupancy,
+    ) -> Option<String> {
+        let mut saved: Self = serde_json::from_str(raw).ok()?;
+        if saved.session != session
+            || saved.definition != definition.definition_digest(connection)
+            || saved.context == Some(context)
+        {
+            return None;
+        }
+        saved.context = Some(context);
+        Some(saved.encode())
+    }
+
+    /// The stored pair of the session this Thread's current definition still owns.
+    pub(crate) fn context(
+        raw: &str,
+        connection: &str,
+        config: &AgentConnection,
+    ) -> Option<ContextOccupancy> {
+        let saved: Self = serde_json::from_str(raw).ok()?;
+        (saved.definition == config.definition_digest(connection))
+            .then_some(saved.context)
+            .flatten()
     }
 
     pub(crate) fn recover(raw: &str, connection: &str, config: &AgentConnection) -> Option<String> {

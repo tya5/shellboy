@@ -466,6 +466,56 @@ pub(super) async fn append_agent_session(
     Ok(saved)
 }
 
+/// Stores the agent's context occupancy with the native session it was reported for (#745):
+/// the write happens only while the Thread's envelope still holds this Turn's session under
+/// the Turn's definition, so a session that was reset or replaced meanwhile keeps no pair of
+/// an older Turn. One compare-and-set on the raw envelope; no new column or event.
+pub(super) async fn save_agent_context(
+    control: &Control,
+    current: &Snapshot,
+    connection: &str,
+    definition: &crate::config::AgentConnection,
+    session: &str,
+    context: shellboy_protocol::agent::ContextOccupancy,
+) -> Result<(), ApiError> {
+    let thread = current.thread.clone();
+    let connection = connection.to_owned();
+    let definition = definition.clone();
+    let session = session.to_owned();
+    control
+        .store
+        .database
+        .call(move |db| {
+            let tx = db.transaction()?;
+            let raw: Option<String> = tx
+                .query_row(
+                    "SELECT backend_session FROM thread WHERE id=?1 AND deleted_at IS NULL",
+                    [&thread],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            let Some(raw) = raw else { return Ok(()) };
+            let Some(updated) = crate::config::AgentSession::with_context(
+                &raw,
+                &session,
+                &definition,
+                &connection,
+                context,
+            ) else {
+                return Ok(());
+            };
+            tx.execute(
+                "UPDATE thread SET backend_session=?3 WHERE id=?1 AND backend_session IS ?2",
+                params![thread, raw, updated],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .map_err(storage_error)
+}
+
 pub(super) async fn finish_delegated_steps(
     control: &Control,
     current: &Snapshot,

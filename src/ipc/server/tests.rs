@@ -1014,6 +1014,7 @@ fn handler_commands(token: &str) -> Vec<Command> {
             failure_reason: None,
             usage: None,
             reported_selection: None,
+            context: None,
             background_pending: false,
         }),
     ]

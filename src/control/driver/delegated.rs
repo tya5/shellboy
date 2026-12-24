@@ -2,8 +2,8 @@
 use super::*;
 use crate::model::http::AgentGeneration;
 use shellboy_protocol::agent::{
-    AgentFailureReason, AgentStopReason, AttemptUsage, Outcome, PolicyDecision, ReportedSelection,
-    SessionUpdate, Update,
+    AgentFailureReason, AgentStopReason, AttemptUsage, ContextOccupancy, Outcome, PolicyDecision,
+    ReportedSelection, SessionUpdate, Update,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -47,6 +47,7 @@ pub(in crate::control) enum TurnCall {
         Option<AttemptUsage>,
         Option<AgentFailureReason>,
         Option<ReportedSelection>,
+        Option<ContextOccupancy>,
     ),
 }
 
@@ -70,9 +71,9 @@ pub(in crate::control) struct Terminal {
 impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
-            TurnCall::Finish(operation, outcome, usage, reason, selection)
+            TurnCall::Finish(operation, outcome, usage, reason, selection, context)
                 if self.finish
-                    == finish_digest(&operation, outcome, usage, &reason, &selection) =>
+                    == finish_digest(&operation, outcome, usage, &reason, &selection, context) =>
             {
                 Ok(self.result.clone())
             }
@@ -106,8 +107,9 @@ fn finish_digest(
     usage: Option<AttemptUsage>,
     reason: &Option<AgentFailureReason>,
     selection: &Option<ReportedSelection>,
+    context: Option<ContextOccupancy>,
 ) -> String {
-    let bytes = serde_json::to_vec(&(operation, outcome, usage, reason, selection));
+    let bytes = serde_json::to_vec(&(operation, outcome, usage, reason, selection, context));
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
 
@@ -786,6 +788,11 @@ pub(super) async fn drive(
         Ok(completion) => completion,
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
+    // The native session this Turn runs on; the finish stores its occupancy pair only there (#745).
+    let mut session_id = match &session.mode {
+        SessionMode::Continue { id } => Some(id.clone()),
+        SessionMode::Fresh | SessionMode::Handoff => None,
+    };
     let outcome = async {
         let cancellation = || json!({"kind":"cancelled","attempt_id":attempt});
         let mut steps = None;
@@ -896,6 +903,7 @@ pub(super) async fn drive(
                                         match adoption::append_agent_session(control, snapshot, &attempt, session.saved.clone(), write).await {
                                             Ok(true) => {
                                                 session_reported = true;
+                                                session_id = Some(update.id().to_owned());
                                                 control.record_agent_capabilities(&slot, &attempt, capabilities).await;
                                                 Ok(json!({"kind":"accepted"}))
                                             }
@@ -967,11 +975,14 @@ pub(super) async fn drive(
                         Err(conflict("Agent Turn is not admitted"))
                     }
                 }
-                TurnCall::Finish(operation, outcome, usage, reason, selection) => {
+                TurnCall::Finish(operation, outcome, usage, reason, selection, context) => {
                     let Some(steps) = &mut steps else {
                         let _ = reply.send(Err(conflict("Agent Turn is not admitted")));
                         continue;
                     };
+                    if let (Some(context), Some(id)) = (context, &session_id) {
+                        adoption::save_agent_context(control, snapshot, connection, &generation.definition, id, context).await?;
+                    }
                     if cancel.is_cancelled() {
                         if outcome != Outcome::Cancelled {
                             Ok(cancellation())
@@ -990,7 +1001,7 @@ pub(super) async fn drive(
                                 }
                             }
                             let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, usage, &reason, &selection),
+                                finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
                                 result: cancellation(),
                             }));
                             let _ = reply.send(Ok(cancellation()));
@@ -1001,7 +1012,7 @@ pub(super) async fn drive(
                         recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason: reason.clone(), reported_selection: selection.clone() })).await?;
                         let result = json!({"kind":"reported"});
                         let _ = terminal.set(Arc::new(Terminal {
-                            finish: finish_digest(&operation, outcome, usage, &reason, &selection),
+                            finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
                             result: result.clone(),
                         }));
                         let _ = reply.send(Ok(result));
@@ -1034,7 +1045,7 @@ pub(super) async fn drive(
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
                                 let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, usage, &reason, &selection),
+                                    finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
                                         result: result.clone(),
                                 }));
                                 let _ = reply.send(Ok(result));
@@ -1294,7 +1305,7 @@ mod tests {
                     }
                     let finished = invoke(Command::AgentTurnFinish(FinishArgs {
                         background_pending: false,
-                        reported_selection: None,
+                        reported_selection: None, context: None,
                         failure_reason: None,
                         handler: key.clone(),
                         attempt_id: attempt.clone(),
