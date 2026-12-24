@@ -96,12 +96,25 @@ pub(super) async fn retry_or_recover(
         .with_recovery_hint()
         .details(json!({"recovery":facts,"automatic_retries":automatic_retries,"retry_limit":retry_limit,
             "automatic_reduction_unavailable":reduction_unavailable,"last_failure_at":now(),"failure_kind":failure.error.kind,"http":failure.facts.http_observation}));
+    // The reason is this attempt's own model error; the activity reader joins by it (#752).
+    // A usage-limit reason keeps its own message, so it names no attempt.
+    if usage_limit.is_none()
+        && let Some(details) = &mut error.details
+    {
+        details["attempt_id"] = json!(attempt);
+    }
     if failure.error.is_context_limit() {
-        error.hint = Some(if maximum_reduction_available {
+        let next = if maximum_reduction_available {
             "Use /compact-max to reduce the saved context without a model request before retrying."
         } else {
             "Review the saved context with /edit before retrying."
-        }.into());
+        };
+        // The hint carries this fact; the activity shows the model's own message (#752).
+        error.hint = Some(if reduction_unavailable {
+            format!("No further automatic input reduction is available. {next}")
+        } else {
+            next.into()
+        });
     }
     if let Some(cause) = failure.error.transport_cause {
         error.hint = Some(cause.next_action().into());
