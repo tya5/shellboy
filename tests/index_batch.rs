@@ -286,7 +286,7 @@ async fn same_snapshot_has_same_unicode_bounded_batches_and_fewer_requests() {
         "saved IDs/order and settings define the batch"
     );
     let status = service.status(Default::default()).await.unwrap();
-    assert_eq!(status.done, 5);
+    assert_eq!(status.done, Some(5));
     db.shutdown().await.unwrap();
     f.close().await;
 }
@@ -363,7 +363,10 @@ async fn rejected_batch_records_every_member_then_retries_singly_even_without_re
             .collect::<Vec<_>>(),
         vec![1, 3, 1, 1, 1]
     );
-    assert_eq!(f.service.status(Default::default()).await.unwrap().done, 4);
+    assert_eq!(
+        f.service.status(Default::default()).await.unwrap().done,
+        Some(4)
+    );
     f.close().await;
 }
 

@@ -108,7 +108,7 @@ async fn newly_finalized_only_no_implicit_backfill_and_real_vec_search() {
     assert_eq!(f.proxy.count(), 0);
     f.drain().await;
     let status = f.service.status(args().into()).await.unwrap();
-    assert_eq!(status.done, 1);
+    assert_eq!(status.done, Some(1));
     assert!(status.space_id.is_some());
     let matches = f.service.search("cat", 10).await.unwrap();
     assert_eq!(matches.len(), 1);
@@ -127,7 +127,7 @@ async fn newly_finalized_only_no_implicit_backfill_and_real_vec_search() {
         .unwrap();
     assert_eq!(preview.sources, 2);
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 2);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(2));
     assert_eq!(f.proxy.count(), 3);
     f.close().await;
 }
@@ -192,7 +192,7 @@ async fn stale_embedding_result_cannot_resurrect_deleted_source() {
     f.db.call(|db|{let tx=db.transaction()?;retire_index_source_tx(&tx,"source",false).unwrap();tx.execute("UPDATE node SET payload_json=NULL,payload_revision=payload_revision+1,deleted_reason='expired' WHERE id='source'",[])?;tx.commit()?;Ok(())}).await.unwrap();
     release.send(()).unwrap();
     assert!(task.await.unwrap());
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 0);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(0));
     let count =
         f.db.call(|db| {
             Ok(db.query_row("SELECT COUNT(*) FROM index_space", [], |r| {
@@ -226,7 +226,7 @@ async fn auth_pauses_immediately_and_manual_retry_resumes_without_auto_replay() 
     selected.source_ids.push("source".into());
     f.service.backfill(selected).await.unwrap();
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 1);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(1));
     assert_eq!(f.proxy.count(), 2);
     f.close().await;
 }
@@ -287,7 +287,7 @@ async fn explicit_length_error_splits_finitely_and_rebuild_failure_preserves_old
         .space_id
         .unwrap();
     assert_eq!(f.proxy.count(), 3);
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 2);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(2));
     f.proxy.push(Reply::Error(400, "unknown_provider_failure"));
     f.service
         .rebuild(IndexArgs {
@@ -369,7 +369,7 @@ async fn durable_new_authorization_is_cheap_transactional_and_survives_service_r
     assert_eq!(f.proxy.count(), 0);
     assert_eq!(f.service.status(args().into()).await.unwrap().pending, 1);
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 1);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(1));
     assert_eq!(f.proxy.count(), 1);
     let sources =
         f.db.call(|db| {
@@ -428,7 +428,7 @@ async fn vector_chunk_and_job_adoption_roll_back_together_on_db_failure() {
     f.db.call(|db|{db.execute_batch("CREATE TRIGGER inject_index_failure BEFORE INSERT ON embedding_chunk WHEN NEW.source_node_id='broken' BEGIN SELECT RAISE(ABORT,'synthetic adoption failure');END;")?;Ok(())}).await.unwrap();
     f.drain().await;
     let state = f.service.status(args().into()).await.unwrap();
-    assert_eq!(state.done, 1);
+    assert_eq!(state.done, Some(1));
     assert_eq!(state.failed, 1);
     let counts =
         f.db.call(|db| {
@@ -454,7 +454,7 @@ async fn vector_chunk_and_job_adoption_roll_back_together_on_db_failure() {
     .unwrap();
     f.service.retry(args()).await.unwrap();
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 2);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(2));
     f.close().await;
 }
 async fn raw_source(f: &Fixture, bytes: Vec<u8>) {
@@ -483,7 +483,7 @@ async fn raw_gc_keeps_canonical_quote_and_attachment_vectors_including_legacy_wi
     }).await.unwrap();
     f.service.enqueue_tool_raw("raw-node").await.unwrap();
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 3);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(3));
     let old_space = f.service.status(args().into()).await.unwrap().space_id;
     f.service
         .rebuild(IndexArgs {
@@ -679,7 +679,7 @@ async fn raw_gc_keeps_canonical_quote_and_attachment_vectors_including_legacy_wi
     .unwrap();
     assert_eq!(
         f.service.status(args().into()).await.unwrap().done,
-        3,
+        Some(3),
         "source retirement retains all three paid jobs in the selected space"
     );
     f.close().await;
@@ -773,7 +773,7 @@ async fn full_raw_middle_is_indexed_in_bounded_segments_and_gc_marker_blocks_new
     let preview = f.service.enqueue_tool_raw("raw-node").await.unwrap();
     assert_eq!(preview.unavailable, 0);
     assert_eq!(preview.segments, 0);
-    assert!(f.service.status(args().into()).await.unwrap().done > 0);
+    assert!(f.service.status(args().into()).await.unwrap().done > Some(0));
     f.close().await;
 }
 #[tokio::test]
@@ -795,7 +795,7 @@ async fn raw_retention_during_inflight_embedding_does_not_resurrect_vectors() {
         .unwrap();
     release.send(()).unwrap();
     task.await.unwrap();
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 0);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(0));
     assert_eq!(
         f.service
             .enqueue_tool_raw("raw-node")
@@ -862,7 +862,7 @@ async fn partially_failed_candidate_is_visible_and_retry_completes_before_switch
     let status = f.service.status(args().into()).await.unwrap();
     assert_ne!(status.space_id.as_deref(), Some(old.as_str()));
     assert_eq!(status.failed, 0);
-    assert_eq!(status.done, 2);
+    assert_eq!(status.done, Some(2));
     f.close().await;
 }
 
@@ -887,7 +887,7 @@ async fn logical_quota_pauses_index_work_but_preserves_semantic_reads_and_pause_
     selected.source_ids.push("source".into());
     f.service.backfill(selected).await.unwrap();
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 1);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(1));
     assert_eq!(f.proxy.count(), 1);
     f.node("query-filler", &"filler ".repeat(1000)).await;
     let before =
@@ -1009,7 +1009,7 @@ async fn new_finalized_sources_during_rebuild_are_caught_up_before_switch() {
     f.drain().await;
     let status = f.service.status(args().into()).await.unwrap();
     assert_ne!(status.space_id.as_deref(), Some(old.as_str()));
-    assert_eq!(status.done, 2);
+    assert_eq!(status.done, Some(2));
     assert!(
         f.service
             .search("dog", 10)
@@ -1903,7 +1903,7 @@ async fn billing_failure_pauses_before_next_input_and_explicit_retry_keeps_autho
     f.service.backfill(selected).await.unwrap();
     f.drain().await;
     assert_eq!(f.proxy.count(), 3);
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 2);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(2));
     let count =
         f.db.call(|db| {
             Ok(db.query_row(
@@ -1958,7 +1958,7 @@ async fn repeated_identical_unknown_provider_or_protocol_failures_pause_without_
         all.scope = Some(IndexScope::All);
         f.service.backfill(all).await.unwrap();
         f.drain().await;
-        assert_eq!(f.service.status(args().into()).await.unwrap().done, 4);
+        assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(4));
         assert_eq!(f.proxy.count(), 7);
         f.close().await;
     }
@@ -2004,7 +2004,10 @@ async fn intervening_unknown_failure_and_success_break_exhausted_transient_strea
         );
     }
     let status = f.service.status(args().into()).await.unwrap();
-    assert_eq!((status.failed, status.done, status.pending), (6, 1, 1));
+    assert_eq!(
+        (status.failed, status.done, status.pending),
+        (6, Some(1), 1)
+    );
     assert_eq!(f.proxy.count(), 7);
     f.close().await;
 }
@@ -3078,14 +3081,14 @@ async fn stalled_embeddings_retry_then_pause_and_manual_retry_restores_pending_w
     stalled.source_ids.push("stalled".into());
     f.service.backfill(stalled).await.unwrap();
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 1);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(1));
     assert_eq!(f.proxy.count(), 3);
     // The source skipped while paused is recovered by explicit backfill.
     let mut later = args();
     later.source_ids = vec!["later".into()];
     f.service.backfill(later).await.unwrap();
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 2);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(2));
     assert_eq!(f.proxy.count(), 4);
     f.close().await;
 }
@@ -3174,7 +3177,7 @@ async fn automatic_history_off_keeps_vectors_and_explicit_work_and_standalone_ra
         assert_eq!(f.proxy.count(), 1, "off must not embed new or previously pending automatic inputs");
         let status = off.status(args().into()).await.unwrap();
         assert!(!status.auto_history);
-        assert_eq!(status.done, 1);
+        assert_eq!(status.done, Some(1));
         assert_eq!(status.pending, 0);
         assert_eq!(status.held_auto_history, 1);
         let report = off.search_report(&shellboy::protocol::HistorySearchArgs { query:"cat".into(), ..Default::default() }, CancellationToken::new()).await.unwrap();
@@ -3186,7 +3189,7 @@ async fn automatic_history_off_keeps_vectors_and_explicit_work_and_standalone_ra
         let mut selected = args(); selected.source_ids=vec!["held".into(),"new".into()];
         off.backfill(selected).await.unwrap();
         while off.process_one(CancellationToken::new()).await.unwrap() {}
-        assert_eq!(off.status(args().into()).await.unwrap().done, 3);
+        assert_eq!(off.status(args().into()).await.unwrap().done, Some(3));
         assert_eq!(f.proxy.count(), 4, "explicit backfill reauthorizes held work and indexes selected new nodes");
         off.probe(shellboy::protocol::IndexProbeArgs::default()).await.unwrap();
         assert_eq!(f.proxy.count(), 5);
@@ -3254,7 +3257,7 @@ async fn auto_history_off_holds_bootstrap_until_explicit_backfill() {
             off.backfill(selected).await.unwrap();
             while off.process_one(CancellationToken::new()).await.unwrap() {}
             assert_eq!(f.proxy.count(), 1);
-            assert_eq!(off.status(args().into()).await.unwrap().done, 1);
+            assert_eq!(off.status(args().into()).await.unwrap().done, Some(1));
             f.close().await;
         },
     )
@@ -3312,7 +3315,7 @@ async fn auto_history_status_separates_held_admissions_bootstrap_and_jobs() {
             let mixed = off.status(args().into()).await.unwrap();
             assert_eq!(
                 (mixed.pending, mixed.held_auto_history, mixed.done),
-                (1, 2, 1)
+                (1, 2, Some(1))
             );
             for (state, running, failed) in [("running", 1, 0), ("failed", 0, 1)] {
                 f.db.call(move |db| {
@@ -3370,7 +3373,7 @@ async fn auto_history_status_separates_held_admissions_bootstrap_and_jobs() {
             let settled = off.status(args().into()).await.unwrap();
             assert_eq!(
                 (settled.pending, settled.held_auto_history, settled.done),
-                (0, 2, 2)
+                (0, 2, Some(2))
             );
             assert_eq!(f.proxy.count(), 2);
             let mut selected = args();
@@ -3385,7 +3388,7 @@ async fn auto_history_status_separates_held_admissions_bootstrap_and_jobs() {
             let finished = off.status(args().into()).await.unwrap();
             assert_eq!(
                 (finished.pending, finished.held_auto_history, finished.done),
-                (0, 0, 4)
+                (0, 0, Some(4))
             );
             assert_eq!(f.proxy.count(), 4);
             f.close().await;
@@ -3466,7 +3469,7 @@ async fn paused_discard_is_recovered_by_scope_all_backfill() {
     let enqueued = f.service.backfill(all).await.unwrap();
     assert_eq!((enqueued.segments, enqueued.already_indexed), (3, 1));
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 4);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(4));
 
     f.node("thread-only", "thread only").await;
     f.service
@@ -3490,7 +3493,7 @@ async fn paused_discard_is_recovered_by_scope_all_backfill() {
     let enqueued = f.service.backfill(thread).await.unwrap();
     assert_eq!((enqueued.segments, enqueued.already_indexed), (1, 4));
     f.drain().await;
-    assert_eq!(f.service.status(args().into()).await.unwrap().done, 5);
+    assert_eq!(f.service.status(args().into()).await.unwrap().done, Some(5));
     f.close().await;
 }
 

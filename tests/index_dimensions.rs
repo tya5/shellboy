@@ -213,11 +213,11 @@ impl Fixture {
             .await;
         f.drain().await;
         let status = f.service.status(Default::default()).await.unwrap();
-        assert_eq!(status.done, 3);
+        assert_eq!(status.done, Some(3));
         assert_eq!(status.spaces.len(), 1);
         assert_eq!(status.spaces[0].dimension, 2);
         assert_eq!(status.spaces[0].requested_dimensions, None);
-        assert_eq!(status.spaces[0].vector_payload_bytes, 24);
+        assert_eq!(status.spaces[0].vector_payload_bytes, Some(24));
         assert!(
             f.proxy
                 .requests()
@@ -358,7 +358,7 @@ async fn explicit_candidate_serializes_first_request_keeps_active_search_and_reu
             candidate.segments,
             candidate.vector_payload_bytes
         ),
-        (3, Some(3), 1, 12)
+        (3, Some(3), Some(1), Some(12))
     );
     f.drain().await;
     let current = f.service.status(Default::default()).await.unwrap();
@@ -373,7 +373,14 @@ async fn explicit_candidate_serializes_first_request_keeps_active_search_and_reu
             active.segments,
             active.vector_payload_bytes
         ),
-        ("fixture", "synthetic-dimensions", 3, Some(3), 3, 36)
+        (
+            "fixture",
+            "synthetic-dimensions",
+            3,
+            Some(3),
+            Some(3),
+            Some(36)
+        )
     );
     assert_eq!(
         current
@@ -712,7 +719,7 @@ async fn first_transient_dimension_failure_preserves_retry_and_requested_mode() 
             active.requested_dimensions,
             active.segments
         ),
-        (3, Some(3), 3)
+        (3, Some(3), Some(3))
     );
     assert!(
         f.proxy.requests()[before..]
@@ -761,7 +768,7 @@ async fn omitted_dimensions_for_changed_model_start_in_native_mode() {
             active.requested_dimensions,
             active.segments
         ),
-        ("synthetic-other-model", 2, None, 3)
+        ("synthetic-other-model", 2, None, Some(3))
     );
     f.close().await;
 }
@@ -832,7 +839,7 @@ async fn superseded_dimension_failure_cannot_stop_or_pause_new_candidate() {
             active.requested_dimensions,
             active.segments
         ),
-        (4, Some(4), 3)
+        (4, Some(4), Some(3))
     );
     assert_ne!(status.space_id.as_deref(), Some(old.as_str()));
     assert!(!status.paused);
