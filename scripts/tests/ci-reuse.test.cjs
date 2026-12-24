@@ -17,13 +17,20 @@ function api(runs = [run], selected = jobs) {
       return selected;
     }};
 }
-test('exact-SHA complete first-attempt evidence qualifies', async () => {
+test('exact-SHA complete evidence qualifies', async () => {
   assert.equal((await gate.decide({github: api(), context})).reuse, true);
+});
+test('a run completed by a rerun qualifies through its latest jobs only', async () => {
+  const rerun = {...run, run_attempt: 3};
+  assert.equal((await gate.decide({github: api([rerun]), context})).reuse, true);
+  const cancelled = jobs.map((job, i) => i === 0 ? {...job, conclusion: 'cancelled'} : job);
+  assert.equal((await gate.decide({github: api([rerun], cancelled), context})).reuse, false);
+  assert.equal((await gate.decide({github: api([rerun], jobs.slice(1)), context})).reuse, false);
 });
 test('manual dispatch never reuses', async () => {
   assert.equal((await gate.decide({github: {}, context: {...context, eventName: 'workflow_dispatch'}})).reuse, false);
 });
-for (const [label, change] of Object.entries({wrongSHA: {head_sha: 'other'}, rerun: {run_attempt: 2},
+for (const [label, change] of Object.entries({wrongSHA: {head_sha: 'other'},
   fork: {head_repository: {id: 8}}, self: {id: 42}, failure: {conclusion: 'failure'}})) {
   test(`reject ${label}`, async () => assert.equal((await gate.decide({github: api([{...run, ...change}]), context})).reuse, false));
 }
