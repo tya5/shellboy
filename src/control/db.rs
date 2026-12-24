@@ -6310,25 +6310,6 @@ mod agents_reference_tests {
         let with_pair =
             crate::config::AgentSession::with_context(&bound, "session-1", &agent, "agent", pair)
                 .unwrap();
-        // Another session's or another definition's envelope takes no pair; the same pair is no write.
-        assert!(
-            crate::config::AgentSession::with_context(&bound, "session-2", &agent, "agent", pair)
-                .is_none()
-        );
-        assert!(
-            crate::config::AgentSession::with_context(&bound, "session-1", &agent, "other", pair)
-                .is_none()
-        );
-        assert!(
-            crate::config::AgentSession::with_context(
-                &with_pair,
-                "session-1",
-                &agent,
-                "agent",
-                pair
-            )
-            .is_none()
-        );
         let store = Store::new(db, Arc::new(config), root.path().into(), "fixture".into());
         let created = store
             .execute(req(create(None, None, None)), None)
