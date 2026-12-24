@@ -9559,9 +9559,13 @@
           ]
         },
         "segments": {
+          "description": "Absent when the request set `inventory` to false.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "selected": {
           "type": "boolean"
@@ -9573,9 +9577,13 @@
           "type": "string"
         },
         "vector_payload_bytes": {
+          "description": "Absent when the request set `inventory` to false.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -9583,8 +9591,6 @@
         "connection",
         "model",
         "dimension",
-        "segments",
-        "vector_payload_bytes",
         "state",
         "selected"
       ],
@@ -9614,9 +9620,13 @@
           ]
         },
         "done": {
+          "description": "Absent when the request set `inventory` to false.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "failed": {
           "format": "uint64",
@@ -9731,7 +9741,6 @@
         "auto_kinds",
         "pending",
         "running",
-        "done",
         "failed",
         "paused",
         "spaces",
@@ -9755,6 +9764,10 @@
             "string",
             "null"
           ]
+        },
+        "inventory": {
+          "description": "Default true. False leaves out the inventory counts (`done`, `spaces[].segments`, `spaces[].vector_payload_bytes`, `retained_vector_payload_bytes`, `shrink`), which grow with the indexed history; they are then absent, never 0.",
+          "type": "boolean"
         },
         "scope": {
           "anyOf": [
@@ -24817,9 +24830,13 @@
           ]
         },
         "done": {
+          "description": "Absent when the request set `inventory` to false.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "failed": {
           "format": "uint64",
@@ -24934,7 +24951,6 @@
         "auto_kinds",
         "pending",
         "running",
-        "done",
         "failed",
         "paused",
         "spaces",
