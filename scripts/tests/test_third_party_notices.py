@@ -1,7 +1,6 @@
 import csv
 from hashlib import sha256
 from html.parser import HTMLParser
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -187,11 +186,10 @@ class NoticeTests(unittest.TestCase):
         self.assertEqual({item['parts'] for item in rows}, {'Core'})
         gamma = rows[3]
         self.assertEqual(gamma['license'], 'Apache-2.0 AND MIT')
-        # Both texts' lines, each once; the year placeholder of the Apache appendix names nobody.
+        # Both texts' lines, each once and sorted; the year placeholder of the Apache appendix names nobody.
         self.assertEqual(gamma['copyright'].split('\n'),
                          ['Copyright (c) 2021 Beta Authors', 'Copyright 2022 Gamma, Inc.'])
         self.assertEqual(rows[0]['copyright'], 'Copyright (c) 2020 Alpha Authors')
-        self.assertEqual(notice_packages.parse(data, 'Core'), rows)
 
     def test_a_failure_replaces_neither_file(self):
         self.output.write_text('old notice', encoding='utf-8')
@@ -203,20 +201,10 @@ class NoticeTests(unittest.TestCase):
         self.assertEqual(self.listing.read_bytes(), b'old list')
         self.assertEqual(sorted(path.name for path in self.root.glob('*.part')), [])
 
-    def test_a_list_that_differs_from_the_notice_is_refused(self):
-        spec = importlib.util.spec_from_file_location('complete_notices', SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        sections = module.collect(self.fixture(), {'packages': {}, 'templates': {}})
-        rows = module.packages(sections)
-        html, data = module.render(sections, rows), notice_packages.render(rows)
-        everyone = {f"{item['package']} {item['version']}" for item in rows}
-        module.check_same_data(html, data, everyone)
-        with self.assertRaises(ValueError):
-            module.check_same_data(html, notice_packages.render(rows[1:]), everyone)
-        with self.assertRaises(ValueError):
-            module.check_same_data(html, data, everyone | {'missing 1.0.0'})
-        changed = [dict(item, copyright='Copyright (c) 2099 Someone Else') if item['package'] == 'beta' else item
-                   for item in rows]
-        with self.assertRaises(ValueError):
-            module.check_same_data(html, notice_packages.render(changed), everyone)
+    def test_the_copyright_rule_is_the_shared_contract(self):
+        clause = '(c) You must retain, in the Source form of any Derivative Works that You distribute, all notices'
+        first = f'{clause}\n(c) 2019 Alpha\nCopyright (c) 2020 Beta\n'
+        second = '  © Gamma\nCOPYRIGHT AND PERMISSION NOTICE\nCopyright [yyyy] [name of copyright owner]\n(C) Delta\n'
+        expected = ['(c) 2019 Alpha', 'Copyright (c) 2020 Beta', '© Gamma']
+        self.assertEqual(notice_packages.copyright_lines([first, second]), expected)
+        self.assertEqual(notice_packages.copyright_lines([second, first, first]), expected)

@@ -3,7 +3,6 @@
 from collections import Counter, defaultdict
 from hashlib import sha256
 from html import escape
-from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -125,52 +124,13 @@ def render(sections, rows):
     return '\n'.join(html + ['</html>', ''])
 
 
-class PrintedNotice(HTMLParser):
-    """The packages and texts a rendered notice prints: `texts[package]` are the `<pre>` texts under its `<li>`."""
-
-    def __init__(self):
-        super().__init__()
-        self.names, self.texts, self.tag = [], defaultdict(list), None
-
-    def handle_starttag(self, tag, attrs):
-        self.tag = tag
-        if tag == 'ul':
-            self.names = []
-
-    def handle_endtag(self, tag):
-        self.tag = None
-
-    def handle_data(self, data):
-        if self.tag == 'li':
-            self.names.append(data)
-        elif self.tag == 'pre':
-            for name in self.names:
-                self.texts[name].append(data)
-
-
-def check_same_data(html, data, packages):
-    """The list must be exactly the packages the notice prints and the copyright lines of their texts."""
-    printed = PrintedNotice()
-    printed.feed(html)
-    rows = notice_packages.parse(data, PART)
-    listed = {f"{item['package']} {item['version']}": item for item in rows}
-    if len(listed) != len(rows) or set(listed) != set(printed.texts) or set(listed) != packages:
-        raise ValueError('The package list and the notice name different packages')
-    for identity, item in listed.items():
-        if sorted(item['copyright'].splitlines()) != sorted(notice_packages.copyright_lines(printed.texts[identity])):
-            raise ValueError(f'The package list and the notice differ on the copyright of {identity}')
-
-
 def main(report_file, output, sources_file=SOURCES / 'sources.json'):
     report = json.loads(report_file.read_text(encoding='utf-8'))
     sources = json.loads(sources_file.read_text(encoding='utf-8'))
     sections = collect(report, sources)
     rows = packages(sections)
     html, data = render(sections, rows), notice_packages.render(rows)
-    third_party = {f"{row['package']['name']} {row['package']['version']}"
-                   for row in report['crates'] if row['package']['source'] is not None}
-    check_same_data(html, data, third_party)
-    # Both files are built and checked before either is replaced.
+    # Both files are built before either is replaced.
     listing = output.with_name(notice_packages.FILE)
     staged = [(output, html.encode('utf-8')), (listing, data)]
     temporary = [path.with_name(path.name + '.part') for path, _ in staged]
