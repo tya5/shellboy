@@ -264,6 +264,8 @@ enum BackgroundResult<E, F> {
         thread_id: String,
         settled_submissions: Vec<String>,
         receipts: Result<Vec<(String, ReceiptStatus)>, E>,
+        /// The selected History baseline this read offered; `None` for a hidden Thread.
+        baseline: Option<(u64, refresh::Baseline)>,
     },
     SelectedFactsRead {
         thread_id: String,
@@ -719,6 +721,7 @@ where
     let mut selected_preview_dirty = false;
     let mut selected_facts_dirty = false;
     let mut selected_facts_inflight = None;
+    let mut baseline_after_fact: Option<(String, u64)> = None;
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut status_session = ProgramStatusSession {
@@ -2819,8 +2822,26 @@ where
                     thread_id,
                     settled_submissions,
                     receipts,
+                    baseline,
                 }) => {
                     refreshing.remove(&thread_id);
+                    // The baseline demand ends when the UI accepts the baseline, not when it is read (#694).
+                    if let Some((generation, outcome)) = baseline
+                        && selection.active_thread.as_deref() == Some(&thread_id)
+                        && selection.generations.get(&thread_id) == Some(&generation)
+                    {
+                        // The newest result decides; an earlier failure's demand is superseded.
+                        baseline_after_fact = None;
+                        match outcome {
+                            refresh::Baseline::Accepted => {}
+                            // A newer History or a newer painted preview: due again under the refresh cadence.
+                            refresh::Baseline::Rejected => {
+                                dirty_threads.insert(thread_id.clone());
+                            }
+                            // Read again on the next owner fact, not in a loop.
+                            refresh::Baseline::Failed => baseline_after_fact = Some((thread_id.clone(), generation)),
+                        }
+                    }
                     crate::queue_model::retire_submissions(&mut known_submissions, &settled_submissions);
                     match receipts {
                         Ok(receipts) => {
@@ -3126,6 +3147,12 @@ where
             event = async { saved_events.as_mut().expect("guarded native wait").await }, if saved_events.is_some() => {
                 match event {
                     Ok(page) => {
+                        if let Some((thread, generation)) = baseline_after_fact.take()
+                            && selection.active_thread.as_deref() == Some(&thread)
+                            && selection.generations.get(&thread) == Some(&generation)
+                        {
+                            dirty_threads.insert(thread);
+                        }
                         let resync = saved_events::schedule_reload(&page, &mut browser);
                         // Saved facts stay current even without a scoped History cursor.
                         if let Some(thread) = selection.active_thread.as_ref()
