@@ -107,6 +107,36 @@ Every attempt of a Turn uses the head captured once for that Turn: a retry of th
 
 The adapter treats an explicit missing load capability or a typed not-found for the requested ID as `not_found` and opens a replacement within that claim. An ambiguous open failure reports `session_resume_failed`; it neither opens a replacement nor prompts. Core does not interpret vendor text. The person can then reset the reference to start from the Thread's History. A crash, cancellation or restart keeps a committed append and leaves an uncommitted one unapplied. The existing attempt fence rejects late appends. No prompt or instructions are replayed on owner restart, and native orphans are not deleted. There is no output gate, automatic Turn retry into a new session, or extra durable phase.
 
+### Switching between an agent and a model connection (#746)
+
+One rule covers both directions: Core History is the one record across a switch, and a switch writes nothing to it and starts no compaction ([#746](https://github.com/tya5/shellboy/issues/746)). A model backend reads History through the replay: a delegated tool pair is sent as the fixed `external_tool` pair ([#731](https://github.com/tya5/shellboy/issues/731), [Control](control.md)) and the ordinary measured reduction applies. An agent reads it on demand: the handoff line points it to `shellboy history window`, including any summary or trim marker there ([handoff](#session-continuation-and-handoff)).
+
+A change of connection (`thread set`) clears `backend_session`, advances the profile revision and the reasoning epoch, and resets the A-state scope. The automatic summary reads only attempts of the Thread's current connection and model, and its job runs beside a request, never before it. So the first model request after an agent period carries the whole selected path, which can be megabytes with no summary; the request assembly bound (64 MiB) is far above that. That request is the measurement:
+
+| First request | What happens | What the person sees |
+|---|---|---|
+| Accepted | Its measured input tokens drive the ordinary automatic summary at the Thread's threshold. | A normal reply. |
+| Refused as a context limit: a classified code (`context_length_exceeded`, `max_context_length_exceeded`, `context_window_exceeded`), or Anthropic Messages' documented 400 `invalid_request_error` "prompt is too long", which has no code ([#748](https://github.com/tya5/shellboy/issues/748)) | The existing reduction: maximal trim omits every safe group except the latest complete tool group, the current request and the Turn's inputs, with no model request, and retries; if that is still refused, spill and a summary by the new model; then recovery with the `/compact-max` hint. | A `context_trim` marker on the path; `/restore` brings the omitted part back. |
+| Refused as too long in any other form (for example a gateway's own wording without a code) | No reduction; the Turn enters recovery with a generic rejection. | A rejected request; `/compact-max` or a range summary by hand. |
+
+Nothing is deleted at any step: an omitted part stays in storage and is read back with `history read` or restored.
+
+A summary at the switch is not automatic. It costs model requests whose number is unknown beforehand (a refused summary halves its prefix, one request per halving, and covers only the oldest part that fits) and can fail; that is not predictable, so the person summarizes ranges (`compact --summary --from --to`) when they want one; a range is sent in one request, so a whole megabyte-sized path is not one summary. A size check before the request is not built either: a saved byte count bounds the token count from above only, so it can prove that a request fits only against a context window, and Core has no window number (no setting, no estimate). The provider decides what fits; Core applies the fixed reduction; the person decides any summary.
+
+Model, then agent, then the same model again: the agent period joins the path unsummarized, which is the case above. The model's last successful attempt predates the agent period and is not marked stale, so it may start or skip a background summary from an old figure; it never holds or reduces the first request, whose measurement replaces it. Nothing is built for it.
+
+| Fact | Stored where | Written by | Read by |
+|---|---|---|---|
+| Current connection and model | `thread.profile_id`, `thread.model_id` | `thread set` | request preparation, the automatic-summary scope |
+| Agent session reference | `thread.backend_session` | the session append; cleared by a connection change | the next agent grant |
+| Measured input size | the attempt's saved usage (`model_attempt`) | a completed model attempt | the automatic summary (current connection and model only) |
+| Context refusal | the failed attempt's saved error (`model_attempt.error_json`): the provider code, or the Messages mark ([#748](https://github.com/tya5/shellboy/issues/748)) | the model client (the Messages dialect sets the mark) | the retry stages, the Thread activity |
+| Omission | `context_trim` marker node and the path replacement | the trim | replay, `/restore`, `history window` |
+| Delegated origin | `delegated_step` on the step node (copied onto its spill node) | the agent step commit, spill | the replay |
+| Path size in bytes | not stored (sum of saved node payload bytes) | nobody | nobody |
+
+Not built: an automatic summary or trim at the switch, a token estimate or byte threshold, a context-window setting, a warning or confirmation at `thread set`, a new protocol field, a transfer of the agent's own summary or native transcript, and a staleness change for the model-agent-model case.
+
 ### Process origin lifetime (#720)
 
 The agent's shell inherits the origin the handler supplied at process launch, and a running agent's environment cannot change. So the origin is a process credential: it lives as long as the agent process and its slot, never only one Turn ([decision](https://github.com/tya5/shellboy/issues/720)).

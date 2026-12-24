@@ -1180,7 +1180,8 @@ fn spill_payload(group: &Group) -> Option<Value> {
     let spill_tools = crate::history::spill_tools::from_outputs(&output);
     let mut payload = json!({"spill_tools":spill_tools,"output":output,"reasoning_epoch":group.sources.first().and_then(|n|n.payload.get("reasoning_epoch")).cloned().unwrap_or(Value::Null),"spill_version":1,"source_node_ids":group.sources.iter().map(|s|&s.id).collect::<Vec<_>>()});
     // The origin travels with the copied calls: the replay boundary sends a
-    // delegated step's tool items as text records, spilled or not (#731).
+    // delegated step's tool items as the fixed external_tool pair, spilled or
+    // not (#731).
     if group.sources.iter().any(|source| {
         source
             .payload
