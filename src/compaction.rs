@@ -45,6 +45,9 @@ mod gc_coordinator;
 pub(crate) use gc_capture::{CapturedGroup, CapturedSourceStamp, GcSourceFacts};
 pub(crate) use gc_capture::{CapturedSummaryInput, GcCaptureOutcome};
 pub(crate) use gc_coordinator::{CompletionDisposition, WriterGcCoordinator, WriterJobId};
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod delegated_group_span_tests;
 mod keys;
 pub(crate) mod preview;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

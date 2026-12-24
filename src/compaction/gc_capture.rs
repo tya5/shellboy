@@ -761,7 +761,7 @@ pub(super) fn native_tool_span_splits(
     start: i64,
     end: i64,
 ) -> Result<bool, StorageError> {
-    tx.query_row(concat!("WITH linked(group_id,ordinal) AS (SELECT g.id,p.ordinal FROM tool_group g JOIN output_item o ON o.attempt_id=g.attempt_id JOIN thread_path p ON p.node_id=o.node_id AND p.thread_id=?1 WHERE ", crate::history::tool_request_item!("o"), " AND o.node_id IS NOT NULL UNION ALL SELECT r.group_id,p.ordinal FROM tool_result r JOIN thread_path p ON p.node_id=r.node_id AND p.thread_id=?1),spans AS (SELECT group_id,min(ordinal) first_ordinal,max(ordinal) last_ordinal FROM linked GROUP BY group_id) SELECT EXISTS(SELECT 1 FROM spans WHERE first_ordinal<?3 AND last_ordinal>=?2 AND (first_ordinal<?2 OR last_ordinal>=?3))"),params![thread,start,end],|row|row.get(0)).map_err(StorageError::from)
+    tx.query_row(concat!("WITH linked(group_id,ordinal) AS (SELECT g.id,p.ordinal FROM tool_group g JOIN output_item o ON o.attempt_id=g.attempt_id AND (g.call_owner_node_id IS NULL OR o.node_id=g.call_owner_node_id) JOIN thread_path p ON p.node_id=o.node_id AND p.thread_id=?1 WHERE ", crate::history::tool_request_item!("o"), " AND o.node_id IS NOT NULL UNION ALL SELECT r.group_id,p.ordinal FROM tool_result r JOIN thread_path p ON p.node_id=r.node_id AND p.thread_id=?1),spans AS (SELECT group_id,min(ordinal) first_ordinal,max(ordinal) last_ordinal FROM linked GROUP BY group_id) SELECT EXISTS(SELECT 1 FROM spans WHERE first_ordinal<?3 AND last_ordinal>=?2 AND (first_ordinal<?2 OR last_ordinal>=?3))"),params![thread,start,end],|row|row.get(0)).map_err(StorageError::from)
 }
 
 fn overflow() -> StorageError {
