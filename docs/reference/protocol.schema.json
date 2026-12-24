@@ -1,5 +1,5 @@
 {
-  "$id": "https://shellboy.dev/schema/protocol-v134.json",
+  "$id": "https://shellboy.dev/schema/protocol-v135.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "capabilities": [
     "events.reasoning_activity",
@@ -26991,6 +26991,6 @@
     "context.remove": "experimental",
     "context.set": "experimental"
   },
-  "protocol_version": 134,
-  "title": "Shellboy local RPC protocol v134"
+  "protocol_version": 135,
+  "title": "Shellboy local RPC protocol v135"
 }
