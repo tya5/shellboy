@@ -149,6 +149,17 @@ async fn read_current<H: Host>(
     })
 }
 
+/// What became of the selected History baseline a refresh read offered (#694).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Baseline {
+    /// The UI applied it; its fence is the scoped wait's baseline.
+    Accepted,
+    /// The UI dropped it: a newer History or preview was already shown.
+    Rejected,
+    /// The read failed before any baseline existed.
+    Failed,
+}
+
 pub(super) enum HistoryPage {
     Accepted {
         cursor: String,
@@ -663,7 +674,7 @@ pub(super) async fn run<H: Host<Error: Clone>>(
     tokio::select! {biased;_=stop.cancelled()=>{},_=async {
         let receipts = H::read_receipt_states(owner, &ids).await;
         if !visible || generation.is_none() {
-            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts}).await;
+            let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions:Vec::new(),receipts,baseline:None}).await;
             return;
         }
         let generation=generation.expect("visible generation checked above");
@@ -684,11 +695,10 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                 view_revision:None,root_revision:received.root_revision,nodes:received.nodes,
             }));
             settled_submissions.extend(info.pending.submitted.iter().map(|entry|entry.operation_id.clone()));
+            // The UI acknowledges only an applied baseline; a dropped one drops the sender.
             let (applied, received_apply) = tokio::sync::oneshot::channel();
             reply.ticket = serial;
-            if serial.is_some() {
-                reply.applied = Some(Arc::new(std::sync::Mutex::new(Some(applied))));
-            }
+            reply.applied = Some(Arc::new(std::sync::Mutex::new(Some(applied))));
             update(&updates,UiUpdate::CurrentView {
                 reply:Some(Box::new(reply)),generation,thread_id:thread.clone(),
                 history:Box::new(UiUpdate::History {
@@ -698,10 +708,12 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                 }),
                 received,tool_facts:tool_scope,
             }).await;
-            Ok(serial.is_some().then_some(received_apply))
+            Ok(received_apply)
         }.await;
-        let received_apply = match result {
-            Ok(received_apply) => received_apply,
+        let baseline = match result {
+            Ok(received_apply) => {
+                if received_apply.await.is_ok() { Baseline::Accepted } else { Baseline::Rejected }
+            }
             Err(error) => {
                 if let Some(revision)=tool_revision {
                     update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
@@ -719,11 +731,10 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                 } else {
                     load_failed::<H>(&updates,thread.clone(),generation,error).await;
                 }
-                None
+                Baseline::Failed
             }
         };
-        if let Some(received_apply) = received_apply { let _ = received_apply.await; }
-        let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts}).await;
+        let _=sender.send(BackgroundResult::Refreshed {thread_id:thread,settled_submissions,receipts,baseline:Some((generation,baseline))}).await;
     }=>{}}
 }
 

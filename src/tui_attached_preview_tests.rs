@@ -4,20 +4,27 @@ use crate::tui_attached_fixture::{
 use shellboy_tui::{action_channel, ui_action::UiAction, ui_update::UiUpdate};
 
 // Preserve the current-thread runtime for saved-event burst fixtures.
-async fn next_on_blocking_worker<T: Send + 'static>(
+/// The next UI update; an expired wait names its caller, so a timeout says which wait it was.
+#[track_caller]
+fn next_on_blocking_worker<T: Send + 'static>(
     receiver: &mut Option<std::sync::mpsc::Receiver<T>>,
     deadline: &crate::test_watchdog::deadline::Deadline,
-) -> T {
+) -> impl std::future::Future<Output = T> {
+    let caller = std::panic::Location::caller();
     let rx = receiver.take().unwrap();
     let deadline = deadline.clone();
-    let (rx, result) = tokio::task::spawn_blocking(move || {
-        let result = deadline.receive(&rx);
-        (rx, result)
-    })
-    .await
-    .unwrap();
-    *receiver = Some(rx);
-    result.expect("waiting for the attached saved-event update")
+    async move {
+        let (rx, result) = tokio::task::spawn_blocking(move || {
+            let result = deadline.receive(&rx);
+            (rx, result)
+        })
+        .await
+        .unwrap();
+        *receiver = Some(rx);
+        result.unwrap_or_else(|error| {
+            panic!("waiting for the attached update at {caller}: {error:?}")
+        })
+    }
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -349,44 +356,33 @@ async fn native_preview_is_scoped_answer_only_and_instance_fenced() {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn selected_reply_recovers_through_native_dispatch_without_another_provider_event() {
-    selected_reply_handoff(false, false, false, false).await;
+    selected_reply_handoff(false, false, false).await;
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_scrolled_history_keeps_its_anchor_on_a_covered_append() {
-    selected_reply_handoff(true, false, false, false).await;
+    selected_reply_handoff(true, false, false).await;
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_missed_history_offer_recovers_with_one_baseline() {
-    selected_reply_handoff(false, true, false, false).await;
-}
-
-#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn attached_saved_header_refreshes_before_replacement_history_fence() {
-    selected_reply_handoff(false, true, true, false).await;
+    selected_reply_handoff(false, true, false).await;
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attached_failed_reply_with_unsaved_attachment_notice_stays_visible() {
-    selected_reply_handoff(false, false, false, true).await;
+    selected_reply_handoff(false, false, true).await;
 }
 
-async fn selected_reply_handoff(
-    scrolled: bool,
-    miss_offer: bool,
-    hold_replacement: bool,
-    failed_attachment: bool,
-) {
+async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, failed_attachment: bool) {
     use crate::{
         ipc::{Invocation, LocalServer},
         protocol::{
             ApiError, Command, Deliver, ErrorCode, MessageSendArgs, Request, Response,
-            ThreadCreateArgs, ThreadSetArgs, WaitArgs, WaitCondition,
+            ThreadCreateArgs, WaitArgs, WaitCondition,
         },
         test_streaming_provider::{provider, sse},
         tui_attached_fixture::fixture_at,
@@ -411,11 +407,7 @@ async fn selected_reply_handoff(
     let settled_owner = control.clone();
     let (release_wait, blocked_wait) = tokio::sync::oneshot::channel();
     let (wait_blocked, mut blocked_cursor) = tokio::sync::mpsc::unbounded_channel();
-    let (recovery_arrived, held_recovery) = tokio::sync::oneshot::channel();
-    let (release_recovery, recovery_release) = tokio::sync::oneshot::channel();
     let relay = tokio::spawn(async move {
-        let mut recovery_hold = hold_replacement.then_some((recovery_arrived, recovery_release));
-        let mut recovering = false;
         let mut refused = false;
         let mut hold_recovered_wait = false;
         let mut blocked_wait = Some(blocked_wait);
@@ -437,21 +429,6 @@ async fn selected_reply_handoff(
             {
                 wait_blocked.send(args.change_cursor.clone()).unwrap();
                 blocked_wait.await.unwrap();
-                recovering = true;
-            }
-            if recovering
-                && matches!(&invocation.request.command,
-                    Command::ConversationObserve(args) if args.display.is_some())
-                && let Some((arrived, release)) = recovery_hold.take()
-            {
-                let dispatch = dispatch.clone();
-                tokio::spawn(async move {
-                    arrived.send(()).unwrap();
-                    if release.await.is_ok() {
-                        let _ = dispatch.send(invocation).await;
-                    }
-                });
-                continue;
             }
             let admission = match &invocation.request.command {
                 Command::EventsWait(args) if args.history_display && args.timeout_ms > 0 => Some((
@@ -691,23 +668,6 @@ async fn selected_reply_handoff(
         let mut settled = failed_attachment || miss_offer;
         let mut shown = false;
         let mut release_header = Some(release_header);
-        if hold_replacement {
-            held_recovery.await.unwrap();
-            let title = "saved while History is recovering";
-            let changed = crate::ipc::call(&data_dir, Command::ThreadSet(Box::new(ThreadSetArgs {
-                thread_id: Some(thread.clone()), title: Some(title.into()), ..Default::default()
-            })), None, None).await.unwrap();
-            assert!(changed.ok, "{changed:?}");
-            release_header.take().unwrap().send(()).unwrap();
-            loop {
-                let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-                let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
-                    if *g == generation && details.thread_id == thread && details.title == title);
-                ui.apply(update);
-                if refreshed { break; }
-            }
-            release_recovery.send(()).unwrap();
-        }
         while !settled || !shown {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
             if let UiUpdate::Activity { thread_id, snapshot, .. } = &update
@@ -773,6 +733,416 @@ async fn selected_reply_handoff(
     serving.await.unwrap();
     model_server.abort();
     assert!(model_server.await.unwrap_err().is_cancelled());
+}
+
+/// A relay hold: the first invocation its matcher accepts reports its EventsWait
+/// cursor (if any) and reaches Control only once released.
+type Hold = (
+    fn(&crate::protocol::Command) -> bool,
+    tokio::sync::oneshot::Sender<Option<String>>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+type AttachedUpdate =
+    UiUpdate<crate::protocol::ApiError, crate::shared::content_filter::ContentFilterFacts>;
+
+/// An attached client on a created Thread whose IPC passes a relay with armed holds.
+struct HeldAttached {
+    root: tempfile::TempDir,
+    data_dir: std::path::PathBuf,
+    thread: String,
+    attachment: Option<String>,
+    control: std::sync::Arc<crate::control::Control>,
+    holds: std::sync::Arc<std::sync::Mutex<Vec<Hold>>>,
+    model_requests: tokio::sync::mpsc::Receiver<crate::test_streaming_provider::Provider>,
+    model_server: tokio::task::JoinHandle<()>,
+    relay: tokio::task::JoinHandle<()>,
+    serving: tokio::task::JoinHandle<()>,
+    bridge: tokio::task::JoinHandle<Result<(), crate::protocol::ApiError>>,
+    send: action_channel::ActionSender<crate::client_operation::ClientOperation>,
+    incoming: Option<std::sync::mpsc::Receiver<AttachedUpdate>>,
+    ui: shellboy_tui::ui::UiState<crate::tui_terminal::Native>,
+}
+
+impl HeldAttached {
+    async fn start(attachment: bool) -> Self {
+        use crate::{
+            ipc::{Invocation, LocalServer},
+            protocol::{AttachmentAddArgs, AttachmentKind, Command, ThreadCreateArgs},
+            test_streaming_provider::provider,
+            tui_attached_fixture::fixture_at,
+        };
+        let (url, model_requests, model_server) = provider().await;
+        let (root, owner, control) = fixture_at("en", &url).await;
+        let data_dir = owner.loaded.data_dir.clone();
+        let (rpc, mut calls) = tokio::sync::mpsc::channel::<Invocation>(16);
+        let server = LocalServer::bind(&owner, rpc).await.unwrap();
+        let (dispatch, requests) = tokio::sync::mpsc::channel(16);
+        let serving = tokio::spawn(control.clone().serve(requests));
+        let holds = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Hold>::new()));
+        let armed = holds.clone();
+        let relay = tokio::spawn(async move {
+            while let Some(invocation) = calls.recv().await {
+                let hold = {
+                    let mut armed = armed.lock().unwrap();
+                    armed
+                        .iter()
+                        .position(|(matches, ..)| matches(&invocation.request.command))
+                        .map(|index| armed.remove(index))
+                };
+                let Some((_, arrived, release)) = hold else {
+                    if dispatch.send(invocation).await.is_err() {
+                        break;
+                    }
+                    continue;
+                };
+                let cursor = match &invocation.request.command {
+                    Command::EventsWait(args) => args.change_cursor.clone(),
+                    _ => None,
+                };
+                let dispatch = dispatch.clone();
+                tokio::spawn(async move {
+                    let _ = arrived.send(cursor);
+                    if release.await.is_ok() {
+                        let _ = dispatch.send(invocation).await;
+                    }
+                });
+            }
+        });
+        let created = crate::ipc::call(
+            &data_dir,
+            Command::ThreadCreate(ThreadCreateArgs {
+                agents: None,
+                cwd: None,
+                parent_thread_id: None,
+                connection: None,
+                model: None,
+                effort: None,
+            }),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let thread = created.result.expect("created Thread")["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let attachment = if attachment {
+            let file = root.path().join("selected.txt");
+            std::fs::write(&file, "attachment fixture").unwrap();
+            let added = crate::ipc::call(
+                &data_dir,
+                Command::AttachmentAdd(AttachmentAddArgs {
+                    thread_id: Some(thread.clone()),
+                    paths: vec![file.to_string_lossy().into_owned()],
+                    kind: AttachmentKind::File,
+                }),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(added.ok, "{added:?}");
+            Some(
+                added.result.unwrap()[0]["attachment_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        let ui = shellboy_tui::ui::UiState::<crate::tui_terminal::Native>::new(
+            &control.store.config,
+            root.path().into(),
+        );
+        let (send, actions) = action_channel::channel(32);
+        let (updates, incoming) = std::sync::mpsc::sync_channel(128);
+        // Finish setup before the bridge's non-waiting named-pipe probe.
+        let bridge = tokio::spawn(run_attached_fixture(
+            control.clone(),
+            actions,
+            updates,
+            root.path().into(),
+            owner,
+            server,
+        ));
+        Self {
+            root,
+            data_dir,
+            thread,
+            attachment,
+            control,
+            holds,
+            model_requests,
+            model_server,
+            relay,
+            serving,
+            bridge,
+            send,
+            incoming: Some(incoming),
+            ui,
+        }
+    }
+
+    /// Holds the next matching invocation: (arrived with its cursor, release).
+    fn hold(
+        &self,
+        matches: fn(&crate::protocol::Command) -> bool,
+    ) -> (
+        tokio::sync::oneshot::Receiver<Option<String>>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (arrived, held) = tokio::sync::oneshot::channel();
+        let (release, released) = tokio::sync::oneshot::channel();
+        self.holds
+            .lock()
+            .unwrap()
+            .push((matches, arrived, released));
+        (held, release)
+    }
+
+    fn select(&mut self) -> (u64, shellboy_tui::ui_update::SelectedReplyScope) {
+        let mut selected = None;
+        for action in self.ui.select_thread(self.thread.clone()) {
+            if let UiAction::SelectThread {
+                generation,
+                reply_scope,
+                ..
+            } = &action
+            {
+                selected = Some((*generation, reply_scope.clone()));
+            }
+            self.send.try_send(action).unwrap();
+        }
+        selected.unwrap()
+    }
+
+    async fn finish(self) {
+        let Self {
+            root: _root,
+            holds,
+            model_server,
+            relay,
+            serving,
+            bridge,
+            send,
+            incoming,
+            ..
+        } = self;
+        holds.lock().unwrap().clear();
+        send.try_send(UiAction::Quit).unwrap();
+        finish_bridge(bridge, &incoming.unwrap()).await;
+        relay.await.unwrap();
+        serving.await.unwrap();
+        model_server.abort();
+        assert!(model_server.await.unwrap_err().is_cancelled());
+    }
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attached_stale_baseline_is_requested_again() {
+    rejected_baseline(false).await;
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attached_baseline_behind_a_painted_preview_is_requested_again() {
+    rejected_baseline(true).await;
+}
+
+/// #694: a selected History baseline the UI rejects stays due until one is
+/// accepted, so a reply sent over IPC still reaches the selected view.
+async fn rejected_baseline(preview_first: bool) {
+    use crate::protocol::{AttachmentRemoveArgs, Command, Deliver, MessageSendArgs};
+    use crate::test_streaming_provider::sse;
+    use serde_json::json;
+    use shellboy_protocol::event_reply::EventsWaitResult;
+    let mut attached = HeldAttached::start(!preview_first).await;
+    let thread = attached.thread.clone();
+    let data_dir = attached.data_dir.clone();
+    let text = "reply after a rejected baseline";
+    let held = if preview_first {
+        attached.hold(|command| {
+            matches!(command, Command::EventsWait(args) if args.history_display && args.timeout_ms > 0)
+        })
+    } else {
+        attached.hold(|command| matches!(command, Command::HistoryWindow(_)))
+    };
+    let (generation, scope) = attached.select();
+    let painted = || scope.upgrade().unwrap().lock().unwrap().painted();
+    let deadline = crate::test_watchdog::deadline::Deadline::new("rejected selected baseline");
+    crate::test_watchdog::watchdog("rejected selected baseline", async {
+        let current_view = |update: &AttachedUpdate| {
+            matches!(update, UiUpdate::CurrentView { thread_id, generation: g, .. }
+                if thread_id == &thread && *g == generation)
+        };
+        let (held, release) = held;
+        let provider = if preview_first {
+            // The selection's baseline is accepted and its scoped wait is held.
+            let (mut history, mut baseline) = (false, false);
+            while !history || !baseline {
+                let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
+                history |= matches!(&update, UiUpdate::History { thread_id, generation: g, .. }
+                    if thread_id == &thread && *g == generation);
+                baseline |= current_view(&update);
+                attached.ui.apply(update);
+            }
+            let cursor = held.await.unwrap();
+            let admitted = crate::ipc::call(&data_dir, Command::MessageSend(MessageSendArgs {
+                max_model_requests: None, resume_recovery: false, human: false, sender_label: None,
+                deliver: Deliver::Next, thread_id: Some(thread.clone()), text: "Show a reply".into(),
+            }), None, None).await.unwrap();
+            assert!(admitted.ok, "{:?}", admitted.error);
+            let provider = attached.model_requests.recv().await.unwrap();
+            provider.delta(text);
+            // The held wait's page will carry the saved input and this live text.
+            let mut after = cursor;
+            loop {
+                let args = serde_json::from_value(json!({
+                    "change_cursor": after, "thread_ids": [thread], "include_text": true,
+                    "timeout_ms": 30_000,
+                })).unwrap();
+                let response = crate::ipc::call(&data_dir, Command::EventsWait(args), None, None).await.unwrap();
+                assert!(response.ok, "{response:?}");
+                let page: EventsWaitResult = serde_json::from_value(response.result.unwrap()).unwrap();
+                if page.live_text.unwrap_or_default().iter().any(|live| {
+                    live.deltas.iter().any(|delta| !delta.reasoning && delta.text == text)
+                }) {
+                    break;
+                }
+                after = Some(page.change_cursor);
+            }
+            release.send(()).unwrap();
+            // A dropped append recovers the page with a preview and a baseline; both
+            // take their ticket before the preview paints, which then precedes the baseline.
+            let (mut preview, mut baseline) = (None, None);
+            while preview.is_none() || baseline.is_none() {
+                let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
+                if matches!(&update, UiUpdate::SavedHistoryAppend { thread_id, .. } if thread_id == &thread) {
+                    continue;
+                }
+                if matches!(&update, UiUpdate::SelectedPreview { thread_id, generation: g, .. }
+                    if thread_id == &thread && *g == generation)
+                {
+                    preview = Some(update);
+                } else if current_view(&update) {
+                    baseline = Some(update);
+                } else {
+                    attached.ui.apply(update);
+                }
+            }
+            attached.ui.apply(preview.unwrap());
+            assert!(painted(), "the preview paints the live reply");
+            attached.ui.apply(baseline.unwrap());
+            provider
+        } else {
+            held.await.unwrap();
+            // The baseline is read before the selection's History; hold its application.
+            let baseline = loop {
+                let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
+                if current_view(&update) {
+                    break update;
+                }
+                attached.ui.apply(update);
+            };
+            // A newer selection revision makes the held baseline stale.
+            let removed = crate::ipc::call(&data_dir, Command::AttachmentRemove(AttachmentRemoveArgs {
+                thread_id: Some(thread.clone()), attachment_id: attached.attachment.clone().unwrap(),
+            }), None, None).await.unwrap();
+            assert!(removed.ok, "{removed:?}");
+            release.send(()).unwrap();
+            loop {
+                let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
+                let history = matches!(&update, UiUpdate::History { thread_id, generation: g, .. }
+                    if thread_id == &thread && *g == generation);
+                attached.ui.apply(update);
+                if history {
+                    break;
+                }
+            }
+            attached.ui.apply(baseline);
+            let admitted = crate::ipc::call(&data_dir, Command::MessageSend(MessageSendArgs {
+                max_model_requests: None, resume_recovery: false, human: false, sender_label: None,
+                deliver: Deliver::Next, thread_id: Some(thread.clone()), text: "Show a reply".into(),
+            }), None, None).await.unwrap();
+            assert!(admitted.ok, "{:?}", admitted.error);
+            attached.model_requests.recv().await.unwrap()
+        };
+        provider.raw(sse(&json!({"type":"response.completed","response":{
+            "id":"native-reply", "status":"completed", "output":[{"type":"message", "role":"assistant", "id":"fixture-message",
+                "status":"completed", "content":[{"type":"output_text","text":text}]}]
+        }})));
+        drop(provider);
+        loop {
+            let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
+            attached.ui.apply(update);
+            if !painted() && attached.ui.view().nodes().iter().any(|node| node.text == text) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    attached.finish().await;
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attached_saved_header_refreshes_while_the_baseline_is_held() {
+    use crate::protocol::{Command, ThreadSetArgs};
+    let mut attached = HeldAttached::start(false).await;
+    let thread = attached.thread.clone();
+    let (baseline_held, release_baseline) = attached.hold(
+        |command| matches!(command, Command::ConversationObserve(args) if args.display.is_some()),
+    );
+    let (header_arrived, header_held) = tokio::sync::oneshot::channel();
+    let (release_header, header_release) = tokio::sync::oneshot::channel();
+    assert!(
+        attached
+            .control
+            .header_barrier
+            .lock()
+            .unwrap()
+            .replace((thread.clone(), header_arrived, header_release))
+            .is_none()
+    );
+    let (generation, _) = attached.select();
+    let deadline = crate::test_watchdog::deadline::Deadline::new("saved header refresh");
+    crate::test_watchdog::watchdog("saved header refresh", async {
+        baseline_held.await.unwrap();
+        header_held.await.unwrap();
+        let title = "saved while the baseline is held";
+        let changed = crate::ipc::call(
+            &attached.data_dir,
+            Command::ThreadSet(Box::new(ThreadSetArgs {
+                thread_id: Some(thread.clone()),
+                title: Some(title.into()),
+                ..Default::default()
+            })),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(changed.ok, "{changed:?}");
+        release_header.send(()).unwrap();
+        loop {
+            let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
+            let refreshed = matches!(&update, UiUpdate::SelectedHeader { generation: g, details, .. }
+                if *g == generation && details.thread_id == thread && details.title == title);
+            attached.ui.apply(update);
+            if refreshed {
+                break;
+            }
+        }
+        release_baseline.send(()).unwrap();
+    })
+    .await
+    .unwrap();
+    attached.finish().await;
 }
 
 async fn assert_scoped_metadata_preserves_selected_paint(
