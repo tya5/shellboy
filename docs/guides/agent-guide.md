@@ -1688,7 +1688,9 @@ index. `removed: true` still means the durable decision, and `reclaim_pending: t
 
 At a task boundary, after the push or report, review your own conversation once.
 Use `thread get`'s `context_usage.last_successful_attempt.input_tokens` (the last
-actual input, if reported) and `history list`'s large ranges as evidence. Do not
+actual input, if reported) and `history list`'s large ranges as evidence. On an
+agent connection the agent's own occupancy is `agent_context` (`used`, `size`); the
+billed input is the sum over every request inside the prompt. Do not
 start a new conversation as a substitute for this cleanup. Spill large tool outputs from completed work that are no longer
 needed with `compact --spill --from NODE --to NODE`; summarize a completed range
 with `compact --summary --from NODE --to NODE` when only its key facts are needed.
