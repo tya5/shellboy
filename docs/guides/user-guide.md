@@ -513,6 +513,16 @@ Core if you want to validate the file, then use `config get` to confirm the owne
   returned an error code. Sign in to the agent or choose a supported model or
   effort before deciding whether to retry. Unclassified failures still show the
   generic message.
+- To give the agent a fresh native session in the same Thread, for example when it has become slow,
+  run `shellboy thread set --thread THREAD --agent-session-reset`, or ask the agent to run it for its own
+  Thread. The Thread keeps its ID, title, parent, settings, History, and pending messages and replies.
+  From the next Turn the agent opens a new session and reads earlier History on demand, starting at
+  its end. What lived only in the old session is lost: the agent's own context and summaries, the files
+  it had read, its todo or plan state, permission choices made in that session, and background work of
+  the old process. Have the agent write a short handoff note into the conversation first. A running
+  Turn finishes in the old session; a Turn waiting for recovery starts the new session when you resume
+  it. If the new session cannot be opened, the Turn stops for recovery and you resume it; nothing is
+  retried by itself.
 - Use `/models local_agent` to see the model IDs currently published for the loaded agent
   definition, or `/model local_agent MODEL_ID` to set an ID directly. Listing does not start the
   handler. If no capabilities are published or the handler declares no IDs, the list is empty.
