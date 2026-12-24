@@ -235,6 +235,7 @@ impl IndexService {
     /// One read-only owner snapshot; it does not wait behind index writes.
     pub async fn status(self: &Arc<Self>, args: IndexStatusArgs) -> Result<IndexStatus, ApiError> {
         let selection = args.selection();
+        let inventory = args.inventory;
         // Untrusted cursor JSON and large explicit scopes are decoded here,
         // never on the DB worker.
         let coverage = args
@@ -251,9 +252,15 @@ impl IndexService {
         let family = self.failure_key().map(str::to_owned);
         let auto_history = self.config.indexing.auto_history;
         let mut status = crate::control::db::read_only(&self.database, "IndexStatus", move |db| {
-            let mut status =
-                read_status(db, selection, keys.clone(), family.clone(), auto_history)?;
-            observations::enrich(db, &mut status, &keys, family.as_deref())?;
+            let mut status = read_status(
+                db,
+                selection,
+                keys.clone(),
+                family.clone(),
+                auto_history,
+                inventory,
+            )?;
+            observations::enrich(db, &mut status, &keys, family.as_deref(), inventory)?;
             Ok(status)
         })
         .await?;
@@ -506,12 +513,20 @@ fn select_space_tx(tx: &Transaction<'_>, id: &str, keys: &[String]) -> Result<bo
     changed |= store::set_meta_changed(tx, IndexKeys::ACTIVE_SPACE, id)?;
     Ok(changed)
 }
+/// Counts of the jobs that are not done, the backlog: a seek per state on `jobs_ready`, so
+/// the read follows the live work and not the indexed history (#743).
+pub(super) const LIVE_JOB_COUNTS: &str = "SELECT state,CASE WHEN NOT ?2 AND state='pending' THEN COALESCE(json_extract(authorized_watermark,'$.authorization'),'') LIKE 'new-finalized%' ELSE 0 END AS held,COUNT(*) FROM embedding_job WHERE space_id=?1 AND state IN ('pending','running','failed') GROUP BY state,held";
+/// The inventory of finished jobs: counted from `jobs_ready` alone, only when asked for.
+pub(super) const DONE_JOB_COUNT: &str =
+    "SELECT count(*) FROM embedding_job WHERE space_id=?1 AND state='done'";
+
 fn read_status(
     db: &Connection,
     args: IndexArgs,
     keys: Vec<String>,
     family: Option<String>,
     auto_history: bool,
+    inventory: bool,
 ) -> Result<IndexStatus, StorageError> {
     let embedding_job_sql = "SELECT source_node_id,error_json FROM embedding_job WHERE space_id=?1 AND state='failed' ORDER BY id LIMIT 1";
     let explicit = args.space_id.is_some();
@@ -523,7 +538,7 @@ fn read_status(
         held_auto_history: 0,
         pending: 0,
         running: 0,
-        done: 0,
+        done: inventory.then_some(0),
         failed: 0,
         paused: false,
         recovery: None,
@@ -637,9 +652,7 @@ fn read_status(
         }
     }
     for space in spaces {
-        let mut statement = db.prepare(
-            "SELECT state,CASE WHEN NOT ?2 AND state='pending' THEN COALESCE(json_extract(authorized_watermark,'$.authorization'),'') LIKE 'new-finalized%' ELSE 0 END AS held,COUNT(*) FROM embedding_job WHERE space_id=?1 GROUP BY state,held",
-        )?;
+        let mut statement = db.prepare(LIVE_JOB_COUNTS)?;
         for row in statement.query_map(params![&space, auto_history], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -652,10 +665,12 @@ fn read_status(
                 "pending" if held => status.held_auto_history += count as u64,
                 "pending" => status.pending += count as u64,
                 "running" => status.running += count as u64,
-                "done" => status.done += count as u64,
                 "failed" => status.failed += count as u64,
                 _ => {}
             }
+        }
+        if let Some(done) = &mut status.done {
+            *done += db.query_row(DONE_JOB_COUNT, [&space], |row| row.get::<_, i64>(0))? as u64;
         }
         if status.reason.is_none() {
             let failure: Option<(String, Option<String>)> = db
@@ -1148,8 +1163,9 @@ mod retained_bytes_tests {
             INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state)
               SELECT 'j'||id,id,'n',0,'canonical','h',0,1,'done' FROM index_space WHERE id IN ('s000','s001','s200');
             INSERT INTO embedding_chunk SELECT 'c'||id,id,space_id,'n',0,0,1,'h',1 FROM embedding_job;").unwrap();
-        let mut status = read_status(&db, IndexArgs::default(), Vec::new(), None, true).unwrap();
-        observations::enrich(&db, &mut status, &[], None).unwrap();
+        let mut status =
+            read_status(&db, IndexArgs::default(), Vec::new(), None, true, true).unwrap();
+        observations::enrich(&db, &mut status, &[], None, true).unwrap();
         assert_eq!(status.spaces_total, 201);
         assert!(status.spaces_truncated);
         assert_eq!(status.spaces.len(), 200);
@@ -1177,8 +1193,9 @@ mod status_cost_tests {
         let mut trace = StatementObservation::install_exhaustive_for_tests(&mut db);
         let db = trace.connection();
         let keys = vec!["profile".to_owned()];
-        let mut status = read_status(db, IndexArgs::default(), keys.clone(), None, true).unwrap();
-        observations::enrich(db, &mut status, &keys, None).unwrap();
+        let mut status =
+            read_status(db, IndexArgs::default(), keys.clone(), None, true, true).unwrap();
+        observations::enrich(db, &mut status, &keys, None, true).unwrap();
         assert_eq!((status.pending, status.running, status.failed), (0, 0, 0));
         assert!(status.probes.is_empty());
         trace.counters()
@@ -1190,5 +1207,94 @@ mod status_cost_tests {
         let long = status_counters(2_000);
         assert_eq!(long.fullscan_steps, 0, "a status statement scans app_meta");
         assert_eq!(long.vm_steps, empty.vm_steps);
+    }
+
+    /// One active space with `done` finished jobs, one chunk each, and a status read of it.
+    fn inventory_read(
+        done: usize,
+        inventory: bool,
+    ) -> (IndexStatus, crate::storage::statement_observation::Counters) {
+        let mut db = Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO index_space VALUES('s','profile','model',8,'splitter','active','shellboy_vec_s',NULL);
+             INSERT INTO node(id,kind,created_at) VALUES('n','user','now');",
+        )
+        .unwrap();
+        db.execute_batch(&format!(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<{done})
+             INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state)
+               SELECT printf('j%06d',i),'s','n',0,'canonical','h',i,i,'done' FROM n;
+             INSERT INTO embedding_chunk SELECT 'c'||substr(id,2),id,space_id,'n',0,span_start,span_end,'h',span_start FROM embedding_job"
+        ))
+        .unwrap();
+        let mut trace = StatementObservation::install_exhaustive_for_tests(&mut db);
+        let db = trace.connection();
+        let args = IndexArgs {
+            space_id: Some("s".into()),
+            ..Default::default()
+        };
+        let mut status = read_status(db, args, Vec::new(), None, true, inventory).unwrap();
+        observations::enrich(db, &mut status, &[], None, inventory).unwrap();
+        (status, trace.counters())
+    }
+
+    #[test]
+    fn a_status_read_without_inventory_does_not_count_the_history() {
+        let (short, few) = inventory_read(1, false);
+        let (long, many) = inventory_read(2_000, false);
+        for status in [&short, &long] {
+            assert_eq!(status.done, None);
+            assert_eq!(status.retained_vector_payload_bytes, None);
+            assert!(status.shrink.is_none());
+            assert!(
+                status.spaces.iter().all(|space| {
+                    space.segments.is_none() && space.vector_payload_bytes.is_none()
+                })
+            );
+        }
+        assert_eq!(many.fullscan_steps, 0);
+        assert_eq!(many.vm_steps, few.vm_steps);
+        // The same read asked for the inventory reports it.
+        let (full, _) = inventory_read(2_000, true);
+        assert_eq!(full.done, Some(2_000));
+        assert_eq!(full.spaces[0].segments, Some(2_000));
+        assert_eq!(full.spaces[0].vector_payload_bytes, Some(2_000 * 8 * 4));
+    }
+
+    /// The statements that walk or seek the jobs and chunks of a space keep their plans.
+    #[test]
+    fn the_job_and_chunk_counts_use_their_indexes() {
+        let db = Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
+        let plan = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> String {
+            let mut statement = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = statement
+                .query_map(params, |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            rows.join("\n")
+        };
+        let live = plan(LIVE_JOB_COUNTS, &[&"s", &false]);
+        assert!(
+            live.contains("USING INDEX jobs_ready (space_id=? AND state=?)"),
+            "{live}"
+        );
+        let done = plan(DONE_JOB_COUNT, &[&"s"]);
+        assert!(
+            done.contains("COVERING INDEX jobs_ready (space_id=? AND state=?)"),
+            "{done}"
+        );
+        for sql in [observations::CHUNK_COUNT, observations::CHUNK_EXISTS] {
+            let chunks = plan(sql, &[&"s"]);
+            assert!(
+                chunks.contains("COVERING INDEX") && chunks.contains("(space_id=?)"),
+                "{chunks}"
+            );
+        }
+        for text in [&live, &done] {
+            assert!(!text.contains("SCAN"), "{text}");
+        }
     }
 }

@@ -2269,6 +2269,7 @@ impl From<IndexStatusOptions> for wire::IndexStatusArgs {
             source_ids: value.target.source_ids,
             coverage: value.coverage,
             coverage_cursor: value.coverage_cursor,
+            inventory: true,
         }
     }
 }

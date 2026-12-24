@@ -1,11 +1,18 @@
 //! Bounded read-only space, probe and historical pause projections.
 use super::*;
 use crate::protocol::{IndexProbeObservation, IndexSpaceStatus};
+/// A space's chunk count and whether it has any, from the `UNIQUE(space_id,vec_row_id)` index
+/// alone (#743). The count is read only for an inventory; "any" stops at the first entry.
+pub(super) const CHUNK_COUNT: &str = "SELECT count(*) FROM embedding_chunk WHERE space_id=?1";
+pub(super) const CHUNK_EXISTS: &str =
+    "SELECT EXISTS(SELECT 1 FROM embedding_chunk WHERE space_id=?1)";
+
 pub(super) fn enrich(
     db: &Connection,
     status: &mut IndexStatus,
     keys: &[String],
     family: Option<&str>,
+    inventory: bool,
 ) -> Result<(), StorageError> {
     let mut pause_keys = family
         .into_iter()
@@ -32,17 +39,19 @@ pub(super) fn enrich(
     status.spaces_truncated = status.spaces_total > ids.len() as u64;
     for id in ids {
         let space = load_space(db, &id)?.ok_or_else(serde_error)?;
-        let count = db.query_row(
-            "SELECT count(*) FROM embedding_chunk WHERE space_id=?1",
-            [&id],
-            |r| r.get::<_, i64>(0),
-        )? as u64;
-        let bytes = count
-            .checked_mul(space.dimension as u64)
-            .and_then(|n| n.checked_mul(space.element_bytes()))
-            .ok_or_else(serde_error)?;
         // Paid vectors kept until a person removes them; they count as logical data.
-        let retained = space.state == "inactive" && count > 0;
+        let retained = space.state == "inactive"
+            && db.query_row(CHUNK_EXISTS, [&id], |r| r.get::<_, bool>(0))?;
+        let inventory = if inventory {
+            let count = db.query_row(CHUNK_COUNT, [&id], |r| r.get::<_, i64>(0))? as u64;
+            let bytes = count
+                .checked_mul(space.dimension as u64)
+                .and_then(|n| n.checked_mul(space.element_bytes()))
+                .ok_or_else(serde_error)?;
+            Some((count, bytes))
+        } else {
+            None
+        };
         status.spaces.push(IndexSpaceStatus {
             partial: meta(db, &IndexKeys::partial(&id))?.map(|_| true),
             retained_remove_with: retained
@@ -52,22 +61,25 @@ pub(super) fn enrich(
             model: space.model,
             dimension: space.dimension,
             requested_dimensions: space.requested_dimensions,
-            segments: count,
-            vector_payload_bytes: bytes,
+            segments: inventory.map(|(count, _)| count),
+            vector_payload_bytes: inventory.map(|(_, bytes)| bytes),
             state: space.state,
             selected: status.space_id.as_deref() == Some(&id),
             int8_scale: space.int8_scale,
         });
     }
-    let retained_bytes: i64 = db.query_row(
-        "SELECT COALESCE(SUM((SELECT count(*) FROM embedding_chunk WHERE space_id=s.id)
+    if inventory {
+        let retained_bytes: i64 = db.query_row(
+            "SELECT COALESCE(SUM((SELECT count(*) FROM embedding_chunk WHERE space_id=s.id)
                  * s.dimension * CASE WHEN s.int8_scale IS NULL THEN 4 ELSE 1 END), 0)
              FROM index_space s WHERE s.state='inactive'",
-        [],
-        |row| row.get(0),
-    )?;
-    status.retained_vector_payload_bytes = (retained_bytes > 0).then_some(retained_bytes as u64);
-    status.shrink = shrink::status(db)?;
+            [],
+            |row| row.get(0),
+        )?;
+        status.retained_vector_payload_bytes =
+            (retained_bytes > 0).then_some(retained_bytes as u64);
+        status.shrink = shrink::status(db)?;
+    }
     let mut q=db.prepare("SELECT value FROM app_meta WHERE key>=?1 AND key<?2 ORDER BY json_extract(value,'$.checked_at') DESC,key DESC LIMIT 32")?;
     for value in q.query_map(IndexKeys::probe_range(), |r| r.get::<_, String>(0))? {
         status

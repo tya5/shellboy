@@ -173,7 +173,7 @@ async fn saved_signal_is_distinct_from_wake_and_observes_claim_then_finished_or_
             .unwrap();
         let status = service.status(args.into()).await.unwrap();
         assert_eq!(status.running, 0);
-        assert_eq!(status.done, u64::from(success));
+        assert_eq!(status.done, Some(u64::from(success)));
         assert_eq!(status.failed, u64::from(!success));
         assert_eq!(status.paused, !success);
         assert!(
