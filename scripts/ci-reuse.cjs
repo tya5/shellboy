@@ -1,4 +1,5 @@
-// Only genuine first-attempt native checks qualify; a reuse-only run cannot chain.
+// Only genuine native checks qualify, judged by the run's latest jobs (a run that a rerun
+// completed counts; a reuse-only run cannot chain because its required jobs are skipped).
 const requiredJobs = [
   'check (ubuntu-latest)', 'check (ubuntu-latest shard 2)',
   'check (macos-latest)', 'check (macos-latest shard 2)', 'check (macos-latest shard 3)',
@@ -62,7 +63,7 @@ async function decide({github, context}) {
   });
   for (const run of runs) {
     if (run.id === context.runId || run.head_sha !== context.sha ||
-        run.status !== 'completed' || run.conclusion !== 'success' || run.run_attempt !== 1 ||
+        run.status !== 'completed' || run.conclusion !== 'success' ||
         run.head_repository?.id !== context.payload.repository.id ||
         !['push', 'workflow_dispatch'].includes(run.event)) continue;
     const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
@@ -70,7 +71,7 @@ async function decide({github, context}) {
     });
     if (requiredJobs.every(name => jobs.filter(job => job.name === name).length === 1 &&
         jobs.find(job => job.name === name).conclusion === 'success')) {
-      return {reuse: true, reason: `Reusing first-attempt native checks for ${context.sha}: ${run.html_url}`};
+      return {reuse: true, reason: `Reusing the native checks of ${context.sha}: ${run.html_url}`};
     }
   }
   return {reuse: false, reason: `No qualifying three-OS run for ${context.sha}; executing full checks.`};

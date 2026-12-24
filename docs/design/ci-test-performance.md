@@ -205,11 +205,13 @@ exceptions for real-time deadline and elapsed assertions.
 Keep both main push and manual Rust checks triggers. A small prerequisite job
 runs only on main pushes and uses the existing read-only Actions API permission.
 It queries completed `ci.yml` runs by `head_sha=github.sha`, then accepts only
-a successful first-attempt run of this repository on exactly the same SHA.
+a successful run of this repository on exactly the same SHA. The run's latest jobs
+decide (#749): a run that a rerun completed, for example for a missing runner,
+qualifies like any other, so the main push does not repeat a batch that passed.
 Require actual success on both Ubuntu, all three macOS, and both Windows shards,
 plus `check (macOS DB observation)` (#623, #629, #717);
-a skipped job, Windows-only experiment, rerun or reuse-only push is not qualifying
-evidence. Log the source run URL in the job log and summary. API errors, absent
+a skipped, failed or missing required job in the latest jobs, a Windows-only
+experiment or a reuse-only push is not qualifying evidence. Log the source run URL in the job log and summary. API errors, absent
 evidence and unexpected responses run the full checks instead of reusing.
 Manual dispatch always executes checks. Measurement/release jobs are unchanged.
 
@@ -218,8 +220,9 @@ conflicting branches to their authors without resolving their code, dispatches
 one ordinary three-OS batch and fast-forwards main to that exact passing SHA.
 If main moved, rebuild/recheck the batch. Bisect failing batches by constituent
 branch, returning failures with test names and run URLs; land passing subsets.
-Do not treat a failed-job rerun as batch qualification. Report intermittent
-failures with their original evidence rather than retrying into success.
+A rerun counts only through the run's latest jobs (see above), never as a retry
+that hides a failure: report intermittent failures with their original evidence
+rather than retrying into success.
 
 Historically, the reviewer narrowed #92 to reuse only on 2026-10-31 after observing limited
 benefit from two Windows jobs: repeated all-target build/link work outweighed
