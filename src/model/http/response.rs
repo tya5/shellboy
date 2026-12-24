@@ -588,8 +588,11 @@ impl HttpModelClient {
                 error.status = Some(429);
                 return Err(error.into());
             }
-            let error =
+            let mut error =
                 http_error_observed(response, &mut context, &mut facts.http_error_complete).await;
+            if self.connection.api == Api::AnthropicMessages {
+                dialect::messages::mark_context_limit(&mut error);
+            }
             // Only a 429 that did not establish quota updates transport feedback.
             if status.as_u16() == 429 && error.usage_limit.is_none() {
                 self.rate_gate.throttle(facts.retry_after, rate_generation);

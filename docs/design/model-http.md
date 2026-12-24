@@ -14,7 +14,7 @@ TLS設定は接続profileごとの `ssl_verify`（既定true）をクライア�
 
 ResponsesのContent-Typeは `text/event-stream` を基本とする。利用者のproxyが要求の `stream:true` に対して `application/json` の完成responseを返した場合だけ、同じResponsesオブジェクトを完成検証へ渡す。これは同じ要求への本文表現の正規化であり、別HTTP要求・別APIへ切り替えない。JSON時は同じ終端イベントをチャネルへ渡す。他のContent-Typeはプロトコルエラーにする。この互換判断は採用済み。再確認条件は実proxyが不正なContent-Typeを返す場合で、無条件の推測解析へ拡張しない。
 
-HTTP失敗本文は64 KiBまで読み、messageを16,384文字・provider codeを256文字へ制限する。JSONエラーの元code/messageとHTTP statusを保持し、非JSON本文は有界の本文情報を表示する。切詰めを明示する。context超過は既定の明示codeだけで判定し、HTTP 400/413/502やmessage中のcontextという語から自動圧縮を推測しない。reqwestの表示エラーはURLを含み得るため使わず、接続/本文段階を示す固定のtransportメッセージを返す。providerの診断文に設定済みheader/鍵/API rootが現れた場合は伏せる。実会話・資格情報を自動ログしない。
+HTTP失敗本文は64 KiBまで読み、messageを16,384文字・provider codeを256文字へ制限する。JSONエラーの元code/messageとHTTP statusを保持し、非JSON本文は有界の本文情報を表示する。切詰めを明示する。context超過は既定の明示codeだけで判定し（例外はcodeを持たないMessagesの文書化された400 `invalid_request_error`「prompt is too long」だけ、[#748](https://github.com/tya5/shellboy/issues/748)）、HTTP 400/413/502やmessage中のcontextという語から自動圧縮を推測しない。reqwestの表示エラーはURLを含み得るため使わず、接続/本文段階を示す固定のtransportメッセージを返す。providerの診断文に設定済みheader/鍵/API rootが現れた場合は伏せる。実会話・資格情報を自動ログしない。
 
 `embeddings(model, input, expected_dimension, requested_dimensions, cancel)` posts one float-encoded `/embeddings` request. `expected_dimension` validates the response only; optional `requested_dimensions` sends the unchanged integer `dimensions` field and also validates that length. Native mode omits the field exactly as before. Zero dimensions or conflicting expected/requested dimensions fail before HTTP. Validate exact count, an integer index permutation, nonempty vectors, finite f32 values and uniform expected length before returning any result; return vectors in input order. An initially unknown length is returned as an observation and does not itself create a space. Never truncate vectors or fall back to another dimension. Failure/cancellation adopts nothing; source witnesses, pause and retry belong to the index worker. The existing embedding response cap remains 16 MiB. See [index operations](index-operations.md).
 
@@ -382,11 +382,15 @@ models) read on 2026-11-01; no real provider call has been made.
   with unknown rather than retaining an obsolete value.
   `cache_creation_input_tokens` is also saved on its own as
   `input_tokens_details.cache_creation_tokens` (#127).
-- Errors: an in-stream `error` event and an HTTP error body
-  `{"type":"error","error":{"type","message"}}` map `error.type` to the provider
-  code. `overloaded_error` (529) and `rate_limit_error` (429) are retried by the
-  existing transient rules; `request_too_large` (413) and `invalid_request_error`
-  (400) are not.
+- Errors: an in-stream `error` event `{"type":"error","error":{"type","message"}}`
+  maps `error.type` to the provider code; an HTTP error body keeps `error.type`
+  beside its status. `overloaded_error` (529) and `rate_limit_error` (429) are
+  retried by the existing transient rules; `request_too_large` (413) and
+  `invalid_request_error` (400) are not. One exception is the documented context
+  refusal, which has no code: an HTTP 400 `invalid_request_error` whose message
+  starts with `prompt is too long` is a context limit, so the existing reduction
+  and retry apply ([#748](https://github.com/tya5/shellboy/issues/748)). Anthropic
+  does not document it as a stream error, and a stream error is not matched.
 - Summary requests and `input_characters` use the same encoder.
 
 ### Cross-API output-limit classification (#293)

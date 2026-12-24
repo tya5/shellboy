@@ -686,6 +686,18 @@ pub(super) fn decode_json(raw: Value) -> Result<Value, ModelError> {
     Err(protocol("Messages response was not a stream"))
 }
 
+/// The documented context-window refusal: "If the input alone already exceeds
+/// the model's context window, the API returns a 400 `invalid_request_error`
+/// (\"prompt is too long\")" (platform.claude.com, build-with-claude/
+/// context-windows). It has no code, so the dialect recognizes it here and
+/// the shared context-limit reduction applies. A stream error event is not
+/// documented for it and is not matched.
+pub(crate) fn mark_context_limit(error: &mut ModelError) {
+    error.context_limit |= error.status == Some(400)
+        && error.provider_type == crate::model::ProviderErrorType::InvalidRequest
+        && error.message.starts_with("prompt is too long");
+}
+
 /// Map `{"type":"error","error":{"type","message"}}` onto the shared provider
 /// error: `error.type` becomes the provider code.
 pub(super) fn provider_error(raw: &Value) -> ModelError {

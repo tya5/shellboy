@@ -121,6 +121,24 @@ impl TransportCause {
     }
 }
 
+/// The provider error types a dialect decision reads; any other is `Other`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ProviderErrorType {
+    #[default]
+    Other,
+    RequestTooLarge,
+    InvalidRequest,
+}
+impl ProviderErrorType {
+    fn of(value: &Value) -> Self {
+        match value.as_str() {
+            Some("request_too_large") => Self::RequestTooLarge,
+            Some("invalid_request_error") => Self::InvalidRequest,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error)]
 #[error("{kind}: {message}")]
 pub struct ModelError {
@@ -128,8 +146,14 @@ pub struct ModelError {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<String>,
+    /// The provider's `error.type`, for a dialect whose errors carry no code.
     #[serde(skip)]
-    pub(crate) request_too_large_type: bool,
+    pub(crate) provider_type: ProviderErrorType,
+    /// A context-window refusal the dialect recognized without a code
+    /// (Messages: `dialect::messages::mark_context_limit`). Saved with the
+    /// error, so a reader of the saved attempt classifies it the same way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) context_limit: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,7 +173,8 @@ impl ModelError {
             kind: kind.into(),
             message: message.into(),
             provider_code: None,
-            request_too_large_type: false,
+            provider_type: ProviderErrorType::Other,
+            context_limit: false,
             status: None,
             transport_cause: None,
             http_observation: None,
@@ -159,14 +184,15 @@ impl ModelError {
         }
     }
     pub fn is_context_limit(&self) -> bool {
-        matches!(
-            self.provider_code.as_deref(),
-            Some(
-                "context_length_exceeded"
-                    | "max_context_length_exceeded"
-                    | "context_window_exceeded"
+        self.context_limit
+            || matches!(
+                self.provider_code.as_deref(),
+                Some(
+                    "context_length_exceeded"
+                        | "max_context_length_exceeded"
+                        | "context_window_exceeded"
+                )
             )
-        )
     }
     /// #182: the documented preserved-thinking rejection ("Invalid `signature`
     /// in `thinking` block. The block is bound to a different conversation.").
@@ -210,7 +236,8 @@ impl ModelError {
                 .unwrap_or("Proxy returned an error without a message")
                 .to_owned(),
             provider_code: error.get("code").and_then(Value::as_str).map(str::to_owned),
-            request_too_large_type: error["type"] == "request_too_large",
+            provider_type: ProviderErrorType::of(&error["type"]),
+            context_limit: false,
             status,
             transport_cause: None,
             stream_provider_status: None,

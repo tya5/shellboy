@@ -5,7 +5,7 @@ use crate::model::wire_bytes::{self, ItemTag, Labels};
 use std::ops::Deref;
 
 mod chat;
-mod messages;
+pub(crate) mod messages;
 pub(crate) mod request_rejection;
 mod responses;
 use chat::Chat;
