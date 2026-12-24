@@ -24,6 +24,12 @@ enum AgentStop {
     HandlerExited {
         exit_code: Option<i32>,
         exit_signal: Option<i32>,
+        /// The handler's last stderr bytes (#733); absent when it wrote none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stderr_tail: Option<String>,
+        /// Older stderr was dropped to keep the tail inside its bound.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        stderr_truncated: bool,
     },
 }
 
@@ -728,7 +734,7 @@ pub(super) async fn drive(
         cancel: cancel.clone(),
         terminal: terminal.clone(),
     };
-    let mut completion = match control
+    let (mut completion, mut stderr) = match control
         .publish_agent_turn(&slot, snapshot.profile_revision, generation.clone(), lane)
         .await
     {
@@ -751,9 +757,12 @@ pub(super) async fn drive(
                         return if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
                     }
                     let status = completion.borrow().clone();
+                    let tail = super::super::handler_stderr::finished(&mut stderr).await.filter(|tail| !tail.text.is_empty());
                     let error = stopped("Agent handler stopped before finishing the Turn", AgentStop::HandlerExited {
                         exit_code: status.as_ref().and_then(|status| status.exit_code),
                         exit_signal: status.as_ref().and_then(|status| status.exit_signal),
+                        stderr_truncated: tail.as_ref().is_some_and(|tail| tail.truncated),
+                        stderr_tail: tail.map(|tail| tail.text),
                     });
                     return recover(control, snapshot, error, steps.is_some().then(|| attempt.clone())).await;
                 },
