@@ -542,7 +542,7 @@ async fn selected_reply_handoff(scrolled: bool, miss_offer: bool, failed_attachm
         // candidate cut racing initial History is not proof of first paint.
         loop {
             let update = next_on_blocking_worker(&mut incoming, &deadline).await;
-            let selected = matches!(&update, UiUpdate::History { thread_id, generation: g, .. }
+            let selected = matches!(&update, UiUpdate::CurrentView { thread_id, generation: g, .. }
                 if thread_id == &thread && *g == generation);
             ui.apply(update);
             if selected {
@@ -968,13 +968,11 @@ async fn rejected_baseline(preview_first: bool) {
     let thread = attached.thread.clone();
     let data_dir = attached.data_dir.clone();
     let text = "reply after a rejected baseline";
-    let held = if preview_first {
+    let held = preview_first.then(|| {
         attached.hold(|command| {
             matches!(command, Command::EventsWait(args) if args.history_display && args.timeout_ms > 0)
         })
-    } else {
-        attached.hold(|command| matches!(command, Command::HistoryWindow(_)))
-    };
+    });
     let (generation, scope) = attached.select();
     let painted = || scope.upgrade().unwrap().lock().unwrap().painted();
     let deadline = crate::test_watchdog::deadline::Deadline::new("rejected selected baseline");
@@ -983,14 +981,11 @@ async fn rejected_baseline(preview_first: bool) {
             matches!(update, UiUpdate::CurrentView { thread_id, generation: g, .. }
                 if thread_id == &thread && *g == generation)
         };
-        let (held, release) = held;
-        let provider = if preview_first {
+        let provider = if let Some((held, release)) = held {
             // The selection's baseline is accepted and its scoped wait is held.
-            let (mut history, mut baseline) = (false, false);
-            while !history || !baseline {
+            let mut baseline = false;
+            while !baseline {
                 let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
-                history |= matches!(&update, UiUpdate::History { thread_id, generation: g, .. }
-                    if thread_id == &thread && *g == generation);
                 baseline |= current_view(&update);
                 attached.ui.apply(update);
             }
@@ -1043,8 +1038,7 @@ async fn rejected_baseline(preview_first: bool) {
             attached.ui.apply(baseline.unwrap());
             provider
         } else {
-            held.await.unwrap();
-            // The baseline is read before the selection's History; hold its application.
+            // Hold the application of the selection's baseline.
             let baseline = loop {
                 let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
                 if current_view(&update) {
@@ -1052,12 +1046,15 @@ async fn rejected_baseline(preview_first: bool) {
                 }
                 attached.ui.apply(update);
             };
-            // A newer selection revision makes the held baseline stale.
+            // A newer selection revision makes the held baseline stale: the tail page
+            // read after it (the End key's read) is applied first.
             let removed = crate::ipc::call(&data_dir, Command::AttachmentRemove(AttachmentRemoveArgs {
                 thread_id: Some(thread.clone()), attachment_id: attached.attachment.clone().unwrap(),
             }), None, None).await.unwrap();
             assert!(removed.ok, "{removed:?}");
-            release.send(()).unwrap();
+            attached.send.try_send(UiAction::LoadHistory {
+                thread_id: thread.clone(), generation, before_cursor: None,
+            }).unwrap();
             loop {
                 let update = next_on_blocking_worker(&mut attached.incoming, &deadline).await;
                 let history = matches!(&update, UiUpdate::History { thread_id, generation: g, .. }
