@@ -559,17 +559,40 @@ fn stop_drained_runs_inner(
     Ok(changed)
 }
 
+/// The Runs an owner boundary keeps as they are (#767): live, with the open Turn waiting
+/// in `recovery_wait` and no interrupt asked. Nothing of such a Turn is under way, so
+/// keeping it replays nothing; only the person's choice (Retry or Stop) stays. Every
+/// step that settles or records an owner boundary reads this one set, as a JSON array
+/// of Run IDs, in the transaction that uses it.
+pub(super) fn kept_runs(db: &rusqlite::Connection) -> rusqlite::Result<String> {
+    db.query_row(
+        "SELECT json_group_array(u.run_id) FROM turn u INDEXED BY one_open_turn CROSS JOIN run r ON r.id=u.run_id
+         WHERE u.state IN ('preparing','running','waiting','recovery_wait')
+           AND u.state='recovery_wait' AND r.state='live' AND u.interrupt_requested_at IS NULL",
+        [],
+        |row| row.get(0),
+    )
+}
+
+/// Whether `run` is in `kept_runs`.
+pub(super) fn is_kept_run(db: &rusqlite::Connection, run: &str) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM json_each(?1) WHERE value=?2)",
+        params![kept_runs(db)?, run],
+        |row| row.get(0),
+    )
+}
+
 /// Startup has saved the interrupted context; no previous work is replayed.
 pub(crate) fn interrupt_previous_work(
     tx: &rusqlite::Transaction<'_>,
     now: &str,
-    preserve_usage_waits: bool,
     timings: &mut crate::diagnostics::RecoveryTimings,
 ) -> Result<RepairReport, StorageError> {
     use crate::diagnostics::RecoveryStage;
     let settlement_started = std::time::Instant::now();
     super::foreground_hold::clear_previous_owner(tx)?;
-    let preserved = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
+    let preserved = kept_runs(tx)?;
     tx.execute(
         "DELETE FROM app_meta WHERE key >= 'compact.automatic_active.' AND key < 'compact.automatic_active/'",
         [],
@@ -617,12 +640,9 @@ pub(crate) fn interrupt_previous_work(
 
 /// Final fallback after all Control workers and accepted requests have drained.
 /// Individual run stops above have already handled attempts/shells/receipts.
-pub(super) fn finish_drained_shutdown(
-    tx: &rusqlite::Transaction<'_>,
-    preserve_usage_waits: bool,
-) -> Result<(), StorageError> {
+pub(super) fn finish_drained_shutdown(tx: &rusqlite::Transaction<'_>) -> Result<(), StorageError> {
     super::foreground_hold::clear_previous_owner(tx)?;
-    let preserved = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
+    let preserved = kept_runs(tx)?;
     tx.execute("UPDATE attachment_delivery SET status='held' WHERE status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')",[])?;
     tx.execute("UPDATE run SET state='stopped',stop_settlement_failure=NULL,ended_at=?1,stop_reason=COALESCE(stop_reason,'app_shutdown') WHERE state IN ('live','stopping') AND id NOT IN (SELECT value FROM json_each(?2))",params![now(),preserved])?;
     tx.execute("UPDATE turn SET state='stopped',ended_at=?1 WHERE state IN ('preparing','running','waiting','recovery_wait') AND run_id NOT IN (SELECT value FROM json_each(?2))",params![now(),preserved])?;
@@ -1038,7 +1058,7 @@ mod exit_reason_tests {
         crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch("INSERT INTO app_meta(key,value) VALUES('compact.automatic_active.thread','{}'),('compact.automaticXactive.thread','unrelated');").unwrap();
         let tx = db.transaction().unwrap();
-        interrupt_previous_work(&tx, "now", false, &mut Default::default()).unwrap();
+        interrupt_previous_work(&tx, "now", &mut Default::default()).unwrap();
         assert_eq!(
             tx.query_row(
                 "SELECT count(*) FROM app_meta WHERE key='compact.automatic_active.thread'",
@@ -1058,20 +1078,22 @@ mod exit_reason_tests {
             "unrelated"
         );
     }
-    /// #768: startup holds an unassigned accepted receipt as before; the receipt of a Run
-    /// kept for its usage-limit reset stays accepted for its retry. Setting off: as before.
+    /// #768/#767: startup holds an unassigned accepted receipt as before; the receipt of a
+    /// kept Run (its Turn waits in recovery) stays accepted; a running Turn's Run is stopped.
     #[test]
     fn startup_holds_accepted_receipts_except_those_of_a_kept_run() {
-        for keep in [true, false] {
+        for turn_state in ["recovery_wait", "running"] {
             let mut db = Connection::open_in_memory().unwrap();
             crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch(r#"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','old');
                 INSERT INTO run(id,thread_id,state,created_at) VALUES('kept','t','live','old');
-                INSERT INTO turn(id,thread_id,run_id,state,created_at,recovery_reason_json) VALUES('parked','t','kept','recovery_wait','old','{"details":{"usage_limit":{"kind":"usage_limit_reached","resets_at":4102444800}}}');
+                INSERT INTO turn(id,thread_id,run_id,state,created_at,recovery_reason_json) VALUES('parked','t','kept','recovery_wait','old','{"code":"provider_error"}');
                 INSERT INTO node(id,turn_id,kind,created_at,payload_json) VALUES('assigned','parked','user','old','{}'),('unassigned',NULL,'user','old','{}');
                 INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,path_admission) VALUES('assigned','assigned','null','t','assigned','kept','parked','accepted','old','admitted'),('unassigned','unassigned','null','t','unassigned',NULL,NULL,'accepted','old','unadmitted');"#).unwrap();
+            db.execute("UPDATE turn SET state=?1", [turn_state])
+                .unwrap();
             let tx = db.transaction().unwrap();
-            interrupt_previous_work(&tx, "now", keep, &mut Default::default()).unwrap();
+            interrupt_previous_work(&tx, "now", &mut Default::default()).unwrap();
             let state = |id: &str| {
                 tx.query_row(
                     "SELECT state,hold_reason FROM receipt WHERE id=?1",
@@ -1083,9 +1105,9 @@ mod exit_reason_tests {
             assert_eq!(
                 state("unassigned"),
                 ("held".into(), Some("previous_instance_interrupted".into())),
-                "keep={keep}"
+                "{turn_state}"
             );
-            if keep {
+            if turn_state == "recovery_wait" {
                 assert_eq!(state("assigned"), ("accepted".into(), None));
             } else {
                 assert_eq!(
@@ -1105,7 +1127,7 @@ mod exit_reason_tests {
             let tx = db.transaction().unwrap();
             match boundary {
                 "startup" => {
-                    interrupt_previous_work(&tx, "now", false, &mut Default::default()).unwrap();
+                    interrupt_previous_work(&tx, "now", &mut Default::default()).unwrap();
                 }
                 "drained" => stop_drained_runs(
                     &tx,
@@ -1117,7 +1139,7 @@ mod exit_reason_tests {
                     &mut Vec::new(),
                 )
                 .unwrap(),
-                _ => finish_drained_shutdown(&tx, false).unwrap(),
+                _ => finish_drained_shutdown(&tx).unwrap(),
             }
             assert_eq!(
                 tx.query_row("SELECT stop_reason FROM run WHERE id='explicit'", [], |r| r

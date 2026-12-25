@@ -1779,6 +1779,9 @@ A hybrid search with `ok:true` and `degraded:true` used only keyword search for 
 `previous_instance_interrupted` identify conversations whose latest Run stopped
 at an application lifecycle boundary; `explicit_stop` and normal completion do
 not. The thread browser marks these rows `[exit]`. A new Run clears the marker.
+A Run waiting in `recovery_wait` is not stopped by an exit and has no such
+reason; resume it with `shellboy run retry --run RUN_ID` after resolving its cause.
+The retry may repeat an external action the last attempt already did.
 
 When the user asks you to resume several conversations, inspect their saved
 interruption records and send the requested instructions with

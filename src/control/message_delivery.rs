@@ -97,7 +97,6 @@ FROM run r INDEXED BY one_live_run
 LEFT JOIN receipt first ON first.rowid=(SELECT rowid FROM receipt INDEXED BY receipt_run_assignment
     WHERE run_id=r.id ORDER BY rowid LIMIT 1)
 WHERE r.thread_id=?1 AND r.state IN ('live','stopping')
-AND r.id NOT IN (SELECT value FROM json_each(?2))
 ORDER BY r.created_at,r.id";
 
 const TERMINAL: &str = "(EXISTS(SELECT 1 FROM run r WHERE r.id=receipt.run_id AND r.state IN ('completed','stopped','failed')) OR EXISTS(SELECT 1 FROM turn u WHERE u.id=receipt.turn_id AND u.state IN ('completed','stopped','failed')))";
@@ -1080,7 +1079,6 @@ mod tests {
                     crate::control::state::interrupt_previous_work(
                         &tx,
                         "end",
-                        false,
                         &mut Default::default(),
                     )
                     .unwrap();
@@ -1092,7 +1090,7 @@ mod tests {
                     &mut Vec::new(),
                 )
                 .unwrap(),
-                _ => crate::control::state::finish_drained_shutdown(&tx, false).unwrap(),
+                _ => crate::control::state::finish_drained_shutdown(&tx).unwrap(),
             }
             assert_eq!(state(&tx, "pending").0, "held", "{boundary}");
             assert_eq!(

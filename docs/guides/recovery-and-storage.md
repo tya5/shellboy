@@ -40,6 +40,8 @@ The Thread list marks the latest Run with `[exit]` / `Interrupted by app exit`
 when its saved reason is `app_shutdown` or `previous_instance_interrupted`.
 Explicit user stop and normal completion are unmarked. `thread list` exposes
 `latest_run_stop_reason`; starting a new Run clears that indication naturally.
+A Run kept in recovery wait across the exit is not stopped and not marked (see
+[Resuming recovery wait](#resuming-recovery-wait)).
 Opening an interrupted conversation and inspecting its record does not resume it.
 
 ## After an interrupted shell
@@ -77,7 +79,7 @@ shellboy run get --run RUN_ID
 | `assignment: pending` | Run/Turn not assigned yet | Check `message get` rather than guessing IDs |
 | Turn `completed` | Normal answer finalized | The Run's background shells may still be active |
 | Run `live` | Execution lifetime continues | Includes waiting for owned background work after answering |
-| Turn `recovery_wait` | Failure reason saved, awaiting an explicit decision | Time or configuration changes alone do not resume it |
+| Turn `recovery_wait` | Failure reason saved, awaiting an explicit decision | Time or configuration changes alone do not resume it; an owner stop or restart does not end it |
 
 For a reply-expected request, inspect `message get` and retrieve `reply.node_id` when `reply.state` is `replied`. For a Turn or Run end message use its `end_message_node_id`. Follow `next_cursor` for long bodies. A stopped or Esc-ended Turn may have no end message; do not invent a result. Stopping the recipient Run resolves applied pending duties as `ignored`; `recovery_wait` leaves them pending.
 
@@ -214,7 +216,7 @@ reported as deferred. Separate configured profiles wait independently even if
 they share an upstream quota and can each receive 429s. The owner forgets this
 in-memory gate on restart. The separate default-on `[recovery]`
 `auto_retry_usage_limit` policy uses a still-eligible Run's durable reset to admit
-one `run retry`; it does not reconstruct the connection gate. The policy covers an agent Thread's `usage_limit` failure reason with a reported reset in the same way (#737). A Run kept for that retry did not end when the owner stopped: the previous shutdown record names only its work that did end (such as a background command) and never the Run, its Turn or its messages, and its message stays accepted until the retry uses it (#768).
+one `run retry`; it does not reconstruct the connection gate. The policy covers an agent Thread's `usage_limit` failure reason with a reported reset in the same way (#737). The policy decides only that retry: a Run waiting for it stays waiting across an owner stop or restart whatever the setting, like every recovery wait ([Resuming recovery wait](#resuming-recovery-wait)).
 
 Partial output includes not only visible body text but reasoning items received via `response.output_item.added`, including encrypted reasoning (`encrypted_content`). Such an item is still recorded as partial output when an eligible failure retries.
 
@@ -249,6 +251,8 @@ The shutdown record is a snapshot before stopping begins. Distinguish `予定し
 The TUI preserves the cause and unapplied instructions below the conversation; other queries or configuration changes do not erase them. `/retry` retries current recovery wait with the same content; ordinary input sends a new instruction to resume. `/stop` or Ctrl+C stops current-conversation work. F8 Run/Turn details and retry/stop forms default to current work, never a Run ID inherited from an old management result.
 
 Recovery wait is time awaiting human action, not continued model processing. An unknown failure stage is shown as unrecorded. Confirmed tool results are reused, but inspect details rather than interpreting that as a guarantee against reexecution of every uncertain side effect.
+
+A recovery wait survives an owner stop, a crash and the next startup (#767). A live Run whose open Turn is in `recovery_wait`, with no interrupt requested, keeps its state, its saved reason and its accepted messages, and `run retry` resumes it after the restart as before. The shutdown record names only the work of that Run that did end (such as a background command), never the Run, its Turn or its messages, and the Thread list does not mark it `[exit]`. A kept wait does not prove that the last action did not happen: a retry can make the model or the agent do an external action again, exactly as a retry without a restart can. Core itself repeats nothing. A Run that was stopping, a Turn with a requested interrupt, and a Turn that was still running are stopped at restart.
 
 1. Read recovery reasons/hints in `turn get` / `run get` / `thread get`.
 2. Resolve the cause: fix a referenced file, check connection/model, or reclaim capacity.
@@ -292,9 +296,9 @@ provider accepts other attachments.
 
 An external human CLI or the direct owning parent decides recovery. Merely being an ancestor model or an independent chat does not confer the same authority. An ordinary parent message is not a retry. A human's new instruction can explicitly resume the same recovery Turn, but the command above clearly retries the original Turn after its cause is fixed.
 
-`run retry` does not revive a terminal Run. After stop/restart, send a new instruction to create a new Run/Turn. Restart never stops an old PID or automatically repeats shell side effects. Previously uncertain state becomes history/restart context.
+`run retry` does not revive a terminal Run. After a stop, or a restart that stopped the Run, send a new instruction to create a new Run/Turn; a recovery wait kept across a restart is not terminal and can be retried. Restart never stops an old PID or automatically repeats shell side effects. Previously uncertain state becomes history/restart context.
 
-For conversations that received HTTP 400 because histories mixed endpoint-specific item IDs, update, restart the owner, and send a new request in the same conversation. `/retry` cannot target the old Run stopped by restart. Saved history passes through new conversion on send, removing only endpoint-specific message/function_call IDs. Source remains intact; this does not guarantee resolution of other provider constraints such as reasoning items.
+For conversations that received HTTP 400 because histories mixed endpoint-specific item IDs, update, restart the owner, then `/retry` the recovery wait (it survives the restart) or send a new request in the same conversation. Saved history passes through new conversion on send, removing only endpoint-specific message/function_call IDs. Source remains intact; this does not guarantee resolution of other provider constraints such as reasoning items.
 
 Explicit context-capacity overflow triggers automatic compaction and up to two retry stages. Communication failures are not guessed to be context overflow. Failure-driven reduction follows the consecutive retry budget as described below. For manual `/compact`, see [history and search](history-and-search.md).
 
