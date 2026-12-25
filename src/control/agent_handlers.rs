@@ -4028,6 +4028,12 @@ mod tests {
             let attempt = page["items"].as_array().unwrap().iter().find(|row| row["kind"] == "attempt" && row["run_id"] == run).unwrap();
             assert_eq!(attempt["attempt_model"], "fixture/careful");
             assert_eq!(attempt["reported_selection"], json!({"model":"fixture/substitute", "model_name":"Fixture Substitute", "effort":"different"}));
+            // #763: the Thread's execution image carries the last ended attempt's report.
+            let last_reported = async |thread: &str| {
+                let read = invoke(Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: true, thread_id: Some(thread.into()), display: false })).await.unwrap();
+                read.result.unwrap_or_else(|| panic!("{:?}", read.error))["execution"].get("last_reported_selection").cloned()
+            };
+            assert_eq!(last_reported(&thread).await, Some(json!({"model":"fixture/substitute", "model_name":"Fixture Substitute", "effort":"different"})));
             let totals = invoke(Command::UsageGet(crate::protocol::UsageGetArgs {
                 run_id: Some(run), ..Default::default()
             })).await.unwrap();
@@ -4046,6 +4052,8 @@ mod tests {
             })).await.unwrap().result.unwrap();
             let attempt = page["items"].as_array().unwrap().iter().find(|row| row["kind"] == "attempt" && row["run_id"] == ask_run).unwrap();
             assert!(attempt.get("reported_selection").is_none());
+            // A newer ended attempt without a report never shows the older one.
+            assert_eq!(last_reported(&thread).await, None);
             // A finish without a pair keeps the stored one of the same session.
             assert_eq!(occupancy(&thread).await["agent_context"], json!({"used":4321,"size":200000}));
             let quiet = invoke(Command::MessageSend(crate::protocol::MessageSendArgs { max_model_requests: None, resume_recovery: false, human: true, sender_label: None, deliver: crate::protocol::Deliver::Next, thread_id: Some(thread.clone()), text: "quiet cancellation".into() })).await.unwrap();

@@ -13,7 +13,11 @@ record!(ThreadExecution {
     run_id: Option<String>,
     turn_id: Option<String>,
     recovering: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")] recovery_reason: Option<String>
+    #[serde(default, skip_serializing_if = "Option::is_none")] recovery_reason: Option<String>,
+    /// The report of the Thread's newest ended conversation attempt; absent when that
+    /// attempt reported none. A running attempt has not reported yet and does not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_reported_selection: Option<crate::agent::ReportedSelection>
 });
 
 record!(ThreadExecutionBaseline {
