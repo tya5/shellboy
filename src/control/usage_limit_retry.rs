@@ -256,3 +256,25 @@ pub(super) async fn drive(
         })
         .await
 }
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// `drive` honouring the setting itself is proven by the owner test
+    /// `owner_usage_limit_evaluation_respects_opt_out_after_reset`.
+    #[test]
+    fn a_saved_reset_promises_a_resume_only_with_the_setting_on() {
+        let fact = crate::model::usage_limit::reported(
+            2_000_000_000,
+            DateTime::from_timestamp(1_999_996_400, 0).unwrap(),
+        )
+        .unwrap();
+        let reason = json!({"details":{"usage_limit":crate::model::usage_limit::details(&fact)}});
+        assert_eq!(hint(&reason, true), Some(RESUMES_HINT));
+        assert_eq!(hint(&reason, false), Some(MANUAL_HINT));
+        assert_eq!(hint(&json!({"details":{}}), true), None);
+    }
+}

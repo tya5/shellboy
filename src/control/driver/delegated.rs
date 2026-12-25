@@ -1094,28 +1094,19 @@ mod tests {
         );
     }
 
+    /// Only an ahead reset is saved as a fact the owner can arm; which reset is
+    /// ahead is decided in `usage_limit::tests::a_reported_reset_is_ahead_passed_or_unknown`.
     #[test]
-    fn an_unknown_or_passed_agent_reset_is_said_and_saves_no_fact() {
+    fn an_unknown_or_passed_agent_reset_saves_no_usage_limit_fact() {
         let at = chrono::DateTime::from_timestamp(2_000_000_000, 0).unwrap();
-        let unknown = "The agent's usage limit was reached; its reset time is not known, so Core does not resume the Turn by itself.";
-        let passed = |at: chrono::DateTime<chrono::Utc>| {
-            format!(
-                "The agent's usage limit was reached; the reset it reported ({}) is not in the future, so a retry can work now.",
-                at.to_rfc3339()
-            )
-        };
-        for (resets_at, message) in [
-            (None, unknown.to_owned()),
-            (
-                Some(at.timestamp() - 1),
-                passed(at - chrono::Duration::seconds(1)),
-            ),
-            (Some(at.timestamp()), passed(at)),
-            (Some(0), unknown.to_owned()),
-            (Some(i64::MAX), unknown.to_owned()),
+        for resets_at in [
+            None,
+            Some(at.timestamp() - 1),
+            Some(at.timestamp()),
+            Some(0),
+            Some(i64::MAX),
         ] {
             let error = reported_failure(Some(AgentFailureReason::UsageLimit { resets_at }), at);
-            assert_eq!(error.message, message, "{resets_at:?}");
             assert!(
                 error.details.unwrap().get("usage_limit").is_none(),
                 "{resets_at:?}"
