@@ -234,8 +234,8 @@ fn save_delegated_tools(
     Ok(())
 }
 
-/// The driver passes only a closed text block or a complete set of tool calls
-/// and results. Closing a step never completes its attempt or Turn.
+/// The driver passes only a closed text block or one call with its result
+/// (#757). Closing a step never completes its attempt or Turn.
 pub(super) struct DelegatedStep {
     pub(super) items: Vec<Value>,
     pub(super) results: Vec<DelegatedToolResult>,
@@ -250,7 +250,7 @@ pub(super) async fn settle_delegated_step(
     current: &Snapshot,
     attempt: &str,
     step: DelegatedStep,
-) -> Result<bool, ApiError> {
+) -> Result<Option<String>, ApiError> {
     let current = current.clone();
     let thread = current.thread.clone();
     let attempt = attempt.to_owned();
@@ -266,13 +266,13 @@ pub(super) async fn settle_delegated_step(
              AND t.interrupt_requested_at IS NULL AND r.state='live')",
             params![attempt, current.turn, current.generation], |row| row.get(0),
         )?;
-        if !admitted { return Ok(false); }
+        if !admitted { return Ok(None); }
         // A text step needs its open reply. A tool step adopts an open reply
         // as its row, like a native tool-only response, so the reservation never
         // outlives the path it was positioned on (#670). A ToolCall closes
         // painted text first, so a reply sealed here holds none.
         let settlement = clock.seal_reply(&current.thread, Some(&attempt), Some(&current.run), Some(&current.turn));
-        if step.positioned && settlement.is_none() { return Ok(false); }
+        if step.positioned && settlement.is_none() { return Ok(None); }
         let node = settlement.as_ref().map_or_else(id, |settlement| settlement.node.clone());
         let group = (!step.results.is_empty()).then(id);
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
@@ -305,9 +305,9 @@ pub(super) async fn settle_delegated_step(
                 attempt: &attempt, outcome: shellboy_protocol::event_reply::EventAttemptOutcome::Adopted, output_limit: None,
             }), false);
         if applied { wakes.publish([crate::control::wait::wakes::Key::CallerInput(current.thread.clone())]); }
-        Ok(true)
+        Ok(Some(node))
     }).await.map_err(storage_error)?;
-    if saved {
+    if saved.is_some() {
         control.index.wake();
         control.notify_thread_changed(&thread, false);
     }
@@ -523,6 +523,7 @@ pub(super) async fn finish_delegated_steps(
     finish: DelegatedFinish,
     raw: Value,
     prepared: Option<Arc<crate::attachments::PreparedAttachments>>,
+    answer: Option<String>,
 ) -> Result<bool, ApiError> {
     let current = current.clone();
     let thread = current.thread.clone();
@@ -540,7 +541,9 @@ pub(super) async fn finish_delegated_steps(
         if current.human_retry {
             crate::control::usage_limit_retry::end_human_retry(&tx, &current.turn, current.generation)?;
         }
-        let answer: Option<String> = tx.query_row("SELECT p.node_id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal DESC LIMIT 1", params![current.thread,current.turn], |r|r.get(0)).optional()?;
+        // The text Finish closed is the answer, also when pairs that waited
+        // behind it follow it (#757); without one, the last step, as before.
+        let answer: Option<String> = if let Some(answer) = answer { Some(answer) } else { tx.query_row("SELECT p.node_id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal DESC LIMIT 1", params![current.thread,current.turn], |r|r.get(0)).optional()? };
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
         for receipt in &current.receipts { tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?; }
         for event in &current.events { crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt))?; }

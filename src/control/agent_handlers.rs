@@ -2534,8 +2534,8 @@ mod tests {
                             );
                             Outcome::Completed
                         }
-                        // #730: acked during a tool step, it joins when the results settle,
-                        // and the Turn finishes right after with no further text.
+                        // #730, #757: acked while a call is open, it joins at once; the
+                        // pair is saved after it, where its result arrives.
                         "steer: join after the tool results" => {
                             let call = append(Update::ToolCall {
                                 call_id: "settles".into(),
@@ -2561,6 +2561,85 @@ mod tests {
                                     .unwrap_or_else(|| panic!("{:?}", result.error))["kind"],
                                 "accepted"
                             );
+                            answer = false;
+                            Outcome::Completed
+                        }
+                        // #757: overlapping calls. The inner result is saved with its
+                        // call at once; the outer result waits behind open text, which
+                        // Finish closes as the answer before that pair is saved.
+                        "overlap: pairs save where their results arrive" => {
+                            let accepted = |applied: crate::protocol::Response<Value>| {
+                                assert_eq!(
+                                    applied
+                                        .result
+                                        .unwrap_or_else(|| panic!("{:?}", applied.error))["kind"],
+                                    "accepted"
+                                );
+                            };
+                            let refused = |applied: crate::protocol::Response<Value>| {
+                                assert_eq!(
+                                    applied.error.unwrap().code,
+                                    crate::protocol::ErrorCode::InvalidArgument
+                                );
+                            };
+                            let call = |id: &str| Update::ToolCall {
+                                call_id: id.into(),
+                                name: "fixture".into(),
+                                arguments: "{}".into(),
+                            };
+                            accepted(append(call("outer")).await.unwrap());
+                            // Four MiB of finished inner pairs while the outer call stays
+                            // open: only what is open counts toward the 1 MiB bound.
+                            for index in 0..32 {
+                                let id = format!("bulk-{index}");
+                                accepted(append(call(&id)).await.unwrap());
+                                accepted(
+                                    append(Update::ToolResult {
+                                        call_id: id,
+                                        output: "x".repeat(128 * 1024),
+                                    })
+                                    .await
+                                    .unwrap(),
+                                );
+                            }
+                            for update in [
+                                call("inner"),
+                                Update::ToolResult {
+                                    call_id: "inner".into(),
+                                    output: "inner done".into(),
+                                },
+                                Update::Text {
+                                    delta: "while outer runs".into(),
+                                },
+                                Update::ToolResult {
+                                    call_id: "outer".into(),
+                                    output: "outer done".into(),
+                                },
+                                Update::Text {
+                                    delta: ", then done".into(),
+                                },
+                            ] {
+                                accepted(append(update).await.unwrap());
+                            }
+                            // A result for a saved or an unknown ID, and a call whose ID is
+                            // still held, are refused.
+                            refused(
+                                append(Update::ToolResult {
+                                    call_id: "inner".into(),
+                                    output: "again".into(),
+                                })
+                                .await
+                                .unwrap(),
+                            );
+                            refused(
+                                append(Update::ToolResult {
+                                    call_id: "unknown".into(),
+                                    output: "late".into(),
+                                })
+                                .await
+                                .unwrap(),
+                            );
+                            refused(append(call("outer")).await.unwrap());
                             answer = false;
                             Outcome::Completed
                         }
@@ -2657,8 +2736,8 @@ mod tests {
                             assert_eq!(wait_input().await["kind"], "input");
                             std::process::exit(0);
                         }
-                        // #730 rows 7 and 11: acked while a tool step is open, so the
-                        // message waits for that step's result before it joins the path.
+                        // #730 rows 7 and 11: acked while a call is open; the message
+                        // joins the path at once (#757).
                         "steer during a tool step" => {
                             let call = append(Update::ToolCall {
                                 call_id: "open".into(),
@@ -3401,7 +3480,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_message_acked_during_a_tool_step_joins_when_its_results_settle() {
+    async fn a_message_acked_while_a_call_is_open_joins_before_its_pair() {
         crate::test_watchdog::watchdog("join after tool results", async {
             let root = tempfile::tempdir().unwrap();
             let (owner, control, server, dispatch, data, thread) = grant_settle_owner(root.path()).await;
@@ -3410,15 +3489,55 @@ mod tests {
             assert_eq!(grant_settle_run_end(&data, &run).await["status"], "satisfied");
             let (state, _, joined_turn, _, reason, on_path) = mid_turn_receipt(&owner, &thread, "joined after the tool results").await;
             assert_eq!((state.as_str(), joined_turn.as_deref(), reason.as_deref(), on_path), ("applied", Some(turn.as_str()), Some("mid_turn_input"), true));
-            // After the tool step, last in the Turn; the Turn completed with no further text.
-            let (last, completed) = owner.db.call({
+            // The message, then the call and its result; the Turn completed with no further text.
+            let (tail, completed) = owner.db.call({
                 let thread = thread.clone();
-                move |db| Ok(db.query_row(
-                    "SELECT json_extract(n.payload_json,'$.content[0].text'),(SELECT state FROM turn WHERE id=n.turn_id) FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 ORDER BY p.ordinal DESC LIMIT 1",
-                    [thread], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)),
-                )?)
+                move |db| {
+                    let mut rows = db.prepare("SELECT n.kind,COALESCE(json_extract(n.payload_json,'$.content[0].text'),json_extract(n.payload_json,'$.output[0].call_id'),json_extract(n.payload_json,'$.item.call_id')),(SELECT state FROM turn WHERE id=n.turn_id) FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 ORDER BY p.ordinal DESC LIMIT 3")?;
+                    let tail = rows.query_map([thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                    let completed = tail[0].2.clone();
+                    Ok((tail.into_iter().rev().map(|(kind, fact, _)| (kind, fact)).collect::<Vec<_>>(), completed))
+                }
             }).await.unwrap();
-            assert_eq!((last.as_deref(), completed.as_str()), (Some("joined after the tool results"), "completed"));
+            let fact = |kind: &str, fact: &str| (kind.to_owned(), Some(fact.to_owned()));
+            assert_eq!(tail, [fact("user", "joined after the tool results"), fact("assistant_response", "settles"), fact("tool_result", "settles")]);
+            assert_eq!(completed, "completed");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn overlapping_calls_save_each_pair_where_its_result_arrives() {
+        crate::test_watchdog::watchdog("overlapping delegated calls", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) = grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "overlap: pairs save where their results arrive").await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            assert_eq!(grant_settle_run_end(&data, &run).await["status"], "satisfied");
+            let (path, answer) = owner.db.call({
+                let thread = thread.clone();
+                move |db| {
+                    let mut rows = db.prepare("SELECT n.id,n.kind,COALESCE(json_extract(n.payload_json,'$.output[0].content[0].text'),json_extract(n.payload_json,'$.output[0].call_id'),json_extract(n.payload_json,'$.item.call_id')),(SELECT count(*) FROM tool_group g WHERE g.call_owner_node_id=n.id) FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.kind IN ('assistant_response','tool_result') ORDER BY p.ordinal")?;
+                    let path = rows.query_map([&thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                    let answer: Option<String> = db.query_row("SELECT t.answer_node_id FROM turn t JOIN thread_path p ON p.node_id=t.answer_node_id WHERE p.thread_id=?1", [&thread], |r| r.get(0))?;
+                    Ok((path, answer))
+                }
+            }).await.unwrap();
+            let shape = path.iter().map(|(_, kind, fact, groups)| (kind.as_str(), fact.as_deref(), *groups)).collect::<Vec<_>>();
+            // Result order; each call with its result and its own group; the text before the pair that waited behind it.
+            assert_eq!(shape.len(), 64 + 5);
+            let shape = &shape[64..];
+            assert_eq!(shape, [
+                ("assistant_response", Some("inner"), 1),
+                ("tool_result", Some("inner"), 0),
+                ("assistant_response", Some("while outer runs, then done"), 0),
+                ("assistant_response", Some("outer"), 1),
+                ("tool_result", Some("outer"), 0),
+            ]);
+            assert_eq!(answer.as_deref(), Some(path[64 + 2].0.as_str()), "the text Finish closed is the answer");
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
@@ -3482,7 +3601,7 @@ mod tests {
         )
         .await
         .unwrap();
-        // Assigned to the running Turn, waiting for the tool step's result to join the path.
+        // Joined to the running Turn at once, although its call is still open (#757).
         let (state, hold, joined_turn, admission, reason, on_path) =
             mid_turn_receipt(owner, thread, "acked during the tool step").await;
         assert_eq!(
@@ -3495,27 +3614,27 @@ mod tests {
                 on_path
             ),
             (
-                "accepted",
+                "applied",
                 None,
                 Some(turn.as_str()),
-                "unadmitted",
+                "admitted",
                 Some("mid_turn_input"),
-                false
+                true
             )
         );
         turn
     }
 
     #[tokio::test]
-    async fn owner_loss_after_the_ack_before_the_path_keeps_the_message_visible() {
+    async fn owner_loss_with_a_call_open_keeps_the_joined_message() {
         crate::test_watchdog::watchdog("mid-turn crash row 7", async {
             let root = tempfile::tempdir().unwrap();
             let (owner, control, server, dispatch, data, thread) =
                 grant_settle_owner(root.path()).await;
             grant_settle_send(&data, &thread, "steer during a tool step").await;
             acked_during_a_tool_step(&owner, &data, &thread).await;
-            // The owner goes away here. Shutdown, stop drain and startup share one
-            // classification of accepted input that never reached the path.
+            // The owner goes away here, the call still open: the message already
+            // joined its Turn and stays there.
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
@@ -3523,12 +3642,7 @@ mod tests {
                 mid_turn_receipt(&owner, &thread, "acked during the tool step").await;
             assert_eq!(
                 (state.as_str(), hold.as_deref(), admission.as_str(), on_path),
-                (
-                    "held",
-                    Some("terminal_before_path_admission"),
-                    "unadmitted",
-                    false
-                )
+                ("applied", None, "admitted", true)
             );
             owner.shutdown().await.unwrap();
         })
@@ -3537,7 +3651,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_interrupt_after_the_ack_before_the_path_keeps_the_message() {
+    async fn an_interrupt_with_a_call_open_keeps_the_joined_message() {
         crate::test_watchdog::watchdog("mid-turn row 11", async {
             let root = tempfile::tempdir().unwrap();
             let (owner, control, server, dispatch, data, thread) =
@@ -3559,10 +3673,10 @@ mod tests {
             grant_settle_run_end(&data, &run).await;
             let (state, hold, _, _, _, on_path) =
                 mid_turn_receipt(&owner, &thread, "acked during the tool step").await;
-            // The interrupt carries it into the next Turn, as it carries native input.
+            // It joined the interrupted Turn before the interrupt; nothing carries it.
             assert_eq!(
                 (state.as_str(), hold.as_deref(), on_path),
-                ("applied", Some("carried_after_turn_interruption"), true)
+                ("applied", None, true)
             );
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
