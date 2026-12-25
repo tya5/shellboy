@@ -11,7 +11,7 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
-from schema_files import CURRENT, HISTORICAL, LEDGER, generate, repository_inventory, verify_or_preview
+from schema_files import CURRENT, HISTORICAL, LEDGER, generate, render_snapshot, repository_inventory, verify_or_preview
 
 SCRIPT = SCRIPTS / 'land-protocol.py'
 SCHEMA = '''{
@@ -163,19 +163,15 @@ class LandMigrationTests(unittest.TestCase):
             self.git('update-ref', ref, reverse, alpha)
             self.assertEqual(ledger('rewritten'), [('next_alpha',), ('next_zeta',)])
 
-    def test_landed_snapshot_preserves_interleaved_row_dependencies(self):
+    def test_rows_of_different_tables_that_need_each_other_are_refused_with_the_way_out(self):
         self.migration('seeds', 'CREATE TABLE a(id INTEGER PRIMARY KEY, b_id REFERENCES b(id));\n'
                        'CREATE TABLE b(id INTEGER NOT NULL, a_id REFERENCES a);\n'
                        'CREATE UNIQUE INDEX b_id ON b(id);\n'
                        'INSERT INTO a VALUES(1,NULL); INSERT INTO b VALUES(7,1); INSERT INTO a VALUES(2,7);')
         self.commit('a root enables b which enables a second a row')
         result = self.land()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        with closing(sqlite3.connect(':memory:')) as db:
-            db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + self.read(CURRENT))
-            db.commit()
-            self.assertEqual(db.execute('SELECT child.id,b.id,root.id FROM a child JOIN b ON child.b_id=b.id '
-                                        'JOIN a root ON b.a_id=root.id').fetchall(), [(2, 7, 1)])
+        self.assertIn('DEFERRABLE INITIALLY DEFERRED', result.stderr)
+        self.assert_rejected()
 
     def test_single_insert_can_seed_mutual_self_references(self):
         self.migration('self_ref', 'CREATE TABLE peer(id INTEGER PRIMARY KEY, other REFERENCES peer(id));'
@@ -245,19 +241,53 @@ class LandMigrationTests(unittest.TestCase):
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.git('branch', 'seeded')
-        landed = (self.root / CURRENT).read_bytes()
         update = "  UPDATE seeds SET label='next_change' WHERE id=1;\nDELETE FROM seeds WHERE id=2;  \n"
         self.migration('change', 'CREATE TABLE upgrade_only(id INTEGER);', fresh_sql=update)
         self.commit('update and delete landed seed rows')
         result = self.land('seeded')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / CURRENT).read_bytes(), landed + b'\n' + update.encode() + b'\n' +
-                         LEDGER.format(3, '0003_change', 3).encode())
+        final = self.read(CURRENT)
+        self.assertNotIn('next_change', final.split('INSERT INTO "events"')[0].split('INSERT INTO "seeds"')[0])
+        self.assertNotIn('UPDATE seeds', final)
+        self.assertNotIn('DELETE FROM seeds', final)
         with closing(sqlite3.connect(':memory:')) as db:
             db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + self.read(CURRENT))
             db.commit()
             self.assertEqual(db.execute('SELECT * FROM seeds').fetchall(), [(1, 'next_change')])
             self.assertEqual(db.execute('SELECT * FROM events ORDER BY id').fetchall(), [('update', 1), ('delete', 2)])
+
+    def test_the_landed_file_is_the_final_shape_and_bootstraps_to_the_replay(self):
+        self.migration('widen', 'ALTER TABLE original ADD COLUMN y INTEGER NOT NULL DEFAULT 0 CHECK(y>=0);\n'
+                       'DROP INDEX original_x;\n'
+                       'CREATE TABLE doubled(a INTEGER PRIMARY KEY, b INTEGER GENERATED ALWAYS AS (a*2) VIRTUAL);\n'
+                       'CREATE TABLE keyed(k TEXT PRIMARY KEY, v) WITHOUT ROWID;\n'
+                       "INSERT INTO keyed VALUES('z',1),('a',2); INSERT INTO doubled(a) VALUES(3);\n",
+                       upgrade_reads={'original': 'witness'})
+        self.commit('history that a final shape folds')
+        result = self.land()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        final = self.read(CURRENT)
+        for history in ('ALTER TABLE', 'DROP INDEX'):
+            self.assertNotIn(history, final)
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + final)
+            db.commit()
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone(), (2,))
+            self.assertEqual([row[1] for row in db.execute('PRAGMA table_info(original)')], ['x', 'y'])
+            self.assertEqual(db.execute('PRAGMA index_list(original)').fetchall(), [])
+            self.assertEqual(db.execute('SELECT a,b FROM doubled').fetchall(), [(3, 6)])
+            self.assertEqual(db.execute('SELECT k,v FROM keyed ORDER BY k').fetchall(), [('a', 2), ('z', 1)])
+            self.assertEqual(db.execute('SELECT version,name FROM schema_migration ORDER BY version').fetchall(),
+                             [(1, '0001_initial'), (2, '0002_widen')])
+
+    def test_rendering_the_final_shape_again_changes_nothing(self):
+        self.migration('more', 'CREATE TABLE more(x);')
+        self.commit('one more table')
+        result = self.land()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        landed = self.read(CURRENT)
+        migrations = repository_inventory(self.root)
+        self.assertEqual(render_snapshot(migrations, self.read, False, landed), landed)
 
     def test_preview_rebuild_reads_current_sql_and_metadata_under_the_same_slug(self):
         self.migration('sample', 'CREATE TABLE before_edit(x);', fresh_sql='')
