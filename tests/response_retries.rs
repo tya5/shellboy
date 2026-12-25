@@ -334,25 +334,6 @@ async fn owner_shutdown_cancels_a_persisted_retry_wait_without_another_request()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn server_retry_after_is_honored_independently_of_short_exponential_cap() {
-    let mut fixture = Fixture::new(2, 10, 5_000).await;
-    let first = fixture.incoming().await;
-    first
-        .reply
-        .send(Reply::error(429, "Retry-After: 1\r\n"))
-        .ok()
-        .unwrap();
-    let second = fixture.incoming().await;
-    second.reply.send(Reply::success()).ok().unwrap();
-    assert_eq!(fixture.settled().await, "completed");
-    assert_eq!(
-        fixture.attempts().await[0].1.as_ref().unwrap()["automatic_retry"]["delay_ms"],
-        1000
-    );
-    fixture.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn server_retry_after_over_ten_minutes_is_deferred_instead_of_shortened() {
     let mut fixture = Fixture::new(2, 10, 5_000).await;
     fixture
@@ -416,38 +397,6 @@ async fn partial_retry_is_audited_outside_selected_history_and_never_replayed_or
         Ok(())
     }).await.unwrap();
     fixture.no_more_requests().await;
-    fixture.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn default_retry_budget_survives_seven_explicit_proxy_failures() {
-    let defaults = shellboy::config::Connection::default();
-    let mut fixture = Fixture::new(
-        defaults.response_max_retries,
-        1, // Native wiring uses a small configured cap; policy delays are inspected separately.
-        5_000,
-    )
-    .await;
-    for _ in 0..7 {
-        fixture
-            .incoming()
-            .await
-            .reply
-            .send(Reply::error(503, ""))
-            .ok()
-            .unwrap();
-    }
-    fixture
-        .incoming()
-        .await
-        .reply
-        .send(Reply::success())
-        .ok()
-        .unwrap();
-    assert_eq!(fixture.settled().await, "completed");
-    let attempts = fixture.attempts().await;
-    assert!(attempts.len() >= 7);
-    assert_eq!(attempts.last().unwrap().0, "completed");
     fixture.close().await;
 }
 

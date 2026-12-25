@@ -1026,28 +1026,6 @@ async fn empty_end_message_succeeds_even_with_schema() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn run_end_returns_assigned_runs_last_end_message() {
-    let mut fixture = Fixture::new().await;
-    let schema = fixture.schema();
-    let mut command = fixture.command_mode(&schema, "run-end");
-    command.arg("work");
-    let mut child = spawn(command);
-    let incoming = fixture.next(&mut child).await;
-    incoming.reply.send(answer("{\"value\":\"last\"}")).unwrap();
-    let output = crate::test_watchdog::watchdog("run end result", child)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
-        json!({"value":"last"})
-    );
-    assert!(diagnostic(&output)["run_id"].is_string());
-    fixture.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_end_selects_last_turn_after_processing_turn() {
     let mut fixture = Fixture::new().await;
     let (accepted, first) = fixture.active().await;

@@ -4790,174 +4790,6 @@ async fn auto_compact_override_changed_in_flight_applies_at_next_boundary() {
     server.abort();
 }
 
-/// A closed-summary failure is followed by a stale high-token tool report.
-/// The barrier in `bx_token_growth` makes that report start before the failed
-/// attempt's FINISH reset, so its usage cannot become #A. Whether it also
-/// triggers a later (spill-only, no-target) preflight depends on whether the
-/// background job finishes before the Driver's next request boundary
-/// (src/control/driver.rs:197); docs/design/compaction.md:49 does not order the
-/// ordinary request against the job, so both outcomes are asserted here. The
-/// stale report -> `no_target` attempt is covered deterministically by
-/// `stale_report_after_finish_reset_runs_a_no_target_attempt` in
-/// src/control/driver/proactive/fault_tests.rs.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn proactive_summary_failure_stale_report_is_no_target() {
-    bx_token_growth((200, answer(" "))).await;
-}
-
-/// Two completed Turns establish A, one active summary fails, then a later
-/// 9999-token report starts before that failure's FINISH reset. Asserts only
-/// what holds in every allowed order of that report and the job's FINISH.
-async fn bx_token_growth(summary_reply: (u16, Value)) {
-    crate::test_watchdog::watchdog("bx token growth", async move {
-        let root = tempfile::tempdir().unwrap();
-        let (url, mut receive, server) = proxy().await;
-        let owner = proactive_owner(root.path(), &url, "auto_at_tokens=100\n").await;
-        let control = Control::new(&owner, root.path().into());
-        let thread = thread(&control).await;
-        for (n, tokens) in [(0, 50), (1, 150)] {
-            send(&control, &thread, &format!("task {n}")).await;
-            incoming(&control, &mut receive)
-                .await
-                .reply
-                .send((200, answer_with_usage("saved answer", tokens)))
-                .unwrap();
-            settled(&control, &thread).await;
-        }
-        let current_accept = send_accepted(&control, &thread, "current task").await;
-        let current_turn = current_accept.turn_id.expect("accepted growing Turn");
-        // Barrier (docs/design/compaction.md acceptance): hold the failing Summary
-        // until the 9999 request is at the proxy. Its admission, and with it the
-        // report token, commits before that POST; the Driver then holds the
-        // boundary through the HTTP wait, so FINISH follows that report start.
-        let report = incoming_ordinary(&control, &mut receive).await;
-        let summary = incoming_summary(&control, &mut receive).await;
-        let input = summary.body["input"].to_string();
-        assert!(input.contains("task 0"), "closed range: the older Turn");
-        assert!(!input.contains("task 1"), "the latest completed Turn stays");
-        summary.reply.send(summary_reply.clone()).unwrap();
-        report
-            .reply
-            .send((200, bx_tool("proactive-tool", 9999, "echo synthetic")))
-            .unwrap();
-        let done = incoming(&control, &mut receive).await;
-        assert_eq!(
-            done.kind(),
-            ProviderRequestKind::Ordinary,
-            "the failed attempt admits no second Summary"
-        );
-        done.reply
-            .send((200, answer_with_usage("done", 150)))
-            .unwrap();
-        settled(&control, &thread).await;
-        // Summary ledger `begin` is committed before POST; no unserviced Summary remains.
-        // Summary witness changes to model_attempt with #328.
-        assert_eq!(summary_request_count_for_thread(&control, &thread).await, 1);
-        // The Turn does not wait for the job: await each listed attempt's FINISH
-        // (event-driven). No attempt can start after settlement, since a later
-        // attempt needs a request boundary.
-        for attempt in bx_attempts(&control, &thread).await {
-            let id = attempt["attempt_id"].as_str().expect("attempt id");
-            automatic_report_finished(&control, id).await;
-        }
-        let attempts = bx_attempts(&control, &thread).await;
-        assert!(
-            (1..=2).contains(&attempts.len()),
-            "one initial attempt and at most one later preflight: {attempts:#?}"
-        );
-        // Every attempt's state matches its own trigger.
-        assert_eq!(attempts[0]["trigger"]["input_tokens"], 150, "{attempts:#?}");
-        assert_eq!(attempts[0]["state"], "failed", "the 150 report yields the failed attempt");
-        for attempt in &attempts[1..] {
-            assert_eq!(attempt["trigger"]["input_tokens"], 9999, "{attempts:#?}");
-            assert_eq!(attempt["state"], "no_target", "a 9999 attempt is spill-only no-target");
-        }
-        let events = proactive_events(&control, &thread).await;
-        assert_eq!(events.len(), attempts.len(), "{events:?}");
-        for event in &events {
-            let expected = match event["trigger"]["input_tokens"].as_u64() {
-                Some(150) => "failed",
-                Some(9999) => "no_target",
-                other => panic!("unexpected trigger {other:?}: {event:#?}"),
-            };
-            assert_eq!(event["state"], expected, "{event:#?}");
-        }
-        let failed = events
-            .iter()
-            .find(|event| event["trigger"]["input_tokens"] == 150)
-            .unwrap();
-        let usage = &failed["metrics"]["summary_usage"];
-        assert_eq!(usage["requests"], 1, "{failed:#?}");
-        assert_eq!(usage["input_tokens"]["unknown_count"], 1);
-        assert_eq!(usage["output_tokens"]["unknown_count"], 1);
-        // No attempt uses a stale A boundary: the 9999 report started on the
-        // failed attempt's boundary (before its FINISH), and any later attempt
-        // begins on the post-FINISH boundary.
-        let target = thread.clone();
-        let (stale_report_token, boundaries): (String, Vec<(i64, String)>) = control.store.database.call(move |db| {
-            assert_eq!(db.query_row("SELECT count(*) FROM model_attempt WHERE thread_id=?1 AND kind='conversation' AND json_extract(usage_json,'$.input_tokens')=9999",[&target],|r|r.get::<_,i64>(0))?,1,
-                "the exact 9999-token report content identifies one model_attempt row");
-            let stale: String = db.query_row(
-                "SELECT json_extract(input_manifest_json,'$.compaction_report_token') FROM model_attempt WHERE thread_id=?1 AND kind='conversation' AND json_extract(usage_json,'$.input_tokens')=9999",
-                [&target], |r| r.get(0))?;
-            let boundaries = db.prepare(
-                "SELECT json_extract(a.usage_json,'$.input_tokens'),json_extract(c.trigger_json,'$.a_boundary') FROM automatic_compaction c JOIN model_attempt a ON a.id=c.attempt_id WHERE a.thread_id=?1 ORDER BY c.rowid",
-            )?.query_map([&target], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok((stale, boundaries))
-        }).await.unwrap();
-        let parse = |text: &str| serde_json::from_str::<Value>(text).expect("A token is JSON");
-        let stale_report_token = parse(&stale_report_token);
-        assert_eq!(boundaries.len(), attempts.len(), "{boundaries:?}");
-        assert_eq!(boundaries[0].0, 150);
-        assert_eq!(
-            stale_report_token,
-            parse(&boundaries[0].1),
-            "the 9999 report began before the failed attempt's FINISH advanced A"
-        );
-        for (tokens, boundary) in &boundaries[1..] {
-            assert_eq!(*tokens, 9999);
-            assert_ne!(
-                parse(boundary),
-                stale_report_token,
-                "a later attempt begins on the post-FINISH A boundary"
-            );
-        }
-        let (summary_nodes, turn_state) = control
-            .store
-            .database
-            .call(move |db| {
-                Ok((
-                    db.query_row("SELECT count(*) FROM node WHERE kind='summary'", [], |r| {
-                        r.get::<_, i64>(0)
-                    })?,
-                    db.query_row(
-                        "SELECT state FROM turn WHERE id=?1",
-                        [&current_turn],
-                        |r| r.get::<_, String>(0),
-                    )?,
-                ))
-            })
-            .await
-            .unwrap();
-        assert_eq!(summary_nodes, 0);
-        assert_eq!(
-            turn_state, "completed",
-            "a failed proactive attempt never blocks the Turn"
-        );
-        let (closed, active) = bx_failure_slots(&control, &thread).await;
-        assert!(
-            closed.is_some(),
-            "the initial closed deterministic failure remains recorded"
-        );
-        assert!(active.is_none(), "no active failure slot was written");
-        control.shutdown().await.unwrap();
-        owner.shutdown().await.unwrap();
-        server.abort();
-    })
-    .await
-    .unwrap()
-}
-
 // #303 test helpers (bx_ prefix): automatic attempt records in triggering order,
 // the two deterministic-failure slots (§6.3) and a tool response with usage.
 async fn bx_attempts(control: &Arc<Control>, thread: &str) -> Vec<Value> {
@@ -5089,6 +4921,40 @@ async fn proactive_retries_when_a_new_older_turn_becomes_eligible() {
     assert!(
         closed.is_some() && active.is_none(),
         "empty summary is deterministic"
+    );
+    // The failed attempt keeps its unknown Summary usage, writes no Summary
+    // node and does not block the Turn that triggered it.
+    let failed = events_after_first[0]["attempt_id"].clone();
+    let failed = proactive_events(&control, &thread)
+        .await
+        .into_iter()
+        .find(|event| event["attempt_id"] == failed)
+        .expect("the failed attempt's event");
+    assert_eq!(failed["state"], "failed", "{failed:#?}");
+    let usage = &failed["metrics"]["summary_usage"];
+    assert_eq!(usage["requests"], 1, "{failed:#?}");
+    assert_eq!(usage["input_tokens"]["unknown_count"], 1);
+    assert_eq!(usage["output_tokens"]["unknown_count"], 1);
+    let triggered = trigger_first.turn_id.clone().expect("triggering Turn");
+    let (summary_nodes, turn_state) = control
+        .store
+        .database
+        .call(move |db| {
+            Ok((
+                db.query_row("SELECT count(*) FROM node WHERE kind='summary'", [], |r| {
+                    r.get::<_, i64>(0)
+                })?,
+                db.query_row("SELECT state FROM turn WHERE id=?1", [&triggered], |r| {
+                    r.get::<_, String>(0)
+                })?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(summary_nodes, 0);
+    assert_eq!(
+        turn_state, "completed",
+        "a failed proactive attempt never blocks the Turn"
     );
     // A below-threshold bridge records a first-known #A above the 40-token
     // target but below the 100-token trigger. Then a separate fresh measurement

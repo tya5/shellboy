@@ -2343,9 +2343,8 @@ async fn proactive_growing_active_range_permits_one_summary_per_new_report() {
 /// A report that began before a FINISH reset and completes afterwards carries a
 /// stale A token: its usage never becomes #A, so the next attempt it triggers is
 /// spill-only and, with nothing closed to spill, `no_target` with no Summary POST.
-/// Built from committed DB state; the integration counterpart
-/// (tests/runtime_features.rs `proactive_summary_failure_stale_report_is_no_target`)
-/// cannot force the Driver to reach this attempt.
+/// Built from committed DB state, because an owner-level test cannot force the
+/// Driver to reach this attempt.
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn stale_report_after_finish_reset_runs_a_no_target_attempt() {
