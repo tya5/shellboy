@@ -1158,7 +1158,9 @@ async fn recover(
     error: ApiError,
     attempt: Option<String>,
 ) -> Result<(), ApiError> {
-    recover_with_observation(control, snapshot, error, attempt, None, Vec::new(), None).await
+    recover_with_observation(control, snapshot, error, attempt, None, Vec::new(), None)
+        .await
+        .map(|_| ())
 }
 struct AgentFailureReport {
     reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,
@@ -1174,7 +1176,7 @@ async fn recover_with_observation(
     observation: Option<trim_observation::DriverTrimObservation>,
     partial_attempts: Vec<String>,
     agent_report: Option<AgentFailureReport>,
-) -> Result<(), ApiError> {
+) -> Result<bool, ApiError> {
     let error = crate::config_setup::enrich(
         &control.store.config,
         Some(&snapshot.profile),
@@ -1272,7 +1274,7 @@ async fn recover_with_observation(
         control.notify_thread_changed(&thread_id, false);
     }
 
-    Ok(())
+    Ok(recovered)
 }
 pub(super) async fn stop_without_driver(control: &Arc<Control>, run_id: &str) -> bool {
     match try_stop_without_driver(control, run_id).await {
@@ -1351,7 +1353,7 @@ async fn try_stop_without_driver(control: &Arc<Control>, run_id: &str) -> Result
             }
             super::live::StoppedRunBoundary::NoMatchingDriver
             | super::live::StoppedRunBoundary::InactiveRunClear => {
-                try_drain_and_stop(control, run_id, None, None).await?;
+                try_drain_and_stop(control, run_id, None, None, None).await?;
                 return Ok(());
             }
         }
@@ -1359,7 +1361,7 @@ async fn try_stop_without_driver(control: &Arc<Control>, run_id: &str) -> Result
 }
 
 async fn drain_and_stop(control: &Arc<Control>, run_id: &str, thread: &str) {
-    if let Err(error) = try_drain_and_stop(control, run_id, Some(thread), None).await {
+    if let Err(error) = try_drain_and_stop(control, run_id, Some(thread), None, None).await {
         control.record_stop_settlement_failure(run_id, error).await;
     }
 }
@@ -1371,6 +1373,7 @@ async fn try_drain_and_stop(
     run_id: &str,
     current_thread: Option<&str>,
     report: Option<super::state::CancelledAgentAttempt>,
+    background_slot: Option<&super::agent_handlers::Slot>,
 ) -> Result<(), StorageError> {
     let run_id = run_id.to_owned();
     let reported_cancellation = report.is_some();
@@ -1457,7 +1460,8 @@ async fn try_drain_and_stop(
     // is settled, and done before the terminal state is recorded, so a reader
     // that sees the Run end never meets its slot (#713).
     for (_, thread) in &owned {
-        control.stop_agent_background(thread).await;
+        let reported = background_slot.zip(report.as_ref().map(|report| report.attempt.as_str()));
+        control.stop_agent_background(thread, reported).await;
     }
     let stopping_for_shutdown = control.stop.is_cancelled();
     let clock = control.change_clock.clone();

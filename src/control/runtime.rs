@@ -950,7 +950,7 @@ impl Control {
                         "Handler IPC requires a handler origin",
                     ));
                 }
-                self.finish_agent_turn(
+                self.update_agent_turn(
                     args.handler,
                     &args.attempt_id,
                     driver::delegated::TurnCall::Finish(
@@ -960,8 +960,8 @@ impl Control {
                         args.failure_reason,
                         args.reported_selection,
                         args.context,
+                        args.background_pending,
                     ),
-                    args.background_pending,
                 )
                 .await
             }

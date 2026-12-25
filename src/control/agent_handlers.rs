@@ -84,7 +84,28 @@ pub(super) struct AgentHandlers {
     #[cfg(test)]
     departure_cut: Mutex<Option<DepartureCut>>,
     #[cfg(test)]
+    finish_cut: Mutex<Option<FinishCut>>,
+    #[cfg(test)]
     check_waiting: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FinishCutAt {
+    Sampled,
+    Settled,
+    Published,
+    Swept,
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+struct FinishCut {
+    thread: String,
+    at: FinishCutAt,
+    reached: tokio::sync::oneshot::Sender<()>,
+    resume: tokio::sync::oneshot::Receiver<()>,
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -128,6 +149,7 @@ struct Handler {
     // The agent's last report of background work that can start a cycle of
     // its own (#713). While true, the Thread's live Run stays live.
     background: bool,
+    background_revision: u64,
     // The Turn opened by `agent.turn.start`; its grant carries `trigger: agent`.
     wake_turn: Option<String>,
     // What the handshake of the process that opened this slot's session
@@ -525,6 +547,7 @@ impl Control {
                 retired: RetiredTurns::default(),
                 processes: HashMap::new(),
                 background: false,
+                background_revision: 0,
                 wake_turn: None,
                 capabilities: None,
             });
@@ -1054,9 +1077,10 @@ impl Control {
         if let Some(process) = handler.processes.remove(&args.launch_id) {
             self.retire_execution_origin(&process.origin.token).await;
             // The exited process took its background work with it.
-            if handler.processes.is_empty() && handler.background {
-                handler.background = false;
-                if let Some(thread) = handler.slot.thread.clone() {
+            if handler.processes.is_empty() {
+                handler.background_revision += 1;
+                let changed = std::mem::take(&mut handler.background);
+                if changed && let Some(thread) = handler.slot.thread.clone() {
                     drop(entries);
                     self.live.nudge_driver(&thread).await;
                 }
@@ -1224,11 +1248,22 @@ impl Control {
     /// After a Run stop has drained, end the agent's background work with it,
     /// as a Run stop ends that Run's shells. Pending work is never kept for a
     /// stopped Run (#713).
-    pub(super) async fn stop_agent_background(&self, thread: &str) {
+    pub(super) async fn stop_agent_background(
+        &self,
+        thread: &str,
+        reported: Option<(&Slot, &str)>,
+    ) {
         let mut entries = self.agent_handlers.entries.lock().await;
         let slots = entries
             .iter()
-            .filter(|(slot, handler)| slot.thread.as_deref() == Some(thread) && handler.background)
+            .filter(|(slot, handler)| {
+                slot.thread.as_deref() == Some(thread)
+                    && (handler.background
+                        || reported.is_some_and(|(exact, attempt)| {
+                            *slot == exact
+                                && handler.turns.iter().any(|lane| lane.attempt == attempt)
+                        }))
+            })
             .map(|(slot, _)| slot.clone())
             .collect::<Vec<_>>();
         for slot in slots {
@@ -1237,28 +1272,97 @@ impl Control {
             }
             self.retire_slot(&mut entries, &slot).await;
         }
+        #[cfg(test)]
+        {
+            drop(entries);
+            self.pause_finish_cut(thread, FinishCutAt::Swept).await;
+        }
     }
 
-    pub(super) async fn finish_agent_turn(
+    pub(super) async fn agent_background_revision(
         &self,
-        key: HandlerKey,
+        slot: &Slot,
         attempt: &str,
-        call: TurnCall,
-        background: bool,
-    ) -> Result<Value, ApiError> {
-        {
-            let mut entries = self.agent_handlers.entries.lock().await;
-            let handler = exact_handler(&mut entries, &key)?;
-            // Record before the Turn settles, so the driver's next Run decision sees it.
-            if handler
-                .turns
-                .iter()
-                .any(|turn| turn.attempt == attempt && turn.pull.is_some())
-            {
-                handler.background = background;
-            }
+    ) -> Option<u64> {
+        let revision = {
+            let entries = self.agent_handlers.entries.lock().await;
+            self.finish_handler(&entries, slot, attempt)?
+                .background_revision
+        };
+        #[cfg(test)]
+        if let Some(thread) = &slot.thread {
+            self.pause_finish_cut(thread, FinishCutAt::Sampled).await;
         }
-        self.update_agent_turn(key, attempt, call).await
+        Some(revision)
+    }
+
+    fn finish_handler<'a>(
+        &self,
+        entries: &'a Entries,
+        slot: &Slot,
+        attempt: &str,
+    ) -> Option<&'a Handler> {
+        entries.get(slot).filter(|handler| {
+            !handler.invalidated
+                && handler.completion.borrow().is_none()
+                && handler.completion.has_changed().is_ok()
+                && self
+                    .require_agent_generation(&slot.connection, &handler.generation)
+                    .is_ok()
+                && handler
+                    .turns
+                    .iter()
+                    .any(|lane| lane.attempt == attempt && lane.terminal.get().is_none())
+        })
+    }
+
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
+    async fn pause_finish_cut(&self, thread: &str, at: FinishCutAt) {
+        let cut = {
+            let mut installed = self.agent_handlers.finish_cut.lock().await;
+            if installed
+                .as_ref()
+                .is_none_or(|cut| cut.at != at || cut.thread != thread)
+            {
+                return;
+            }
+            installed.take().unwrap()
+        };
+        let _ = cut.reached.send(());
+        let _ = cut.resume.await;
+    }
+
+    pub(super) async fn publish_agent_finish(
+        &self,
+        slot: &Slot,
+        attempt: &str,
+        background: Option<(u64, bool)>,
+        terminal: &std::sync::OnceLock<Arc<Terminal>>,
+        answer: Terminal,
+    ) {
+        #[cfg(test)]
+        if let Some(thread) = &slot.thread {
+            self.pause_finish_cut(thread, FinishCutAt::Settled).await;
+        }
+        let mut entries = self.agent_handlers.entries.lock().await;
+        if let Some((revision, pending)) = background
+            && self
+                .finish_handler(&entries, slot, attempt)
+                .is_some_and(|handler| handler.background_revision == revision)
+        {
+            entries
+                .get_mut(slot)
+                .expect("matching finish handler")
+                .background = pending;
+        }
+        // The lane already earned its answer even if its handler left during settlement.
+        let _ = terminal.set(Arc::new(answer));
+        #[cfg(test)]
+        if let Some(thread) = &slot.thread {
+            drop(entries);
+            self.pause_finish_cut(thread, FinishCutAt::Published).await;
+        }
     }
 
     pub(super) async fn report_agent_background(
@@ -1272,6 +1376,27 @@ impl Control {
         let Some(thread) = handler.slot.thread.clone() else {
             return Err(failure("A check handler has no Thread work"));
         };
+        // The sweep takes this same mutex after the Run enters stopping. A report
+        // admitted before that transition is visible to the sweep; later ones cannot plant work.
+        let target = thread.clone();
+        let state: Option<String> =
+            self.store
+                .database
+                .call(move |db| {
+                    Ok(db.query_row(
+                "SELECT state FROM run WHERE thread_id=?1 AND state IN ('live','stopping')",
+                [&target], |row| row.get(0),
+            ).optional()?)
+                })
+                .await
+                .map_err(storage_error)?;
+        if state.as_deref() == Some("stopping") || pending && state.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::InvalidState,
+                "Agent background work requires a live Run",
+            ));
+        }
+        handler.background_revision += 1;
         let changed = handler.background != pending;
         handler.background = pending;
         if changed && !pending && handler.turns.is_empty() {
@@ -5855,6 +5980,135 @@ mod tests {
             assert_eq!(run_state(&grant["run_id"]).await, "completed");
             assert_eq!(invoke(start(&key), None).await.0, json!({"kind":"refused","reason":"no_live_run"}));
 
+            let pause = async |thread: &str, at| {
+                let (reached, wait) = tokio::sync::oneshot::channel();
+                let (resume, hold) = tokio::sync::oneshot::channel();
+                *control.agent_handlers.finish_cut.lock().await = Some(FinishCut {
+                    thread: thread.into(), at, reached, resume: hold,
+                });
+                (wait, resume)
+            };
+            let finish_command = |key: &HandlerKey, grant: &Value, background_pending| Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending,
+            });
+            let send_finish = async |command: Command, operation: String| {
+                let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+                let line = serde_json::to_vec(&crate::protocol::Request::new(operation, command)).unwrap();
+                crate::ipc::relay_line(Ok(&endpoint), &line).await
+            };
+
+            // Replay cannot change the published decision, even while the lane is active.
+            let thread = create().await;
+            let (key, grant) = send(&thread, "replay a Finish").await;
+            let (cut, resume) = pause(&thread, FinishCutAt::Published).await;
+            let operation = uuid::Uuid::new_v4().to_string();
+            let original = finish_command(&key, &grant, true);
+            let (answer, ()) = tokio::join!(send_finish(original.clone(), operation.clone()), async {
+                cut.await.unwrap();
+                assert!(control.agent_background_pending(&thread).await);
+                assert_eq!(send_finish(original.clone(), operation.clone()).await.result.unwrap()["kind"], "reported");
+                let changed = send_finish(finish_command(&key, &grant, false), operation.clone()).await;
+                assert_eq!(changed.error.unwrap().code, ErrorCode::OperationConflict);
+                assert!(control.agent_background_pending(&thread).await);
+                invoke(report(&key, false), None).await;
+                assert_eq!(send_finish(original.clone(), operation.clone()).await.result.unwrap()["kind"], "reported");
+                resume.send(()).unwrap();
+            });
+            assert_eq!(answer.result.unwrap()["kind"], "reported");
+            run_ended(&grant["run_id"]).await;
+            assert_eq!(run_state(&grant["run_id"]).await, "completed");
+
+            // A newer fact wins even when it recorded the already-false value.
+            for late_launch in [false, true] {
+                let thread = create().await;
+                let (key, grant) = send(&thread, "newer background fact").await;
+                let (settled, release) = if late_launch {
+                    let (sampled, continue_finish) = pause(&thread, FinishCutAt::Sampled).await;
+                    let (answer, ()) = tokio::join!(finish(&key, &grant, true), async {
+                        sampled.await.unwrap();
+                        let (_, launch_id) = issue(&key, &grant).await;
+                        let (settled, release) = pause(&thread, FinishCutAt::Settled).await;
+                        continue_finish.send(()).unwrap();
+                        settled.await.unwrap();
+                        invoke(Command::AgentProcessRetire(ProcessRetireArgs { handler: key.clone(), launch_id }), None).await;
+                        release.send(()).unwrap();
+                    });
+                    assert_eq!(answer["kind"], "reported");
+                    run_ended(&grant["run_id"]).await;
+                    assert_eq!(run_state(&grant["run_id"]).await, "completed");
+                    continue;
+                } else {
+                    pause(&thread, FinishCutAt::Settled).await
+                };
+                let (answer, ()) = tokio::join!(finish(&key, &grant, true), async {
+                    settled.await.unwrap();
+                    invoke(report(&key, false), None).await;
+                    release.send(()).unwrap();
+                });
+                assert_eq!(answer["kind"], "reported");
+                run_ended(&grant["run_id"]).await;
+                assert_eq!(run_state(&grant["run_id"]).await, "completed");
+            }
+
+            // A refusal can leave the lane open. Its exact repeat must not undo
+            // an independent report, even without a tracked native process.
+            let thread = create().await;
+            let (key, grant) = send(&thread, "repeat a provisional cancellation").await;
+            invoke(Command::TurnInterrupt(crate::protocol::TurnTarget { turn_id: grant["turn_id"].as_str().unwrap().into() }), None).await;
+            let operation = uuid::Uuid::new_v4().to_string();
+            let original = finish_command(&key, &grant, false);
+            assert_eq!(send_finish(original.clone(), operation.clone()).await.result.unwrap()["kind"], "cancelled");
+            invoke(report(&key, true), None).await;
+            assert_eq!(send_finish(original, operation).await.result.unwrap()["kind"], "cancelled");
+            let cancel = Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Cancelled,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: false,
+            });
+            let (cut, resume) = pause(&thread, FinishCutAt::Sampled).await;
+            let (answer, ()) = tokio::join!(send_finish(cancel, uuid::Uuid::new_v4().to_string()), async {
+                cut.await.unwrap();
+                assert!(control.agent_background_pending(&thread).await);
+                invoke(report(&key, true), None).await;
+                resume.send(()).unwrap();
+            });
+            assert_eq!(answer.result.unwrap()["kind"], "cancelled");
+            assert_eq!(run_state(&grant["run_id"]).await, "live");
+            invoke(report(&key, false), None).await;
+            run_ended(&grant["run_id"]).await;
+
+            // An open call makes Completed refuse, even though recovery settles it.
+            let thread = create().await;
+            let (key, grant) = send(&thread, "refuse a Finish with an open call").await;
+            invoke(Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
+                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                update: shellboy_protocol::agent::Update::ToolCall {
+                    call_id: "open".into(), name: "fixture".into(), arguments: "{}".into(),
+                },
+            }), None).await;
+            let refused = send_finish(finish_command(&key, &grant, true), uuid::Uuid::new_v4().to_string()).await;
+            assert!(refused.error.is_some());
+            assert!(!control.agent_background_pending(&thread).await);
+
+            // A false retained slot cannot report new work once the stop swept it.
+            let thread = create().await;
+            let (key, grant) = send(&thread, "stop a Turn with no pending report").await;
+            invoke(Command::RunStop(crate::protocol::RunStopTarget::exact(grant["run_id"].as_str().unwrap().into())), None).await;
+            let (swept, release) = pause(&thread, FinishCutAt::Swept).await;
+            let cancel = Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Cancelled,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: false,
+            });
+            let (answer, ()) = tokio::join!(send_finish(cancel, uuid::Uuid::new_v4().to_string()), async {
+                swept.await.unwrap();
+                let response = crate::ipc::call(&data, report(&key, true), None, None).await.unwrap();
+                assert_eq!(response.error.unwrap().code, ErrorCode::InvalidState);
+                release.send(()).unwrap();
+            });
+            assert_eq!(answer.result.unwrap()["kind"], "cancelled");
+            run_ended(&grant["run_id"]).await;
+            assert_eq!(run_state(&grant["run_id"]).await, "stopped");
+
             // Pending work keeps the Run live; the wake opens a Turn in the same Run,
             // and the launch origin still replies across it.
             let woken = create().await;
@@ -6023,7 +6277,7 @@ mod tests {
             let woken = wake_turn(&key, &grant).await;
             invoke(Command::RunStop(crate::protocol::RunStopTarget::exact(grant["run_id"].as_str().unwrap().to_owned()))).await;
             assert_eq!(pull(&key, Some(&woken["attempt_id"])).await["kind"], "cancelled");
-            assert_eq!(finish(&key, &woken, Outcome::Cancelled, true).await["kind"], "cancelled");
+            assert_eq!(finish(&key, &woken, Outcome::Cancelled, false).await["kind"], "cancelled");
             assert_eq!(run_ended(&grant["run_id"]).await, "stopped");
             assert_eq!(turn_state(&woken["turn_id"]).await, "stopped");
             assert!(!has_slot(&thread).await);

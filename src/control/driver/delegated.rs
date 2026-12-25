@@ -48,6 +48,7 @@ pub(in crate::control) enum TurnCall {
         Option<AgentFailureReason>,
         Option<ReportedSelection>,
         Option<ContextOccupancy>,
+        bool,
     ),
 }
 
@@ -71,9 +72,11 @@ pub(in crate::control) struct Terminal {
 impl Terminal {
     pub(in crate::control) fn reply(&self, call: TurnCall) -> Reply {
         match call {
-            TurnCall::Finish(operation, outcome, usage, reason, selection, context)
+            TurnCall::Finish(operation, outcome, usage, reason, selection, context, pending)
                 if self.finish
-                    == finish_digest(&operation, outcome, usage, &reason, &selection, context) =>
+                    == finish_digest(
+                        &operation, outcome, usage, &reason, &selection, context, pending,
+                    ) =>
             {
                 Ok(self.result.clone())
             }
@@ -108,8 +111,11 @@ fn finish_digest(
     reason: &Option<AgentFailureReason>,
     selection: &Option<ReportedSelection>,
     context: Option<ContextOccupancy>,
+    pending: bool,
 ) -> String {
-    let bytes = serde_json::to_vec(&(operation, outcome, usage, reason, selection, context));
+    let bytes = serde_json::to_vec(&(
+        operation, outcome, usage, reason, selection, context, pending,
+    ));
     crate::digest::sha256_hex(bytes.expect("serializable agent finish"))
 }
 
@@ -1134,11 +1140,13 @@ pub(super) async fn drive(
                         Err(conflict("Agent Turn is not admitted"))
                     }
                 }
-                TurnCall::Finish(operation, outcome, usage, reason, selection, context) => {
+                TurnCall::Finish(operation, outcome, usage, reason, selection, context, pending) => {
                     let Some(steps) = &mut steps else {
                         let _ = reply.send(Err(conflict("Agent Turn is not admitted")));
                         continue;
                     };
+                    let background = control.agent_background_revision(&slot, &attempt).await.map(|revision| (revision, pending));
+                    let fingerprint = finish_digest(&operation, outcome, usage, &reason, &selection, context, pending);
                     if let (Some(context), Some(id)) = (context, &session_id)
                         && let Err(error) = adoption::save_agent_context(control, snapshot, connection, &generation.definition, id, context).await
                     {
@@ -1149,39 +1157,39 @@ pub(super) async fn drive(
                             Ok(cancellation())
                         } else {
                             let (attempt, terminal) = (attempt.clone(), terminal.clone());
+                            let slot_ref = &slot;
                             break Box::pin(async move {
                                 let cancelled = json!({"kind":"cancelled","attempt_id":attempt});
                                 let report = || state::CancelledAgentAttempt {
                                     attempt: attempt.clone(), turn: snapshot.turn.clone(),
                                     generation: snapshot.generation, usage: usage.map(Into::into), reported_selection: selection.clone(),
                                 };
-                                match super::super::turn_interrupt::acknowledge_with_report(control, &snapshot.thread, &snapshot.run, Some(report())).await? {
-                                    super::super::turn_interrupt::CancellationSettlement::Interrupted => (),
+                                let background = match super::super::turn_interrupt::acknowledge_with_report(control, &snapshot.thread, &snapshot.run, Some(report())).await? {
+                                    super::super::turn_interrupt::CancellationSettlement::Interrupted => background,
                                     super::super::turn_interrupt::CancellationSettlement::RunStopping => {
-                                        try_drain_and_stop(control, &snapshot.run, Some(&snapshot.thread), Some(report())).await.map_err(storage_error)?;
+                                        try_drain_and_stop(control, &snapshot.run, Some(&snapshot.thread), Some(report()), pending.then_some(slot_ref)).await.map_err(storage_error)?;
+                                        None
                                     }
                                     super::super::turn_interrupt::CancellationSettlement::NotOwned => {
                                         return Err(conflict("No ordinary cancellation owns this attempt"));
                                     }
-                                }
-                                let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
-                                    result: cancelled.clone(),
-                                }));
+                                };
+                                control.publish_agent_finish(slot_ref, &attempt, background, &terminal, Terminal { finish: fingerprint, result: cancelled.clone() }).await;
                                 let _ = reply.send(Ok(cancelled));
                                 Ok(())
                             });
                         }
                     } else if outcome != Outcome::Completed {
                         let (attempt, terminal) = (attempt.clone(), terminal.clone());
+                        let slot_ref = &slot;
                         break Box::pin(async move {
                             let error = reported_failure(reason.clone(), chrono::Utc::now());
-                            recover_with_observation(control, snapshot, error, Some(attempt), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason: reason.clone(), reported_selection: selection.clone() })).await?;
+                            if !recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason: reason.clone(), reported_selection: selection.clone() })).await? {
+                                let _ = reply.send(Ok(json!({"kind":"cancelled","attempt_id":attempt})));
+                                return Ok(());
+                            }
                             let result = json!({"kind":"reported"});
-                            let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
-                                result: result.clone(),
-                            }));
+                            control.publish_agent_finish(slot_ref, &attempt, background, &terminal, Terminal { finish: fingerprint, result: result.clone() }).await;
                             let _ = reply.send(Ok(result));
                             Ok(())
                         });
@@ -1218,10 +1226,7 @@ pub(super) async fn drive(
                         {
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
-                                let _ = terminal.set(Arc::new(Terminal {
-                                    finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
-                                        result: result.clone(),
-                                }));
+                                control.publish_agent_finish(&slot, &attempt, background, &terminal, Terminal { finish: fingerprint, result: result.clone() }).await;
                                 let _ = reply.send(Ok(result));
                                 break settle_now(Ok(()));
                             }
