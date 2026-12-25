@@ -402,6 +402,12 @@ call/output pairs before HTTP; malformed paths fail locally without fabricated
 results or a paid provider rejection. All transient ordering structures are
 bounded by the existing lease's frames/items and released with that request.
 
+A delegated Turn's end node belongs to the attempt that completes it (#770).
+Text closed at Finish wins even if queued pairs are saved after it; otherwise
+use the last selected step owned by that attempt's `output_item` rows. An
+attempt with neither completes without an end node. Older steps stay in History,
+and previously saved end nodes are not changed on read.
+
 A delegated (external agent) step's tool calls and results were never Core
 function calls. The replay boundary (`control::replay`) sends each such pair as
 one fixed tool pair, to every model backend

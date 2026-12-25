@@ -2879,6 +2879,38 @@ mod tests {
                                 }
                             }
                         }
+                        "retry: finish without output" | "retry: finish with a call" => {
+                            answer = false;
+                            let first = grant["settled_steps"]["count"] == 0;
+                            let call = if first {
+                                Some("first-attempt")
+                            } else if text == "retry: finish with a call" {
+                                Some("retry-attempt")
+                            } else {
+                                None
+                            };
+                            if let Some(id) = call {
+                                for update in [
+                                    Update::ToolCall {
+                                        call_id: id.into(),
+                                        name: "fixture".into(),
+                                        arguments: "{}".into(),
+                                    },
+                                    Update::ToolResult {
+                                        call_id: id.into(),
+                                        output: "done".into(),
+                                    },
+                                ] {
+                                    let response = append(update).await.unwrap();
+                                    assert_eq!(response.result.unwrap()["kind"], "accepted");
+                                }
+                            }
+                            if first {
+                                Outcome::Failed
+                            } else {
+                                Outcome::Completed
+                            }
+                        }
                         "fail after a fresh session" if grant["session"]["mode"] == "fresh" => {
                             Outcome::Failed
                         }
@@ -3624,21 +3656,104 @@ mod tests {
         }).await.unwrap();
     }
 
+    async fn retried_delegated_end_node(text: &str, expected_call: Option<&str>) {
+        crate::test_watchdog::watchdog("retried delegated end node", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, text).await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            let turn = sent["turn_id"].as_str().unwrap().to_owned();
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "recovery_wait"
+            );
+            let retried = crate::ipc::call(
+                &data,
+                Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.clone())),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(retried.ok, "{:?}", retried.error);
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            let detail = crate::ipc::call(
+                &data,
+                Command::TurnGet(crate::protocol::TurnTarget { turn_id: turn }),
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+            .result
+            .unwrap();
+            assert_eq!(detail["state"], "completed");
+            let steps = owner
+                .db
+                .call(move |db| {
+                    let mut rows = db.prepare(
+                        "SELECT n.id,json_extract(n.payload_json,'$.output[0].call_id')
+                     FROM thread_path p JOIN node n ON n.id=p.node_id
+                     WHERE p.thread_id=?1 AND json_extract(n.payload_json,'$.delegated_step')=1
+                     ORDER BY p.ordinal",
+                    )?;
+                    Ok(rows
+                        .query_map([thread], |row| {
+                            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                        })?
+                        .collect::<rusqlite::Result<Vec<_>>>()?)
+                })
+                .await
+                .unwrap();
+            let mut expected_path = vec!["first-attempt"];
+            expected_path.extend(expected_call);
+            assert_eq!(
+                steps
+                    .iter()
+                    .map(|(_, call)| call.as_str())
+                    .collect::<Vec<_>>(),
+                expected_path
+            );
+            assert_eq!(
+                detail["end_message_node_id"].as_str(),
+                expected_call.map(|_| steps[1].0.as_str())
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
-    async fn overlapping_calls_save_each_pair_where_its_result_arrives() {
+    async fn delegated_end_node_is_absent_for_an_empty_retry() {
+        retried_delegated_end_node("retry: finish without output", None).await;
+    }
+
+    #[tokio::test]
+    async fn delegated_end_node_uses_the_retrys_own_call() {
+        retried_delegated_end_node("retry: finish with a call", Some("retry-attempt")).await;
+    }
+
+    #[tokio::test]
+    async fn delegated_end_node_uses_finish_text_before_a_later_pair() {
         crate::test_watchdog::watchdog("overlapping delegated calls", async {
             let root = tempfile::tempdir().unwrap();
             let (owner, control, server, dispatch, data, thread) = grant_settle_owner(root.path()).await;
             let sent = grant_settle_send(&data, &thread, "overlap: pairs save where their results arrive").await;
             let run = sent["run_id"].as_str().unwrap().to_owned();
             assert_eq!(grant_settle_run_end(&data, &run).await["status"], "satisfied");
-            let (path, answer) = owner.db.call({
+            let path = owner.db.call({
                 let thread = thread.clone();
                 move |db| {
                     let mut rows = db.prepare("SELECT n.id,n.kind,COALESCE(json_extract(n.payload_json,'$.output[0].content[0].text'),json_extract(n.payload_json,'$.output[0].call_id'),json_extract(n.payload_json,'$.item.call_id')),(SELECT count(*) FROM tool_group g WHERE g.call_owner_node_id=n.id) FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.kind IN ('assistant_response','tool_result') ORDER BY p.ordinal")?;
-                    let path = rows.query_map([&thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                    let answer: Option<String> = db.query_row("SELECT t.answer_node_id FROM turn t JOIN thread_path p ON p.node_id=t.answer_node_id WHERE p.thread_id=?1", [&thread], |r| r.get(0))?;
-                    Ok((path, answer))
+                    Ok(rows.query_map([&thread], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?)
                 }
             }).await.unwrap();
             let shape = path.iter().map(|(_, kind, fact, groups)| (kind.as_str(), fact.as_deref(), *groups)).collect::<Vec<_>>();
@@ -3652,7 +3767,11 @@ mod tests {
                 ("assistant_response", Some("outer"), 1),
                 ("tool_result", Some("outer"), 0),
             ]);
-            assert_eq!(answer.as_deref(), Some(path[64 + 2].0.as_str()), "the text Finish closed is the answer");
+            let detail = crate::ipc::call(&data, Command::TurnGet(crate::protocol::TurnTarget {
+                turn_id: sent["turn_id"].as_str().unwrap().into(),
+            }), None, None).await.unwrap().result.unwrap();
+            assert_eq!(detail["state"], "completed");
+            assert_eq!(detail["end_message_node_id"].as_str(), Some(path[64 + 2].0.as_str()), "the text Finish closed is the answer");
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();

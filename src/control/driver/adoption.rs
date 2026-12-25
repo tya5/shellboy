@@ -672,9 +672,22 @@ pub(super) async fn finish_delegated_steps(
         if current.human_retry {
             crate::control::usage_limit_retry::end_human_retry(&tx, &current.turn, current.generation)?;
         }
-        // The text Finish closed is the answer, also when pairs that waited
-        // behind it follow it (#757); without one, the last step, as before.
-        let answer: Option<String> = if let Some(answer) = answer { Some(answer) } else { tx.query_row("SELECT p.node_id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal DESC LIMIT 1", params![current.thread,current.turn], |r|r.get(0)).optional()? };
+        // Text closed at Finish wins over any pairs saved after it (#757).
+        // Otherwise only a selected step of this attempt can end the Turn (#770).
+        let answer = if answer.is_some() {
+            answer
+        } else {
+            tx.query_row(
+                "SELECT p.node_id FROM output_item o
+                 CROSS JOIN thread_path p ON p.node_id=o.node_id AND p.thread_id=?2
+                 CROSS JOIN node n ON n.id=p.node_id
+                 WHERE o.attempt_id=?1 AND n.turn_id=?3
+                   AND json_extract(n.payload_json,'$.delegated_step')=1
+                 ORDER BY p.ordinal DESC LIMIT 1",
+                params![attempt, current.thread, current.turn],
+                |r| r.get::<_, String>(0),
+            ).optional()?
+        };
         let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
         for receipt in &current.receipts { tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])?; }
         for event in &current.events { crate::control::message_delivery::settle_notification_tx(&tx,event,&current.run,Some(&attempt))?; }
