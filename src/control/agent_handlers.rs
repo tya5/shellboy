@@ -5756,11 +5756,7 @@ mod tests {
             control.agent_handlers.entries.lock().await[&slot].handle.stop();
             exited.wait_for(Option::is_some).await.unwrap();
             let run_id = grant["run_id"].as_str().unwrap().to_owned();
-            let waited = invoke(Command::Wait(crate::protocol::WaitArgs {
-                conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run_id.clone() }],
-                timeout_ms: 200, settlement_cursor: None,
-            })).await;
-            assert_eq!(waited["status"], "timeout", "between the gate and the token the Run stays live");
+            // The deterministic proof that the driver answers Idle here is `driver::revisit_tests`.
             assert_eq!(invoke(Command::RunGet(crate::protocol::RunTarget { run_id: run_id.clone() })).await["state"], "live");
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
