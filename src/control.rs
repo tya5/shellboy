@@ -2191,6 +2191,7 @@ impl Control {
                 // create Runs or sources after file preparation. Let them reach
                 // their saved outcome before taking the pre-cancellation view.
                 self.admission.wait_context_zero().await;
+                let preserve_usage_waits = self.store.config.recovery.auto_retry_usage_limit;
                 self.store
                     .database
                     .call(move |db| {
@@ -2200,6 +2201,7 @@ impl Control {
                             &chrono::Utc::now().to_rfc3339(),
                             "app_shutdown",
                             "shutdown",
+                            preserve_usage_waits,
                         )?;
                         schedule::prepare_owner_shutdown(&tx)?;
                         tx.commit()?;

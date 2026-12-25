@@ -605,7 +605,8 @@ pub(crate) fn interrupt_previous_work(
     tx.execute("UPDATE run INDEXED BY one_live_run SET state='stopped',stop_settlement_failure=NULL,ended_at=?1,stop_reason=COALESCE(stop_reason,'previous_instance_interrupted') WHERE state IN ('live','stopping') AND id NOT IN (SELECT value FROM json_each(?2))",params![now,preserved])?;
     interrupt_previous_attempts(tx, now)?;
     tx.execute("UPDATE attachment_delivery INDEXED BY attachment_delivery_recovery SET status='held' WHERE status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')",[])?;
-    tx.execute("UPDATE receipt INDEXED BY receipt_recovery_pending SET state='held',hold_reason='previous_instance_interrupted',updated_at=?1 WHERE state IN ('accepted','held') AND state='accepted'",[&now])?;
+    // A kept Run's receipts stay accepted for its retry; unassigned ones are held.
+    tx.execute("UPDATE receipt INDEXED BY receipt_recovery_pending SET state='held',hold_reason='previous_instance_interrupted',updated_at=?1 WHERE state IN ('accepted','held') AND state='accepted' AND (run_id IS NULL OR run_id NOT IN (SELECT value FROM json_each(?2)))",params![now,preserved])?;
     super::revisit::hand_off_tx(tx, None, "previous_instance_interrupted", None, now)?;
     timings.add(RecoveryStage::Settlement, settlement_started.elapsed());
     timings.measure(RecoveryStage::DeliveryRepair, || {
@@ -1056,6 +1057,44 @@ mod exit_reason_tests {
             .unwrap(),
             "unrelated"
         );
+    }
+    /// #768: startup holds an unassigned accepted receipt as before; the receipt of a Run
+    /// kept for its usage-limit reset stays accepted for its retry. Setting off: as before.
+    #[test]
+    fn startup_holds_accepted_receipts_except_those_of_a_kept_run() {
+        for keep in [true, false] {
+            let mut db = Connection::open_in_memory().unwrap();
+            crate::storage::bootstrap_current(&db).unwrap();
+            db.execute_batch(r#"INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','old');
+                INSERT INTO run(id,thread_id,state,created_at) VALUES('kept','t','live','old');
+                INSERT INTO turn(id,thread_id,run_id,state,created_at,recovery_reason_json) VALUES('parked','t','kept','recovery_wait','old','{"details":{"usage_limit":{"kind":"usage_limit_reached","resets_at":4102444800}}}');
+                INSERT INTO node(id,turn_id,kind,created_at,payload_json) VALUES('assigned','parked','user','old','{}'),('unassigned',NULL,'user','old','{}');
+                INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,path_admission) VALUES('assigned','assigned','null','t','assigned','kept','parked','accepted','old','admitted'),('unassigned','unassigned','null','t','unassigned',NULL,NULL,'accepted','old','unadmitted');"#).unwrap();
+            let tx = db.transaction().unwrap();
+            interrupt_previous_work(&tx, "now", keep, &mut Default::default()).unwrap();
+            let state = |id: &str| {
+                tx.query_row(
+                    "SELECT state,hold_reason FROM receipt WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                state("unassigned"),
+                ("held".into(), Some("previous_instance_interrupted".into())),
+                "keep={keep}"
+            );
+            if keep {
+                assert_eq!(state("assigned"), ("accepted".into(), None));
+            } else {
+                assert_eq!(
+                    state("assigned").0,
+                    "applied",
+                    "the stopped Run's admitted input"
+                );
+            }
+        }
     }
     #[test]
     fn startup_and_both_shutdown_paths_preserve_explicit_stop() {
