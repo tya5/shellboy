@@ -5705,11 +5705,13 @@ mod tests {
         }).await.unwrap();
     }
 
-    // #759: once shutdown has closed the start gate, the end of the handler that kept a
-    // Run live must not complete it; the drain stops it. Part d) of the test above pins the
-    // other side: an exit before the gate closes completes the Run.
+    // #759: once shutdown has closed the start gate, the end of the handler that kept a Run
+    // live must not complete it, nor drain it before the capture: the Run stays live until
+    // `begin_shutdown` cancels the stop token, and its drain saves `stopped` / `app_shutdown`.
+    // Part d) of the test above pins the other side: an exit before the gate closes completes
+    // the Run.
     #[tokio::test]
-    async fn native_agent_background_that_ends_after_the_start_gate_closed_does_not_complete_the_run()
+    async fn native_agent_background_that_ends_after_the_start_gate_closed_waits_for_the_stop_token()
      {
         use shellboy_protocol::agent::{FinishArgs, Outcome};
         crate::test_watchdog::watchdog("agent background exit after the start gate closed", async {
@@ -5747,19 +5749,25 @@ mod tests {
                 failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: true,
             })).await;
             assert_eq!(finished["kind"], "reported");
-            // The handler ends while its work is pending, after shutdown closed the gate.
+            // The real order: the gate closes at freeze, the handler ends with the shutdown, and
+            // only later does `begin_shutdown` cancel the stop token.
             control.shell.close_start_admission();
+            let mut exited = control.agent_handlers.entries.lock().await[&slot].completion.clone();
             control.agent_handlers.entries.lock().await[&slot].handle.stop();
-            let ended = invoke(Command::Wait(crate::protocol::WaitArgs {
-                conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: grant["run_id"].as_str().unwrap().into() }],
-                timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+            exited.wait_for(Option::is_some).await.unwrap();
+            let run_id = grant["run_id"].as_str().unwrap().to_owned();
+            let waited = invoke(Command::Wait(crate::protocol::WaitArgs {
+                conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run_id.clone() }],
+                timeout_ms: 200, settlement_cursor: None,
             })).await;
-            assert_eq!(ended["status"], "satisfied");
-            let run = invoke(Command::RunGet(crate::protocol::RunTarget { run_id: grant["run_id"].as_str().unwrap().into() })).await;
-            assert_eq!(run["state"], "stopped");
+            assert_eq!(waited["status"], "timeout", "between the gate and the token the Run stays live");
+            assert_eq!(invoke(Command::RunGet(crate::protocol::RunTarget { run_id: run_id.clone() })).await["state"], "live");
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
+            control.begin_shutdown();
             control.shutdown().await.unwrap();
+            let saved: (String, Option<String>) = owner.db.call(move |db| Ok(db.query_row("SELECT state,stop_reason FROM run WHERE id=?1", [run_id], |row| Ok((row.get(0)?, row.get(1)?)))?)).await.unwrap();
+            assert_eq!(saved, ("stopped".into(), Some("app_shutdown".into())));
             owner.shutdown().await.unwrap();
         }).await.unwrap();
     }

@@ -1,13 +1,12 @@
-//! Completion decisions once request-start admission has closed: the owner-stop
-//! drain, never a completion, ends a Run that is live (#759); waiting Revisit
-//! messages stay with the next start.
+//! Completion decisions once request-start admission has closed: no Run completes;
+//! the stop token's drain ends a Run that is live (#759); waiting Revisit messages
+//! stay with the next start.
 use super::*;
 use crate::app::DataOwner;
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
-async fn closed_start_gate_defers_a_waiting_message_and_leaves_the_end_of_an_idle_run_to_the_drain()
-{
+async fn closed_start_gate_defers_a_waiting_message_and_leaves_an_idle_run_to_the_stop_token() {
     for waiting in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
@@ -29,11 +28,11 @@ async fn closed_start_gate_defers_a_waiting_message_and_leaves_the_end_of_an_idl
         }).await.unwrap();
         control.shell.close_start_admission();
         let decided = next(&control, "child", "child-run").await.unwrap();
-        // A waiting message is handed off at the next start; without one the drain ends the Run.
+        // A waiting message is handed off at the next start; without one the Run waits for the token.
         assert!(if waiting {
             matches!(decided, Next::Done)
         } else {
-            matches!(decided, Next::Drain)
+            matches!(decided, Next::Idle)
         });
         control
             .store
@@ -46,7 +45,7 @@ async fn closed_start_gate_defers_a_waiting_message_and_leaves_the_end_of_an_idl
                 )?;
                 assert_eq!(
                     state, "live",
-                    "only the drain or the final shutdown save ends it"
+                    "only the stop token's drain or the final shutdown save ends it"
                 );
                 assert!(reason.is_none());
                 if waiting {
@@ -227,10 +226,12 @@ async fn reply_reminder_then_ignored_contains_every_sender() {
 }
 
 /// #759: the shutdown itself ends the shell that kept a Run live. Before the start gate
-/// closes that exit completes the Run; after it, the exit leaves the end to the drain.
+/// closes, that exit completes the Run. After it, the Run waits for the stop token (the
+/// gate closes at freeze, the token comes with `begin_shutdown` after the capture), and
+/// the drain saves it `stopped` with `app_shutdown`.
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
-async fn an_owned_shell_that_ends_after_the_start_gate_closed_does_not_complete_its_run() {
+async fn an_owned_shell_that_ends_after_the_start_gate_closed_leaves_its_run_to_the_stop_token() {
     for closed in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
@@ -247,33 +248,62 @@ async fn an_owned_shell_that_ends_after_the_start_gate_closed_does_not_complete_
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','fixture','fixture','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('turn','t','r','completed','now','now'); INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES('shell','r','turn','shell','running','/','{}','UTF-8','UTF-8','closed','now');")?;
             Ok(())
         }).await.unwrap();
-        if closed {
-            control.shell.close_start_admission();
-        }
+        let end_shell = async || {
+            control.store.database.call(|db| {
+                db.execute("UPDATE shell_execution SET state='stopped',ended_at='now',output_complete=1,end_reason='stopped' WHERE id='shell'", [])?;
+                Ok(())
+            }).await.unwrap();
+        };
+        let saved = async || -> (String, Option<String>) {
+            control
+                .store
+                .database
+                .call(|db| {
+                    Ok(
+                        db.query_row("SELECT state,stop_reason FROM run WHERE id='r'", [], |r| {
+                            Ok((r.get(0)?, r.get(1)?))
+                        })?,
+                    )
+                })
+                .await
+                .unwrap()
+        };
         // The running shell keeps the Run live, as before.
         assert!(matches!(
             next(&control, "t", "r").await.unwrap(),
             Next::Idle
         ));
-        control.store.database.call(|db| {
-            db.execute("UPDATE shell_execution SET state='stopped',ended_at='now',output_complete=1,end_reason='stopped' WHERE id='shell'", [])?;
-            Ok(())
-        }).await.unwrap();
-        let decided = next(&control, "t", "r").await.unwrap();
-        let state: String = control
-            .store
-            .database
-            .call(|db| Ok(db.query_row("SELECT state FROM run WHERE id='r'", [], |r| r.get(0))?))
-            .await
-            .unwrap();
-        if closed {
-            assert!(matches!(decided, Next::Drain));
-            assert_eq!(state, "live");
+        if !closed {
+            end_shell().await;
+            assert!(matches!(
+                next(&control, "t", "r").await.unwrap(),
+                Next::Done
+            ));
+            assert_eq!(saved().await.0, "completed");
+            control.shutdown().await.unwrap();
         } else {
-            assert!(matches!(decided, Next::Done));
-            assert_eq!(state, "completed");
+            // The real order: a driver waits on the shell, the gate closes at freeze, the
+            // shell ends with the shutdown, and only then does `begin_shutdown` cancel the token.
+            control.kick_quiet("t".into()).await;
+            control.shell.close_start_admission();
+            end_shell().await;
+            control.live.nudge_driver("t").await;
+            assert!(matches!(
+                next(&control, "t", "r").await.unwrap(),
+                Next::Idle
+            ));
+            assert_eq!(
+                saved().await,
+                ("live".into(), None),
+                "between the gate and the token"
+            );
+            control.begin_shutdown();
+            control.shutdown().await.unwrap();
+            assert_eq!(
+                saved().await,
+                ("stopped".into(), Some("app_shutdown".into()))
+            );
         }
-        control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
     }
 }
