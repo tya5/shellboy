@@ -302,7 +302,8 @@ async fn cli_json_exposes_generated_operation_after_unknown_result() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn graceful_shutdown_preserves_wait_children_shell_and_recovery_context_after_restart() {
+async fn graceful_shutdown_records_wait_children_and_shell_and_keeps_a_recovery_wait_after_restart()
+{
     use shellboy::{
         control::Control,
         protocol::{Request, WaitArgs, WaitCondition},
@@ -346,17 +347,40 @@ async fn graceful_shutdown_preserves_wait_children_shell_and_recovery_context_af
     assert!(wait.await.unwrap().ok);
     owner.shutdown().await.unwrap();
     let restarted = self::owner(root.path()).await;
-    let contexts = restarted.db.call(|db| {
+    let (contexts, runs, recovering) = restarted.db.call(|db| {
         let rows=db.prepare("SELECT payload_ref_json FROM event WHERE kind='context_changed' ORDER BY target_thread_id")?.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
         assert_eq!(db.query_row("SELECT COUNT(*) FROM app_meta WHERE key LIKE 'wait.pending.%'",[],|r|r.get::<_,i64>(0))?,0);
-        assert_eq!(db.query_row("SELECT COUNT(*) FROM run WHERE state IN ('live','stopping')",[],|r|r.get::<_,i64>(0))?,0);
-        Ok(rows)
+        let runs=db.prepare("SELECT id,state FROM run ORDER BY id")?.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<Result<Vec<_>,_>>()?;
+        let recovering=db.query_row("SELECT state,recovery_reason_json FROM turn WHERE id='u-recovery'",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?;
+        Ok((rows,runs,recovering))
     }).await.unwrap();
     restarted.shutdown().await.unwrap();
+    // The Run waiting for recovery is kept as it was (#767); the other two end.
+    assert_eq!(
+        runs,
+        [
+            ("r-child".to_owned(), "stopped".to_owned()),
+            ("r-parent".to_owned(), "stopped".to_owned()),
+            ("r-recovery".to_owned(), "live".to_owned()),
+        ]
+    );
+    assert_eq!(
+        recovering,
+        (
+            "recovery_wait".to_owned(),
+            r#"{"code":"config_invalid","message":"fixture recovery reason"}"#.to_owned()
+        )
+    );
     assert_eq!(
         contexts.len(),
-        3,
-        "each pre-stop Thread context survives exactly once: {contexts:?}"
+        2,
+        "each stopped Thread's context survives exactly once: {contexts:?}"
+    );
+    assert!(
+        contexts
+            .iter()
+            .all(|body| !body.contains("r-recovery") && !body.contains("u-recovery")),
+        "no context names the kept Run: {contexts:?}"
     );
     let contexts: Vec<Value> = contexts
         .iter()
@@ -378,14 +402,11 @@ async fn graceful_shutdown_preserves_wait_children_shell_and_recovery_context_af
         "s-parent"
     );
     assert!(!parent.to_string().contains("previous_instance_interrupted"));
-    let recovery = contexts
+    let child = contexts
         .iter()
-        .find(|v| v["change"]["runs"]["items"][0]["run_id"] == "r-recovery")
+        .find(|v| v["change"]["runs"]["items"][0]["run_id"] == "r-child")
         .unwrap();
-    assert_eq!(
-        recovery["change"]["turns"]["items"][0]["recovery_reason"]["message"],
-        "fixture recovery reason"
-    );
+    assert_eq!(child["change"]["reason"], "app_shutdown");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

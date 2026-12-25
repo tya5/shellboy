@@ -1740,8 +1740,9 @@ async fn reopened_provider_history_replays_without_item_ids_after_explicit_http_
     original_owner.shutdown().await.unwrap();
 
     // Reopen existing persisted history before starting the recoverable Run.
-    // Graceful owner shutdown intentionally terminates live Runs; it is not a
-    // supported way to retain an in-flight RunRetry target across a restart.
+    // Graceful owner shutdown stops every live Run except one kept waiting for
+    // recovery (#767), and never keeps an in-flight RunRetry target, so the
+    // recoverable Run starts after the restart.
     let reopened = DataOwner::start(
         Some(root.path().join("config.toml")),
         Some(root.path().join("data")),
