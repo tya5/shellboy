@@ -1,5 +1,21 @@
 # Validation record
 
+## Core v0.31.0 release readiness
+
+The source cut is not fixed yet: this preparation lands last, after the changes the
+release notes describe. Use the
+[publication policy](../development/publication.md#release-validation-gates-57)
+to verify the release commit separately; do not carry results forward to another SHA.
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Source cut | Open | Expected: native IPC 136, owner DB schema 105, CLI contract 2 (v0.30.1: 132, 105, 1). The release content also includes #754, #756, #757, #759, #766 and #768 (see [status](../development/status.md)). The cut SHA is recorded here when the preparation lands. |
+| Hosted CI on the source cut | Not done | No hosted run of the release commit is recorded. Landing-batch runs of earlier main commits do not qualify it. |
+| Third-party notice generation | Not done | No `THIRD-PARTY-NOTICES.html` or `THIRD-PARTY-PACKAGES.csv` was generated from the locked release checkout; the release archives were not checked. |
+| Release commit qualification and publication | Not done | No release commit qualification, tag or publication is recorded. |
+| Archives, installation, upgrade and rollback | Not done | No release archive, installed binary, v0.30.1 owner-data upgrade or rollback verified here. `scripts/check-release-upgrade.py` checks an upgrade from v0.30.1 (#766); it has not been run against the real release archive. |
+| Physical-host and real-provider checks | Not done | No physical-host or live-provider qualification is recorded. |
+
 ## Core v0.30.0 release readiness
 
 The approved source cut is Core main `df291db700ddb4b47dd58b08a4023dc1471e0bd7`.
