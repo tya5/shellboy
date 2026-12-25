@@ -494,6 +494,7 @@ fn targets_deleted<C>(
         | UiAction::LoadHistoryWindow { thread_id, .. }
         | UiAction::RebaseHistory { thread_id, .. }
         | UiAction::SelectThread { thread_id, .. }
+        | UiAction::SelectedViewRestored { thread_id, .. }
         | UiAction::LoadNodeWindow { thread_id, .. }
         | UiAction::LoadHistory { thread_id, .. }
         | UiAction::SaveDraft { thread_id, .. }

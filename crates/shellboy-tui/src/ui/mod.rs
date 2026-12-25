@@ -2202,11 +2202,19 @@ impl<H: Host> UiState<H> {
                 anchor,
                 follow,
             } => {
+                let selected = self.view().matches(&thread_id, generation);
                 if let Some(view) = self
                     .view_for(&thread_id, generation)
                     .filter(|view| view.navigation.view_revision == view_revision)
                 {
+                    let before = view.reply_viewport();
                     view.on_view_state(anchor, follow);
+                    if selected && view.reply_viewport() != before {
+                        self.deferred_actions.push(UiAction::SelectedViewRestored {
+                            thread_id,
+                            generation,
+                        });
+                    }
                 }
             }
             UiUpdate::NodeWindow {
@@ -9428,6 +9436,44 @@ mod thread_view_boundary_tests {
         );
         ui.apply(invalidate(generation, revision));
         assert!(ui.take_deferred_actions().is_empty());
+    }
+    #[test]
+    fn a_restore_that_moves_the_selected_viewport_wakes_the_selected_read() {
+        let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
+        ui.select_thread("one".into());
+        let generation = ui.view().generation;
+        let view_revision = ui.view().navigation.view_revision;
+        let restore = |node: &str, follow, view_revision| UiUpdate::ViewState {
+            thread_id: "one".into(),
+            generation,
+            view_revision,
+            anchor: ViewAnchor {
+                node_id: Some(node.into()),
+                char_offset: 7,
+            },
+            follow,
+        };
+        let woke = |ui: &mut UiState<TestHost>| {
+            ui.take_deferred_actions()
+                .into_iter()
+                .filter_map(|action| match action {
+                    UiAction::SelectedViewRestored {
+                        thread_id,
+                        generation,
+                    } => Some((thread_id, generation)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        woke(&mut ui);
+        // A saved view that follows the tail leaves the viewport the read already has.
+        ui.apply(restore("tail", true, view_revision));
+        assert_eq!(woke(&mut ui), []);
+        // A restore for another view revision is dropped.
+        ui.apply(restore("stale", false, view_revision + 1));
+        assert_eq!(woke(&mut ui), []);
+        ui.apply(restore("saved", false, view_revision));
+        assert_eq!(woke(&mut ui), [("one".to_owned(), generation)]);
     }
 }
 

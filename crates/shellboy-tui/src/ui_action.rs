@@ -279,6 +279,12 @@ pub enum UiAction<C> {
         known_view: Option<(ViewAnchor, bool)>,
         reply_scope: crate::ui_update::SelectedReplyScope,
     },
+    /// Applying the saved reading position of a selected view moved its viewport;
+    /// the selected read is due at once, at the restored position.
+    SelectedViewRestored {
+        thread_id: String,
+        generation: u64,
+    },
     ActivateDraft {
         draft_id: String,
     },
