@@ -1964,8 +1964,8 @@ fn display_tool_result(text: String, kind: BlockKind, language: UiLanguage) -> S
         "前回の終了時点では未開始でした。自動再実行はしていません。" => {
             "This call had not started when the previous run ended; it was not automatically retried.".into()
         }
-        "前回の終了により結果は不確かです。再実行前に保存済みの出力と副作用を確認してください。" => {
-            "The result is uncertain after the previous run ended. Check saved output and side effects before retrying.".into()
+        "実行が中断されたため結果は不確かです。再実行前に保存済みの出力と副作用を確認してください。" => {
+            "The call was interrupted, so its result is uncertain. Check saved output and side effects before retrying.".into()
         }
         _ => text,
     }
