@@ -151,7 +151,8 @@ pub(super) async fn retry_or_recover(
             partial_attempts,
             None,
         )
-        .await;
+        .await
+        .map(|_| ());
     };
     let model::request_path::FailureDecision {
         policy,
