@@ -713,7 +713,7 @@ Every flow in `docs/guides/delegation.md` and the Agent Guide.
 | Wait for all owned work to drain | `wait run_ended` | unchanged | no |
 | Recovery decision | `run get` / `turn get` / `run retry` / `run stop` | the duty stays pending in `recovery_wait` and can be answered after retry; stopping the Run instead resolves it as `ignored` | no |
 | Stop a child | `run stop --run CHILD_RUN` | an unanswered applied duty becomes `ignored` and the parent is notified (Q2) | no |
-| After restart | interruption context + stored answers + unprocessed messages | same, with `message list --awaiting` and reply states instead of answers | no |
+| After restart | interruption context + stored answers + unprocessed messages | same, with `message list --awaiting` and reply states instead of answers; a duty of a recipient kept in `recovery_wait` stays pending (#767) | no |
 | Delete child | `thread delete-preview` / `thread delete` | unchanged; up to 16 pending replies become `recipient_deleted` synchronously; legacy excess is completed by bounded history GC and the parent is notified after each committed batch | no |
 | Overview | `thread get` `last_answer` / `last_input` | `last_end_message` / `last_input`, plus `pending_replies` counts | no |
 | "Make sure you report before finishing" via `--deliver complete` | leader's workaround | unnecessary: the Run-end rule is that check | removed |

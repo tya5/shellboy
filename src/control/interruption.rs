@@ -68,7 +68,6 @@ SELECT json_object('turn_id', u.id,
     'end_message_node_id', u.answer_node_id,
     'recovery_reason', json(u.recovery_reason_json))
 FROM candidates c CROSS JOIN turn u ON u.id=c.id
-WHERE u.run_id NOT IN (SELECT value FROM json_each(?2))
 ORDER BY u.created_at, u.id";
 
 const SHELL_SNAPSHOT: &str = r"SELECT json_patch(json_object('execution_id', s.id,
@@ -117,7 +116,6 @@ const MESSAGE_SNAPSHOT: &str = r"SELECT json_object('receipt_id', id,
 FROM receipt INDEXED BY receipt_target
 WHERE target_thread_id = ?1
 AND state IN ('accepted', 'held')
-AND (run_id IS NULL OR run_id NOT IN (SELECT value FROM json_each(?2)))
 ORDER BY rowid";
 
 const WAIT_SNAPSHOT: &str = r"SELECT json_object('operation_id', json_extract(m.value, '$.operation_id'),
@@ -370,22 +368,18 @@ fn snapshot_section_with_params(
 
 /// Save the bounded pre-terminal snapshot in the caller's transaction.
 /// `reason` and `source` identify lifecycle boundaries, not OS process results.
-/// Runs kept for their usage-limit reset (`preserve_usage_waits`) did not end: the
-/// capture names their shells, tool calls and waits, never the Run, its Turn or its messages.
 pub(crate) fn capture_interrupted_context(
     tx: &rusqlite::Transaction<'_>,
     at: &str,
     reason: &'static str,
     source: &'static str,
-    preserve_usage_waits: bool,
 ) -> Result<(), StorageError> {
-    capture_context(tx, at, reason, source, preserve_usage_waits, false, None).map(|_| ())
+    capture_context(tx, at, reason, source, false, None).map(|_| ())
 }
 
 pub(crate) fn capture_startup_interrupted_context(
     tx: &rusqlite::Transaction<'_>,
     at: &str,
-    preserve_usage_waits: bool,
     timings: &mut crate::diagnostics::RecoveryTimings,
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let root_exists: bool = tx.query_row(
@@ -406,7 +400,6 @@ pub(crate) fn capture_startup_interrupted_context(
         at,
         "previous_instance_interrupted",
         "startup",
-        preserve_usage_waits,
         true,
         Some(timings),
     )
@@ -420,14 +413,10 @@ fn capture_context(
     at: &str,
     reason: &'static str,
     source: &'static str,
-    preserve_usage_waits: bool,
     isolate_bad_cursor: bool,
     mut timings: Option<&mut crate::diagnostics::RecoveryTimings>,
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let mut failures = Vec::new();
-    // The same set the settlement in this transaction keeps; a kept Run's Thread
-    // stays a candidate so that its ended shells, calls and waits are named.
-    let kept = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
     let discover = || interrupted_threads(tx);
     let threads = if let Some(timings) = timings.as_deref_mut() {
         timings.measure(crate::diagnostics::RecoveryStage::Discovery, discover)?
@@ -460,22 +449,15 @@ fn capture_context(
         }
         let captured = (|| -> Result<(), StorageError> {
             let mut stager = CaptureStager::new(tx, &thread, at, source);
-            let runs = snapshot_section_with_params(
+            let runs = snapshot_section(
                 tx,
                 super::message_delivery::INTERRUPTED_RUN_SNAPSHOT,
-                params![&thread, &kept],
+                &thread,
                 "runs",
                 reason,
                 &mut stager,
             )?;
-            let turns = snapshot_section_with_params(
-                tx,
-                TURN_SNAPSHOT,
-                params![&thread, &kept],
-                "turns",
-                reason,
-                &mut stager,
-            )?;
+            let turns = snapshot_section(tx, TURN_SNAPSHOT, &thread, "turns", reason, &mut stager)?;
             let unverified = cfg!(unix) && reason == "previous_instance_interrupted";
             let shells = snapshot_section_with_params(
                 tx,
@@ -498,6 +480,14 @@ fn capture_context(
                 TOOL_CALL_SNAPSHOT,
                 &thread,
                 "tool_calls",
+                reason,
+                &mut stager,
+            )?;
+            let messages = snapshot_section(
+                tx,
+                MESSAGE_SNAPSHOT,
+                &thread,
+                "unreflected_messages",
                 reason,
                 &mut stager,
             )?;
@@ -542,22 +532,6 @@ fn capture_context(
                     item["conditions_are_preview"] = json!(true);
                 }
             }
-            // Nothing ended in this Thread (its only live work is kept): no capture. An
-            // empty section stages nothing, so this is decided before anything is staged.
-            if [&runs, &turns, &shells, &tool_calls, &waits]
-                .iter()
-                .all(|section| section["count"] == 0)
-            {
-                return Ok(());
-            }
-            let messages = snapshot_section_with_params(
-                tx,
-                MESSAGE_SNAPSHOT,
-                params![&thread, &kept],
-                "unreflected_messages",
-                reason,
-                &mut stager,
-            )?;
             let unknown = snapshot_section(
                 tx,
                 PENDING_UNKNOWN_SNAPSHOT,
@@ -667,6 +641,125 @@ pub(super) fn discard_staged_captures(tx: &Transaction<'_>, thread: &str) -> rus
     Ok(())
 }
 
+/// The sections that name a Run's own entries: the Run, its Turn and its messages.
+const KEPT_SECTIONS: [&str; 3] = ["runs", "turns", "unreflected_messages"];
+
+enum Consumed {
+    Same,
+    Replaced(String),
+    LeftOut,
+}
+
+/// What a consumed capture leaves out for the Runs this boundary keeps (#767). The
+/// capture is taken before the drain, so whether a Run is kept is read here, from the
+/// final state: a driver can still enter `recovery_wait` between the two.
+struct KeptFilter {
+    kept: std::collections::HashSet<String>,
+    removed_items: std::collections::HashMap<&'static str, u64>,
+    removed_nodes: std::collections::HashMap<&'static str, u64>,
+    dropped: std::collections::HashSet<String>,
+}
+
+impl KeptFilter {
+    fn new(tx: &Transaction<'_>, thread: &str) -> rusqlite::Result<Self> {
+        let kept = tx
+            .prepare("SELECT j.value FROM json_each(?1) j CROSS JOIN run r ON r.id=j.value WHERE r.thread_id=?2")?
+            .query_map(params![super::state::kept_runs(tx)?, thread], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self {
+            kept,
+            removed_items: Default::default(),
+            removed_nodes: Default::default(),
+            dropped: Default::default(),
+        })
+    }
+
+    fn keeps(&self, item: &Value) -> bool {
+        item["run_id"]
+            .as_str()
+            .is_none_or(|run| !self.kept.contains(run))
+    }
+
+    /// Whether anything that ended is left: no event is written for a Thread whose
+    /// only interrupted work is a kept Run. A kept Run's entries are all in the preview
+    /// (a Thread has at most one live Run), so this is decided before anything is consumed.
+    fn anything_left(&self, payload: &Value) -> bool {
+        let change = &payload["change"];
+        ["runs", "turns"].iter().any(|section| {
+            let section = &change[section];
+            let items = section["items"].as_array().map_or(&[][..], Vec::as_slice);
+            section["count"].as_u64() != Some(items.len() as u64)
+                || items.iter().any(|item| self.keeps(item))
+        }) || ["shells", "tool_calls", "cancelled_waits"]
+            .iter()
+            .any(|section| change[section]["count"] != 0)
+    }
+
+    /// A staged node as it is consumed.
+    fn node(&mut self, id: &str, kind: &str, payload: &Value) -> Result<Consumed, StorageError> {
+        if self.kept.is_empty() || kind != "interruption_details" {
+            return Ok(Consumed::Same);
+        }
+        let mut body: Value = payload["text"]
+            .as_str()
+            .and_then(|text| serde_json::from_str(text).ok())
+            .ok_or_else(|| StorageError::Schema("capture details are not JSON".into()))?;
+        let Some(section) = KEPT_SECTIONS
+            .into_iter()
+            .find(|section| body["section"] == *section)
+        else {
+            return Ok(Consumed::Same);
+        };
+        let items = body["items"]
+            .as_array_mut()
+            .ok_or_else(|| StorageError::Schema("capture details have no items".into()))?;
+        let before = items.len();
+        items.retain(|item| self.keeps(item));
+        let removed = (before - items.len()) as u64;
+        if removed == 0 {
+            return Ok(Consumed::Same);
+        }
+        *self.removed_items.entry(section).or_default() += removed;
+        if items.is_empty() {
+            *self.removed_nodes.entry(section).or_default() += 1;
+            self.dropped.insert(id.to_owned());
+            return Ok(Consumed::LeftOut);
+        }
+        Ok(Consumed::Replaced(
+            json!({"text": body.to_string()}).to_string(),
+        ))
+    }
+
+    /// The final payload without the kept Runs' entries.
+    fn payload(&self, payload: &Value) -> Value {
+        let mut payload = payload.clone();
+        if self.kept.is_empty() {
+            return payload;
+        }
+        for name in KEPT_SECTIONS {
+            let section = &mut payload["change"][name];
+            if let Some(items) = section["items"].as_array_mut() {
+                items.retain(|item| self.keeps(item));
+            }
+            if let Some(ids) = section["detail_node_ids"].as_array_mut() {
+                ids.retain(|id| id.as_str().is_none_or(|id| !self.dropped.contains(id)));
+            }
+            let count = section["count"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_sub(self.removed_items.get(name).copied().unwrap_or(0));
+            let nodes = section["detail_node_count"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_sub(self.removed_nodes.get(name).copied().unwrap_or(0));
+            section["count"] = json!(count);
+            section["detail_node_count"] = json!(nodes);
+            section["truncated"] = json!(count > PREVIEW_ITEMS as u64);
+        }
+        payload
+    }
+}
+
 /// Consume a complete saved capture atomically for this Thread after unwind.
 pub(crate) fn consume_staged_captures(
     tx: &Transaction<'_>,
@@ -731,6 +824,13 @@ pub(crate) fn consume_staged_captures(
             return Err(StorageError::Schema(
                 "capture header provenance mismatch".into(),
             ));
+        }
+        let mut filter = KeptFilter::new(tx, thread)?;
+        if !filter.anything_left(final_payload) {
+            // Nothing that ended is left once the kept Runs are left out: no event.
+            delete_capture_rows(tx, thread, &created_at, capture_id)?;
+            tx.execute("DELETE FROM event WHERE id=?1", [&header_id])?;
+            continue;
         }
         let (prefix, upper) = capture_row_bounds(capture_id);
         let expected_final_text = final_payload.to_string();
@@ -813,6 +913,33 @@ pub(crate) fn consume_staged_captures(
                         && kind == "interruption_context"
                         && payload["text"].as_str() == Some(expected_final_text.as_str());
                 }
+                // The final node is the last row, so every detail row is filtered by now.
+                let consumed = if node_id == final_node_id && !filter.kept.is_empty() {
+                    Consumed::Replaced(
+                        json!({"text": filter.payload(final_payload).to_string()}).to_string(),
+                    )
+                } else {
+                    filter.node(node_id, kind, &payload)?
+                };
+                let replaced;
+                let (payload_json, payload_bytes, body_hash) = match consumed {
+                    Consumed::Same => (payload_json, payload_bytes, body_hash),
+                    Consumed::Replaced(text) => {
+                        replaced = text;
+                        let bytes = i64::try_from(replaced.len()).map_err(|_| {
+                            StorageError::Schema("capture node payload is too large".into())
+                        })?;
+                        let hash = crate::digest::sha256_hex(replaced.as_bytes());
+                        (replaced.as_str(), bytes, hash)
+                    }
+                    Consumed::LeftOut => {
+                        ordinal = ordinal.checked_add(1).ok_or_else(|| {
+                            StorageError::Schema("capture row count overflow".into())
+                        })?;
+                        after = event_id.clone();
+                        continue;
+                    }
+                };
                 let existing: Option<ExistingCaptureNode> = tx
                     .query_row("SELECT turn_id,kind,created_at,payload_json,payload_bytes,body_hash,deleted_reason FROM node WHERE id=?1",[node_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,row.get(6)?)))
                     .optional()?;
@@ -870,7 +997,7 @@ pub(crate) fn consume_staged_captures(
             ));
         }
 
-        let final_payload_json = final_payload.to_string();
+        let final_payload_json = filter.payload(final_payload).to_string();
         let existing_event: Option<(String, String, String)> = tx
             .query_row(
                 "SELECT source_json,target_thread_id,payload_ref_json FROM event WHERE id=?1",
@@ -946,14 +1073,8 @@ mod tool_snapshot_tests {
                 ('wait.pending.caller','{"operation_id":"caller","caller":{"thread_id":"other"},"conditions":[{"run_id":"past"}]}');
         "#).unwrap();
         let tx = db.transaction().unwrap();
-        capture_interrupted_context(
-            &tx,
-            "after",
-            "previous_instance_interrupted",
-            "startup",
-            false,
-        )
-        .unwrap();
+        capture_interrupted_context(&tx, "after", "previous_instance_interrupted", "startup")
+            .unwrap();
         consume_staged_captures(&tx, "t", "after").unwrap();
         let text: String = tx.query_row("SELECT json_extract(payload_json,'$.text') FROM node WHERE kind='interruption_context'", [], |r| r.get(0)).unwrap();
         let context = serde_json::from_str::<Value>(&text).unwrap();
@@ -983,7 +1104,7 @@ mod tool_snapshot_tests {
                 INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');
                 INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at) VALUES('published','context_changed','{}','t','{}','now');").unwrap();
             let tx = db.transaction().unwrap();
-            capture_interrupted_context(&tx, "capture", "app_shutdown", "shutdown", false).unwrap();
+            capture_interrupted_context(&tx, "capture", "app_shutdown", "shutdown").unwrap();
             tx.execute(
                 "UPDATE run SET state='stopped',ended_at='now' WHERE id='r'",
                 [],
@@ -1021,8 +1142,7 @@ mod tool_snapshot_tests {
                 "repair" => {
                     consume_staged_captures(&tx, "t", "startup").unwrap();
                     assert_eq!(staged(&tx), initial);
-                    capture_interrupted_context(&tx, "again", "app_shutdown", "shutdown", false)
-                        .unwrap();
+                    capture_interrupted_context(&tx, "again", "app_shutdown", "shutdown").unwrap();
                     assert_eq!(staged(&tx), initial, "an existing capture is not replaced");
                     tx.execute("UPDATE thread SET cursor_node_id=NULL WHERE id='t'", [])
                         .unwrap();
@@ -1103,14 +1223,8 @@ mod tool_snapshot_tests {
             .unwrap();
         assert_eq!(selected_threads, ["t"]);
         let tx = db.transaction().unwrap();
-        capture_interrupted_context(
-            &tx,
-            "after",
-            "previous_instance_interrupted",
-            "startup",
-            false,
-        )
-        .unwrap();
+        capture_interrupted_context(&tx, "after", "previous_instance_interrupted", "startup")
+            .unwrap();
         assert_eq!(
             tx.query_row(
                 "SELECT count(*) FROM node WHERE kind='interruption_context'",
@@ -1175,14 +1289,10 @@ mod tool_snapshot_tests {
         db.execute("DELETE FROM app_meta WHERE key='root_revision'", [])
             .unwrap();
         let tx = db.transaction().unwrap();
-        let error = capture_startup_interrupted_context(
-            &tx,
-            "fatal-startup",
-            false,
-            &mut Default::default(),
-        )
-        .unwrap_err()
-        .into_api_error();
+        let error =
+            capture_startup_interrupted_context(&tx, "fatal-startup", &mut Default::default())
+                .unwrap_err()
+                .into_api_error();
         assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
         let details = error.details.unwrap();
         assert_eq!(details["stage"], "startup_global_metadata");
@@ -1194,7 +1304,6 @@ mod tool_snapshot_tests {
             capture_startup_interrupted_context(
                 &tx,
                 "all-skipped-without-global-root",
-                false,
                 &mut Default::default()
             )
             .unwrap_err()
@@ -1226,7 +1335,7 @@ mod stop_reason_review_tests {
             crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/','p','m','now'); INSERT INTO run(id,thread_id,state,created_at,stop_reason)VALUES('r','t','stopping','now','explicit_stop');").unwrap();
             let tx = db.transaction().unwrap();
-            capture_interrupted_context(&tx, "later", reason, "test", false).unwrap();
+            capture_interrupted_context(&tx, "later", reason, "test").unwrap();
             consume_staged_captures(&tx, "t", "later-consume").unwrap();
             let text:String=tx.query_row("SELECT json_extract(payload_json,'$.text') FROM node WHERE kind='interruption_context'",[],|r|r.get(0)).unwrap();
             let snapshot: Value = serde_json::from_str(&text).unwrap();
@@ -1247,3 +1356,7 @@ mod stop_reason_review_tests {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod discovery_tests;
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod kept_tests;

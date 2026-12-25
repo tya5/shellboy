@@ -823,7 +823,6 @@ impl DataOwner {
             return Err(startup_failure(StartupStage::InterruptedWork, error));
         }
         progress(StartupStage::InterruptedWork, language, motion);
-        let preserve_usage_waits = loaded.config.recovery.auto_retry_usage_limit;
         let settlement_progress = startup_progress.clone();
         let recovery = db.call(move |connection| {
             crate::storage::startup_activity::observe(
@@ -831,8 +830,8 @@ impl DataOwner {
                     use crate::diagnostics::{RecoveryStage, RecoveryTimings};
                     let mut timings = RecoveryTimings::default();
                     let tx=connection.transaction()?;
-                    let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now,preserve_usage_waits,&mut timings)?;
-                    let mut report = crate::control::state::interrupt_previous_work(&tx, &now, preserve_usage_waits, &mut timings)?;
+                    let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now,&mut timings)?;
+                    let mut report = crate::control::state::interrupt_previous_work(&tx, &now, &mut timings)?;
                     timings.measure(RecoveryStage::Capture, || -> Result<(), StorageError> {
                     let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
                     let total = capture_threads.len() as u64;

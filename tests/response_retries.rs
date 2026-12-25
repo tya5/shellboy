@@ -2264,9 +2264,10 @@ async fn a_kept_runs_background_shell_is_the_only_work_its_restart_event_names()
     f.close().await;
 }
 
-/// #768 leaves the setting off as it was: the parked Run is stopped and named.
+/// #767: with the setting off the parked Run is still kept over a restart; the setting
+/// decides only the retry at the reset, so none is sent even when the reset has passed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn without_automatic_usage_limit_retry_a_restart_stops_and_names_the_parked_run() {
+async fn without_automatic_usage_limit_retry_a_restart_keeps_the_parked_run_and_sends_nothing() {
     for stop in [Stop::Crash, Stop::Clean] {
         let mut f = Fixture::configured(
             0,
@@ -2281,25 +2282,152 @@ async fn without_automatic_usage_limit_retry_a_restart_stops_and_names_the_parke
             },
         )
         .await;
-        f.park_at_usage_limit_after(3600).await;
-        let mut f = f.restart_after(stop, None, None).await;
-        assert_eq!(f.run_state().await, "stopped", "{stop:?}");
-        let run = f.accepted.run_id.clone().unwrap();
-        assert!(
-            f.interruption_events()
-                .await
-                .iter()
-                .any(|event| event["change"]["runs"]["items"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|item| item["run_id"] == run.as_str())),
-            "{stop:?}"
-        );
-        assert_eq!(f.receipt().await.0, "applied", "{stop:?}");
+        let reset = f.park_at_usage_limit_after(3600).await;
+        let mut f = f.restart_after(stop, Some(reset), None).await;
+        f.assert_kept_wait(stop).await;
         f.no_more_requests().await;
         f.close().await;
     }
+}
+
+impl Fixture {
+    async fn turn_state_and_reason(&self) -> (String, Option<String>) {
+        let turn = self.accepted.turn_id.clone().unwrap();
+        self.owner
+            .db
+            .call(move |db| {
+                Ok(db.query_row(
+                    "SELECT state,recovery_reason_json FROM turn WHERE id=?1",
+                    [turn],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?)
+            })
+            .await
+            .unwrap()
+    }
+
+    /// The Run and its recovery wait are as before the restart, and no interruption
+    /// event names the Run, its Turn or its message.
+    async fn assert_kept_wait(&self, stop: Stop) {
+        assert_eq!(self.run_state().await, "live", "{stop:?}");
+        assert_eq!(
+            self.turn_state_and_reason().await.0,
+            "recovery_wait",
+            "{stop:?}"
+        );
+        assert_eq!(self.receipt().await, ("accepted".into(), None), "{stop:?}");
+        let named = [
+            self.accepted.run_id.clone().unwrap(),
+            self.accepted.turn_id.clone().unwrap(),
+            self.accepted.message_id.clone(),
+        ];
+        for event in self.interruption_events().await {
+            let text = event.to_string();
+            for id in &named {
+                assert!(!text.contains(id.as_str()), "{stop:?} names {id}: {text}");
+            }
+        }
+    }
+}
+
+/// #767: a Turn waiting after a model error has nothing under way, so an owner restart
+/// keeps the wait with its exact saved reason, and `run retry` admits the same Turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recovery_wait_survives_a_restart_and_run_retry_admits_it() {
+    for stop in [Stop::Crash, Stop::Clean] {
+        let mut f = Fixture::new(0, 100, 120_000).await;
+        f.incoming()
+            .await
+            .reply
+            .send(Reply::error(503, ""))
+            .ok()
+            .unwrap();
+        assert_eq!(f.settled().await, "recovery_wait", "{stop:?}");
+        let (_, reason) = f.turn_state_and_reason().await;
+        let mut f = f.restart_after(stop, None, None).await;
+        f.assert_kept_wait(stop).await;
+        assert_eq!(f.turn_state_and_reason().await.1, reason, "{stop:?}");
+        let retried = f
+            .control
+            .request(Request::new(
+                format!(
+                    "{}:{}",
+                    f.control.store.operation_epoch.current(),
+                    uuid::Uuid::new_v4()
+                ),
+                Command::RunRetry(RunRetryArgs::exact(f.accepted.run_id.clone().unwrap())),
+            ))
+            .await;
+        assert!(retried.ok, "{stop:?}: {:?}", retried.error);
+        let resumed = f.incoming().await;
+        let input = resumed.body["input"].to_string();
+        assert_eq!(
+            input.matches("synthetic retry regression").count(),
+            1,
+            "{stop:?}: {input}"
+        );
+        resumed.reply.send(Reply::success()).ok().unwrap();
+        assert_eq!(f.settled().await, "completed", "{stop:?}");
+        f.close().await;
+    }
+}
+
+/// #767 keeps only an untouched wait: one whose interrupt was asked, or whose Run is
+/// stopping, ends at startup as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_stops_a_recovery_wait_that_was_interrupted_or_stopping() {
+    for seed in [
+        "UPDATE turn SET interrupt_requested_at='2026-01-01T00:00:00Z' WHERE id=?2 AND ?1 IS NOT NULL",
+        "UPDATE run SET state='stopping' WHERE id=?1 AND ?2 IS NOT NULL",
+    ] {
+        let mut f = Fixture::new(0, 100, 120_000).await;
+        f.incoming()
+            .await
+            .reply
+            .send(Reply::error(503, ""))
+            .ok()
+            .unwrap();
+        assert_eq!(f.settled().await, "recovery_wait");
+        let mut f = f.restart_after(Stop::Crash, None, Some(seed)).await;
+        assert_eq!(f.run_state().await, "stopped", "{seed}");
+        assert_eq!(f.turn_state_and_reason().await.0, "stopped", "{seed}");
+        f.no_more_requests().await;
+        f.close().await;
+    }
+}
+
+/// #767 keeps a waiting Turn, not one a Retry already admitted: a crash while the
+/// retried request is in flight stops the Run, and nothing is sent again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_crash_after_a_retry_admitted_the_turn_stops_it_without_retrying() {
+    let mut f = Fixture::new(0, 100, 120_000).await;
+    f.incoming()
+        .await
+        .reply
+        .send(Reply::error(503, ""))
+        .ok()
+        .unwrap();
+    assert_eq!(f.settled().await, "recovery_wait");
+    let retried = f
+        .control
+        .request(Request::new(
+            format!(
+                "{}:{}",
+                f.control.store.operation_epoch.current(),
+                uuid::Uuid::new_v4()
+            ),
+            Command::RunRetry(RunRetryArgs::exact(f.accepted.run_id.clone().unwrap())),
+        ))
+        .await;
+    assert!(retried.ok, "{:?}", retried.error);
+    // Held unanswered across the crash, so the old owner saves no outcome for it.
+    let in_flight = f.incoming().await;
+    let mut f = f.restart_after(Stop::Crash, None, None).await;
+    assert_eq!(f.run_state().await, "stopped");
+    assert_eq!(f.turn_state_and_reason().await.0, "stopped");
+    f.no_more_requests().await;
+    drop(in_flight);
+    f.close().await;
 }
 
 fn usage_limit_body(reset: chrono::DateTime<chrono::Utc>) -> String {

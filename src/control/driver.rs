@@ -1429,7 +1429,6 @@ async fn try_drain_and_stop(
 ) -> Result<(), StorageError> {
     let run_id = run_id.to_owned();
     let reported_cancellation = report.is_some();
-    let preserve_usage_waits = control.store.config.recovery.auto_retry_usage_limit;
     let stop = control.stop.clone();
     let reply_clock = control.change_clock.clone();
     let owned = control
@@ -1437,10 +1436,10 @@ async fn try_drain_and_stop(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
+            // An owner stop keeps a Run waiting for recovery (#767).
             if !reported_cancellation
-                && preserve_usage_waits
                 && stop.is_cancelled()
-                && super::usage_limit_retry::preserve_run(&tx, &run_id)?
+                && super::state::is_kept_run(&tx, &run_id)?
             {
                 return Ok(Vec::new());
             }

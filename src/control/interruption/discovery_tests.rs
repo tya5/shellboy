@@ -39,7 +39,7 @@ async fn startup_finds_each_interrupted_source_and_only_its_threads() {
             UPDATE thread SET deleted_at='before' WHERE id='deleted';
             INSERT INTO run(id,thread_id,state,created_at) VALUES ('staged-run','staged','live','before');
         "#)?;
-        capture_startup_interrupted_context(&tx, "before", false, &mut Default::default())?;
+        capture_startup_interrupted_context(&tx, "before", &mut Default::default())?;
         tx.execute_batch(r#"
             UPDATE run SET state='stopped' WHERE id='staged-run';
             INSERT INTO run(id,thread_id,state,created_at) VALUES

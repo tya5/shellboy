@@ -118,19 +118,16 @@ pub(super) struct Candidate {
     pub at: DateTime<Utc>,
 }
 
-fn parked(
-    db: &Connection,
-    run: Option<&str>,
-    mut visit: impl FnMut(Candidate),
-) -> rusqlite::Result<()> {
+/// The kept waits (`state::kept_runs`) whose saved usage-limit reset is still eligible.
+fn parked(db: &Connection, mut visit: impl FnMut(Candidate)) -> rusqlite::Result<()> {
     let mut rows = db.prepare(
         "SELECT u.thread_id,u.run_id,u.id,u.generation,u.recovery_reason_json
          FROM turn u INDEXED BY one_open_turn CROSS JOIN run r ON r.id=u.run_id
          WHERE u.state IN ('preparing','running','waiting','recovery_wait')
            AND u.state='recovery_wait' AND r.state='live' AND u.interrupt_requested_at IS NULL
-           AND u.recovery_reason_json IS NOT NULL AND (?1 IS NULL OR r.id=?1)",
+           AND u.recovery_reason_json IS NOT NULL",
     )?;
-    let mut rows = rows.query([run])?;
+    let mut rows = rows.query([])?;
     while let Some(row) = rows.next()? {
         let reason: String = row.get(4)?;
         if let Some(at) = serde_json::from_str(&reason)
@@ -152,7 +149,7 @@ fn parked(
 
 pub(super) fn next(db: &Connection) -> rusqlite::Result<Option<Candidate>> {
     let mut next: Option<Candidate> = None;
-    parked(db, None, |candidate| {
+    parked(db, |candidate| {
         if next
             .as_ref()
             .is_none_or(|old| (&candidate.at, &candidate.run) < (&old.at, &old.run))
@@ -161,20 +158,6 @@ pub(super) fn next(db: &Connection) -> rusqlite::Result<Option<Candidate>> {
         }
     })?;
     Ok(next)
-}
-
-pub(super) fn preserved_runs(db: &Connection, enabled: bool) -> rusqlite::Result<String> {
-    let mut runs = Vec::new();
-    if enabled {
-        parked(db, None, |candidate| runs.push(candidate.run))?;
-    }
-    Ok(serde_json::to_string(&runs).expect("Run IDs serialize"))
-}
-
-pub(super) fn preserve_run(db: &Connection, run: &str) -> rusqlite::Result<bool> {
-    let mut preserve = false;
-    parked(db, Some(run), |_| preserve = true)?;
-    Ok(preserve)
 }
 
 pub(super) fn retained_reset(db: &Connection, turn: &str) -> rusqlite::Result<Option<i64>> {
