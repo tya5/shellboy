@@ -1965,6 +1965,56 @@ mod cancel_tests {
         ConfigChange, ConfigSetArgs, MAX_EVENT_CHANGES, OperationTarget, WaitArgs, WaitCondition,
     };
 
+    /// `RunStop`'s reply stays in its request guard for `self_reply_grace_ms` (60 s in the
+    /// model fixture), while the stop itself is committed and published at once. Return
+    /// once the Run is `stopping`; the reply is collected after `control.shutdown()`
+    /// releases the guard, so the test waits for the event and not for the grace.
+    async fn stop_run(
+        control: &Arc<Control>,
+        thread: &str,
+        run: &str,
+    ) -> tokio::task::JoinHandle<Value> {
+        use crate::control::model_fixture::rpc;
+        let committed = control
+            .waits
+            .keyed
+            .subscribe([super::super::wait::wakes::Key::Changed(Some(
+                thread.to_owned(),
+            ))]);
+        let reply = tokio::spawn({
+            let (control, run) = (control.clone(), run.to_owned());
+            async move {
+                rpc(
+                    &control,
+                    Command::RunStop(crate::protocol::RunStopTarget::exact(run)),
+                )
+                .await
+            }
+        });
+        crate::test_watchdog::watchdog("RunStop commits before its reply grace ends", async {
+            loop {
+                let changed = committed.notify.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                let state = rpc(
+                    control,
+                    Command::RunGet(crate::protocol::RunTarget {
+                        run_id: run.to_owned(),
+                    }),
+                )
+                .await["state"]
+                    .clone();
+                if state == "stopping" {
+                    break;
+                }
+                changed.await;
+            }
+        })
+        .await
+        .unwrap();
+        reply
+    }
+
     #[tokio::test]
     async fn outputs_native_window_continues_both_row_limited_lists() {
         use crate::control::model_fixture::{fixture, rpc};
@@ -2406,11 +2456,7 @@ mod cancel_tests {
         let entrant = native_outputs_rpc(&client, add("entrant", size / 3)).await;
         assert_eq!(entrant[0]["delivery_status"], "accepted");
         let run_id = run["run_id"].as_str().unwrap().to_owned();
-        rpc(
-            &control,
-            Command::RunStop(crate::protocol::RunStopTarget::exact(run_id.clone())),
-        )
-        .await;
+        let stop_reply = stop_run(&control, thread, &run_id).await;
         drop(held_provider);
         let ended = rpc(
             &control,
@@ -2484,6 +2530,7 @@ mod cancel_tests {
         server.shutdown().await.unwrap();
         dispatcher.await.unwrap();
         control.shutdown().await.unwrap();
+        stop_reply.await.unwrap();
         owner.shutdown().await.unwrap();
         model.abort();
     }
@@ -4038,11 +4085,7 @@ base_url="http://127.0.0.1:1"
         let message = pending["message_id"].as_str().unwrap();
 
         let (release, stop) = arm(baseline().await, false).await;
-        rpc(
-            &control,
-            Command::RunStop(crate::protocol::RunStopTarget::exact(run.clone())),
-        )
-        .await;
+        let stop_reply = stop_run(&control, &thread, &run).await;
         drop(provider);
         let ended = rpc(
             &control,
@@ -4115,6 +4158,7 @@ base_url="http://127.0.0.1:1"
         // the final repair waits to drain.
         let (release, shutdown) = arm(baseline().await, true).await;
         control.shutdown().await.unwrap();
+        stop_reply.await.unwrap();
         release.send(()).unwrap();
         let resync = shutdown.await.unwrap();
         assert_eq!(resync["status"], "resync_required", "{resync}");
