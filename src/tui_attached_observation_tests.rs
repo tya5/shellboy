@@ -3,6 +3,20 @@ use crate::{protocol::ApiError, shared::content_filter::ContentFilterFacts};
 use shellboy_tui::management_state::ManagementContext;
 use shellboy_tui::{ui_action::UiAction, ui_update::UiUpdate};
 
+/// Acts as the UI for a consumed update: the UI acknowledges each selected
+/// baseline it applies (`shellboy-tui` `ui/mod.rs`), and a baseline dropped
+/// unacknowledged re-reads the Thread every 500 ms, as in the product.
+fn accept_baseline(update: &UiUpdate<ApiError, ContentFilterFacts>) {
+    if let UiUpdate::CurrentView {
+        reply: Some(cut), ..
+    } = update
+        && let Some(applied) = &cut.applied
+        && let Some(sender) = applied.lock().expect("reply acknowledgement mutex").take()
+    {
+        let _ = sender.send(());
+    }
+}
+
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
@@ -55,6 +69,7 @@ async fn f8_usage_shows_the_wire_result_once_and_a_resubmission_reads_again() {
             loop {
                 let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
+                    accept_baseline(&update);
                     if let UiUpdate::ScopedManagement { context, update } = update
                         && let UiUpdate::StructuredManagement { fields, .. } = *update
                     {
@@ -216,6 +231,7 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
             loop {
                 let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
+                    accept_baseline(&update);
                     if let UiUpdate::SelectedHeader {
                         details,
                         generation: reply,
@@ -251,6 +267,7 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
         loop {
             let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
             for update in std::iter::once(first).chain(incoming.try_iter()) {
+                accept_baseline(&update);
                 if let UiUpdate::ScopedManagement {
                     context: scope,
                     update,
@@ -273,6 +290,7 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
 }
 
 mod pinned_tool {
+    use super::accept_baseline;
     use crate::tui_attached_fixture::{finish_bridge, fixture, run_attached_fixture};
     use shellboy_protocol::draft::ViewAnchor;
     use shellboy_tui::{ui_action::UiAction, ui_update::UiUpdate};
@@ -533,6 +551,7 @@ mod pinned_tool {
                         let first =
                             tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                         for update in std::iter::once(first).chain(incoming.try_iter()) {
+                            accept_baseline(&update);
                             match &update {
                                 UiUpdate::HistoryWindow {
                                     generation: actual, ..
@@ -751,6 +770,7 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
                 loop {
                     let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                     for update in std::iter::once(first).chain(incoming.try_iter()) {
+                        accept_baseline(&update);
                         match update {
                             UiUpdate::BrowserPatch { patch: value }
                                 if value.generation == generation =>
@@ -918,6 +938,7 @@ mod current_view {
             loop {
                 let first = tokio::task::block_in_place(|| deadline.receive(incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
+                    accept_baseline(&update);
                     match &update {
                         UiUpdate::CurrentView {
                             generation: seen,
@@ -1188,6 +1209,7 @@ mod current_view {
             &incoming,
             crate::test_watchdog::WATCHDOG,
             |update| {
+                accept_baseline(&update);
                 match update {
                     UiUpdate::CurrentView {
                         generation: 1,
@@ -1357,9 +1379,12 @@ mod current_view {
                 "attached index footer state",
                 incoming,
                 crate::test_watchdog::WATCHDOG,
-                |update| match update {
-                    UiUpdate::IndexPause { pause } if pause == expected => Some(()),
-                    _ => None,
+                |update| {
+                    accept_baseline(&update);
+                    match update {
+                        UiUpdate::IndexPause { pause } if pause == expected => Some(()),
+                        _ => None,
+                    }
                 },
             )
             .await;
