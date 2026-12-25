@@ -129,7 +129,7 @@ Controlの既存OnceCellを1 fieldだけ追加してcapture結果を共有し、
 DB保存が詰まる間は所有処理が継続し得るが、UI/IPCの新規受付は既に閉じ、既存grace/forceはこの段階も観測する。
 新しいworker/表/event/公開操作を追加しない。再起動時は既にstoppedのRunを自動再開せず、保存contextも重複生成しない。
 drainで停止するRunにもapp_shutdownを保存し、人間のexplicit_stopを上書きしない。
-start gateが閉じた後は、どのRunもcompletedにならない。handlerやshellの終了（shutdown自身が起こす）でも、drain（またはfinish_drained_shutdown）がstopped/app_shutdownを書く唯一の経路である（#759）。
+shutdownの順序は、freezeでstart gateを閉じ、既受付処理の完了後に中断contextをcaptureし、`begin_shutdown`がstop tokenをcancelし、そのdrainがRunをstopped/app_shutdownで保存する、である。gateが閉じた後は、どのRunもcompletedにならず、captureより前にdrainもされない。handlerやshellの終了（shutdown自身が起こす）でも、idleのRunはtokenまたはnudgeを待ち（nudgeにも同じ答えを返す）、tokenの後にdrain（失敗時はfinish_drained_shutdown、crash後は起動時recovery）がstoppedを書く唯一の経路となる（#759）。
 
 captureはUI/IPC入口を閉じ、既受付send workerとdraft保存workerを完了させた後に実行する。
 前方保存やcaptureが詰まる間、既所有処理はまだ継続し得る。既存grace/forceがこの非UI async区間全体を観測し、
