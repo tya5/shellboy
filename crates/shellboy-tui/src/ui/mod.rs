@@ -3306,11 +3306,10 @@ impl<H: Host> UiState<H> {
         }
         let mut actions = self.persist_active();
         self.generation += 1;
-        let remembered = self
+        let known_view = self
             .views
             .values()
-            .find(|v| v.thread_id.as_deref() == Some(&thread_id))
-            .map(|v| (v.navigation.anchor.clone(), v.navigation.follow()));
+            .any(|v| v.thread_id.as_deref() == Some(&thread_id));
         let key = if let Some((key, _)) = self
             .views
             .iter()
@@ -3344,7 +3343,7 @@ impl<H: Host> UiState<H> {
             thread_id: thread_id.clone(),
             generation,
             view_revision: view.navigation.view_revision,
-            known_view: remembered,
+            known_view,
             reply_scope: Arc::downgrade(&view.reply_demand),
         });
         self.trim_bodies();

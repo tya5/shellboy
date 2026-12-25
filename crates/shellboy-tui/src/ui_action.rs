@@ -276,7 +276,9 @@ pub enum UiAction<C> {
         thread_id: String,
         generation: u64,
         view_revision: u64,
-        known_view: Option<(ViewAnchor, bool)>,
+        /// This TUI already holds a view of the Thread, so its saved reading
+        /// position is not restored.
+        known_view: bool,
         reply_scope: crate::ui_update::SelectedReplyScope,
     },
     /// Applying the saved reading position of a selected view moved its viewport;

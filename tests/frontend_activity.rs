@@ -315,7 +315,7 @@ async fn activity_delivery_observes_the_new_selection() {
         thread_id: "a".into(),
         generation: 1,
         view_revision: 0,
-        known_view: None,
+        known_view: false,
         reply_scope: Default::default(),
     })
     .await
@@ -343,7 +343,7 @@ async fn activity_delivery_observes_the_new_selection() {
         thread_id: "b".into(),
         generation: 2,
         view_revision: 0,
-        known_view: None,
+        known_view: false,
         reply_scope: Default::default(),
     })
     .await
@@ -566,7 +566,7 @@ async fn failed_activity_read_stops_the_real_frontend_with_storage_error() {
         thread_id: "a".into(),
         generation: 1,
         view_revision: 0,
-        known_view: None,
+        known_view: false,
         reply_scope: Default::default(),
     })
     .await

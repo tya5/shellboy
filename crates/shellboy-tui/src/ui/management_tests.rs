@@ -487,7 +487,7 @@ fn mutation_owner_survives_saved_draft_install_receipt_body_eviction_and_other_r
     });
     ui.trim_bodies();
     let actions = ui.select_thread("a".into());
-    assert!(actions.iter().any(|action| matches!(action, UiAction::SelectThread { thread_id, known_view: None, .. } if thread_id == "a")), "eviction requires a fresh owner load");
+    assert!(actions.iter().any(|action| matches!(action, UiAction::SelectThread { thread_id, known_view: false, .. } if thread_id == "a")), "eviction requires a fresh owner load");
     assert!(ui.management.is_none(), "the old report never reopens");
     let details: shellboy_protocol::thread_reply::ThreadDetails = serde_json::from_value(serde_json::json!({"agents_path":"/AGENTS.md","thread_id":"a","title":"saved","summarizing":false,"cwd":fixture_cwd(),"connection":"fixture","model":"fixture","shells_count":0})).unwrap();
     ui.apply(UiUpdate::SelectedDraft {

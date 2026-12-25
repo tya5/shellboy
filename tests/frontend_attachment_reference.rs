@@ -258,7 +258,7 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
             thread_id: "viewer".into(),
             generation: 17,
             view_revision: 0,
-            known_view: None,
+            known_view: false,
             reply_scope: Default::default(),
         })
         .await

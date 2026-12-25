@@ -1183,7 +1183,7 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
         thread_id: "source".into(),
         generation: 3,
         view_revision: 0,
-        known_view: None,
+        known_view: false,
         reply_scope: Default::default(),
     })
     .await
@@ -1852,7 +1852,7 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
         thread_id: "navigation".into(),
         generation: 19,
         view_revision: 7,
-        known_view: Some((anchor.clone(), false)),
+        known_view: true,
         reply_scope: Default::default(),
     })
     .await

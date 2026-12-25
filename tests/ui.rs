@@ -1161,7 +1161,7 @@ fn reasoning_metadata_capacity_counts_towards_nonvisible_body_cache() {
         assert!(!ui.view().nodes().is_empty());
         ui.new_chat();
         assert!(ui.select_thread("old".into()).iter().any(|action| matches!(
-            action, UiAction::SelectThread { known_view, .. } if known_view.is_none() == evicted
+            action, UiAction::SelectThread { known_view, .. } if !*known_view == evicted
         )));
     }
 }
@@ -1507,7 +1507,7 @@ fn zero_body_budget_releases_page_allocations_and_preserves_three_working_nodes(
     assert!(actions.iter().any(|action| matches!(
         action,
         UiAction::SelectThread {
-            known_view: None,
+            known_view: false,
             ..
         }
     )));

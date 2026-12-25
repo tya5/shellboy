@@ -1703,7 +1703,7 @@ mod queue_recovery {
             thread_id: "thread".into(),
             generation: 7,
             view_revision: 0,
-            known_view: None,
+            known_view: false,
             reply_scope: Default::default(),
         })
         .unwrap();

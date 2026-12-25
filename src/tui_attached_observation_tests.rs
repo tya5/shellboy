@@ -222,7 +222,7 @@ async fn ordinary_thread_selection_and_explicit_usage_return_their_scoped_result
             thread_id: target.into(),
             generation,
             view_revision: 0,
-            known_view: None,
+            known_view: false,
             reply_scope: Default::default(),
         })
         .unwrap();
@@ -912,7 +912,7 @@ mod current_view {
             thread_id: "t".into(),
             generation,
             view_revision: 0,
-            known_view: None,
+            known_view: false,
             reply_scope: Default::default(),
         })
         .unwrap();
