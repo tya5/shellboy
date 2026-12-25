@@ -27,6 +27,25 @@ CREATE INDEX original_x ON original(x);
 '''
 
 
+def bootstrapped(text, refused):
+    """Bootstrap `text` the way Core does; SQLite refuses any statement for which `refused(action, name)` holds."""
+    db = sqlite3.connect(':memory:')
+    db.execute('PRAGMA foreign_keys=ON')
+    db.set_authorizer(lambda action, name, *_: sqlite3.SQLITE_DENY if refused(action, name) else sqlite3.SQLITE_OK)
+    db.executescript('BEGIN IMMEDIATE;\n' + text)
+    db.set_authorizer(None)
+    db.commit()
+    return db
+
+
+def replays_history(action, _name):
+    return action in (sqlite3.SQLITE_ALTER_TABLE, sqlite3.SQLITE_DROP_INDEX)
+
+
+def changes_a_seed(action, name):
+    return action in (sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE) and name == 'seeds'
+
+
 def write_bootstrap(root, write, read):
     seed = BOOTSTRAP_BODY + LEDGER.format(1, '0001_initial', 1)
     write(CURRENT, seed)
@@ -244,13 +263,7 @@ class LandMigrationTests(unittest.TestCase):
         self.commit('update and delete landed seed rows')
         result = self.land('seeded')
         self.assertEqual(result.returncode, 0, result.stderr)
-        final = self.read(CURRENT)
-        self.assertNotIn('next_change', final.split('INSERT INTO "events"')[0].split('INSERT INTO "seeds"')[0])
-        self.assertNotIn('UPDATE seeds', final)
-        self.assertNotIn('DELETE FROM seeds', final)
-        with closing(sqlite3.connect(':memory:')) as db:
-            db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + self.read(CURRENT))
-            db.commit()
+        with closing(bootstrapped(self.read(CURRENT), changes_a_seed)) as db:
             self.assertEqual(db.execute('SELECT * FROM seeds').fetchall(), [(1, 'next_change')])
             self.assertEqual(db.execute('SELECT * FROM events ORDER BY id').fetchall(), [('update', 1), ('delete', 2)])
 
@@ -264,12 +277,10 @@ class LandMigrationTests(unittest.TestCase):
         self.commit('history that a final shape folds')
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
-        final = self.read(CURRENT)
-        for history in ('ALTER TABLE', 'DROP INDEX'):
-            self.assertNotIn(history, final)
-        with closing(sqlite3.connect(':memory:')) as db:
-            db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + final)
-            db.commit()
+        with self.assertRaises(sqlite3.DatabaseError):  # the witness bites: the history form is refused
+            bootstrapped(self.git('show', 'main:' + CURRENT) + '\n' + self.read('migrations/0002_widen.sql'),
+                         replays_history)
+        with closing(bootstrapped(self.read(CURRENT), replays_history)) as db:
             self.assertEqual(db.execute('PRAGMA user_version').fetchone(), (2,))
             self.assertEqual([row[1] for row in db.execute('PRAGMA table_info(original)')], ['x', 'y'])
             self.assertEqual(db.execute('PRAGMA index_list(original)').fetchall(), [])
