@@ -1,5 +1,9 @@
 # Development status
 
+## Core v0.31.0 preparation
+
+- **Feature release:** The release branch holds v0.30.1 and the changes on main since it: an agent Thread stopped by its plan's usage limit resumes once at the reset the agent reported (#737), the agent's own model names, accepted options and context use (#739, #745), `thread list --roots` (#732), the handler admission and stderr facts (#742, #733), the lighter index status read (#740, #743), the TUI header and History baseline fixes (#747, #694), agent tool calls saved without waiting for other calls (#757), a Run kept for its usage-limit reset that is no longer recorded as stopped when Core restarts (#768), a Run recorded as stopped, not completed, when Core shutdown ends its background work (#759), four duplicate integration tests deleted (#756) after the slowest CI tests were measured (#754), and `scripts/check-release-upgrade.py` checking an upgrade from v0.30.1 (#766). Native IPC moves from 132 to 136 and the CLI contract from 1 to 2; owner DB schema 105 is unchanged and there is no migration. The version is 0.31.0 in `Cargo.toml` and `Cargo.lock`, and the release notes are `docs/release-v0.31.0.md`. This is release preparation, not a tag or publication; hosted 3-OS qualification of the release commit is pending, and the readiness record is in [acceptance](../validation/acceptance.md#core-v0310-release-readiness).
+
 ## Core v0.30.1 preparation (#741)
 
 - **Fix release (#738, #741):** The release branch holds v0.30.0, the documentation commit on main, and the handler admission fix: an agent handler's own requests are admitted under a per-handler bound of 4 instead of the shared `ordinary` and `wait` classes, so client load cannot refuse a running Turn's writes. Native IPC stays at 132, owner DB schema 105 and CLI contract 1. The release notes are `docs/release-v0.30.1.md`. This is release preparation, not a tag or publication; hosted 3-OS qualification of the release commit is pending.
