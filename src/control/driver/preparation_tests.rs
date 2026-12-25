@@ -193,6 +193,7 @@ async fn outstanding_now_receipt_applies_at_the_normal_driver_boundary() {
         model::request_path::AttemptKind::Conversation,
         false,
         &Ok(response.clone()),
+        None,
     )
     .await
     .unwrap();
@@ -906,6 +907,7 @@ async fn completed_attempt_cannot_adopt_its_tool_group_a_second_time() {
         model::request_path::AttemptKind::Conversation,
         false,
         &Ok(response.clone()),
+        None,
     )
     .await
     .unwrap();
@@ -1102,6 +1104,7 @@ async fn obsolete_recovery_leaves_history_unchanged_and_keeps_attempt_audit() {
         model::request_path::AttemptKind::Conversation,
         true,
         &Err(failure.clone()),
+        None,
     )
     .await
     .unwrap();
@@ -1216,6 +1219,7 @@ async fn saved_tool_result_notifies_its_selected_history_only_after_commit() {
             model::request_path::AttemptKind::Conversation,
             false,
             &Ok(response.clone()),
+            None,
         )
         .await
         .unwrap();
@@ -1320,6 +1324,7 @@ async fn already_admitted_tool_calls_cannot_create_an_execution_or_spawn_again()
             model::request_path::AttemptKind::Conversation,
             false,
             &Ok(response.clone()),
+            None,
         )
         .await
         .unwrap();
@@ -3550,6 +3555,7 @@ async fn received_attempt_fence(truncated: bool) {
             model::request_path::AttemptKind::Conversation,
             false,
             &Ok(response.clone()),
+            None,
         )
         .await
         .unwrap();
@@ -3623,6 +3629,81 @@ async fn received_attempt_fence(truncated: bool) {
         Ok(())
     }).await.unwrap();
     close(control, owner).await;
+}
+
+/// #763: an interrupt after the provider answered and before the driver resumes.
+/// The answer's end publishes the execution image exactly once: for a stored
+/// `completed` the rejecting commit does, and for a stored `cancelled` the commit
+/// that stored it did, so its rejection publishes nothing more.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test]
+async fn an_interrupted_answer_publishes_the_execution_image_once() {
+    for cancelled in [false, true] {
+        let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
+        let snapshot = ready(&control, &accepted).await;
+        let prepared = Arc::new(
+            control
+                .attachments
+                .prepare_at_revision(
+                    &snapshot.thread,
+                    CancellationToken::new(),
+                    false,
+                    snapshot.selection,
+                )
+                .await
+                .unwrap(),
+        );
+        let attempt = "answered-before-interrupt";
+        assert!(
+            admit_attempt(&control, &snapshot, attempt, prepared.clone(), 0, 0)
+                .await
+                .unwrap()
+        );
+        let response = model::ModelResponse::completed(json!({"id":"received","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"not selected"}]}]}), false).unwrap();
+        let clock = control.change_clock.clone();
+        let answered = clock.sequence();
+        model::request_path::persist_received_attempt(
+            &control.store.database,
+            attempt,
+            model::request_path::AttemptKind::Conversation,
+            cancelled,
+            &Ok(response.clone()),
+            Some((clock.clone(), snapshot.thread.clone())),
+        )
+        .await
+        .unwrap();
+        let stored = clock.execution_publications_after(&snapshot.thread, answered);
+        let interruption = super::super::turn_interrupt::admit_locked(
+            &control,
+            &snapshot.thread,
+            &snapshot.turn,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(interruption["requested"], true);
+        let interrupted = clock.sequence();
+        assert!(
+            !adopt_response(
+                &control,
+                &snapshot,
+                attempt,
+                &response,
+                prepared,
+                None,
+                Vec::new()
+            )
+            .await
+            .unwrap()
+        );
+        let rejected = clock.execution_publications_after(&snapshot.thread, interrupted);
+        assert_eq!(
+            (stored, rejected),
+            if cancelled { (1, 0) } else { (0, 1) },
+            "cancelled: {cancelled}"
+        );
+        close(control, owner).await;
+    }
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -3857,6 +3938,7 @@ async fn selected_reply_adoption_cut(limited: bool, large: bool) {
             model::request_path::AttemptKind::Conversation,
             false,
             &Ok(response.clone()),
+            None,
         )
         .await
         .unwrap();
@@ -3984,6 +4066,7 @@ async fn selected_reply_replacement_fences_late_adoption() {
         model::request_path::AttemptKind::Conversation,
         false,
         &Ok(response.clone()),
+        None,
     )
     .await
     .unwrap();
