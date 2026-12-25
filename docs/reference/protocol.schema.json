@@ -20564,6 +20564,17 @@
     },
     "ThreadExecution": {
       "properties": {
+        "last_reported_selection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReportedSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The report of the Thread's newest ended conversation attempt; absent when that\nattempt reported none. A running attempt has not reported yet and does not count."
+        },
         "recovering": {
           "type": "boolean"
         },

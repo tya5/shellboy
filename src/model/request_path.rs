@@ -173,19 +173,25 @@ async fn persist_outcome(
             } else {
                 tx.commit()?;
             }
-            if let (Some((clock, thread)), Some(kept)) = (terminal, kept) {
-                clock.publish_terminal(
+            // Ending a conversation attempt changes which attempt is the Thread's
+            // newest ended one, so the execution image is published (#763).
+            match (&reply, kept) {
+                (Some((clock, thread)), Some(kept)) => clock.publish_terminal(
                     db,
                     [thread.as_str()],
                     None,
                     None,
-                    vec![],
+                    vec![thread.as_str()],
                     None,
                     &[kept],
                     None,
                     None,
                     &[],
-                );
+                ),
+                (Some((clock, thread)), None) => {
+                    clock.record_lifecycle_commit(db, [], [thread.as_str()], None)
+                }
+                (None, _) => {}
             }
             Ok(usage)
         })
@@ -958,6 +964,12 @@ pub(crate) fn fail_attempt(
     write_outcome(db, attempt, error, "failed", at, (None, None), None)?;
     Ok(AttemptTransition::Applied)
 }
+
+/// The one read of the key `save_reported_selection` writes, on an attempt row
+/// aliased `a`: the saved object, else NULL.
+pub(crate) const REPORTED_SELECTION_OF_A: &str = "CASE WHEN json_valid(a.input_manifest_json) THEN \
+    CASE WHEN json_type(a.input_manifest_json,'$.reported_selection')='object' \
+    THEN json_extract(a.input_manifest_json,'$.reported_selection') END END";
 
 /// Use the existing bounded attempt manifest's terminal observations so the
 /// fact shares settlement, accounting, and retention with the exact attempt.

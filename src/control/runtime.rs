@@ -2755,8 +2755,11 @@ mod cancel_tests {
         provider.send(json!({"status":"failed", "error":{"code":"invalid_request_error", "message":"synthetic recovery"}})).unwrap();
         let execution_page = |pending: tokio::task::JoinHandle<Value>| async {
             let mut page = pending.await.unwrap();
-            // An ordinary change can win the first wait before the writer commits recovery.
-            while page.get("execution_change").is_none() {
+            // An ordinary change, or the image the failed attempt's end publishes
+            // (#763), can win the first wait before the writer commits recovery.
+            while page.get("execution_change").is_none()
+                || page["execution_change"]["execution"]["recovering"] == false
+            {
                 assert_eq!(page["status"], "changed", "{page}");
                 page = rpc(
                     &control,
@@ -2982,6 +2985,50 @@ mod cancel_tests {
             ))
             .await;
         assert_eq!(absent.error.unwrap().code, ErrorCode::TargetUnavailable);
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+        serving.abort();
+    }
+
+    /// #763: the image carries the newest ended attempt's report, so the commit that
+    /// ends an attempt publishes it even when the Turn keeps running (a tool call).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ending_an_attempt_in_a_running_turn_publishes_the_selected_execution() {
+        use crate::control::model_fixture::{answer, fixture, incoming, rpc, start, tool};
+        let (_root, owner, control, mut requests, serving) = fixture().await;
+        let thread = start(&control).await;
+        // Provider admission follows the committed attempt, so this cut is after it.
+        let (_, first) = incoming(&mut requests).await;
+        let baseline = rpc(
+            &control,
+            Command::ThreadGet(
+                serde_json::from_value(json!({"thread_id": thread, "include_execution": true}))
+                    .unwrap(),
+            ),
+        )
+        .await;
+        first.send(tool("true")).unwrap();
+        // The tool result is sent only after the first attempt ended and its call ran.
+        let (_, second) = incoming(&mut requests).await;
+        let page = rpc(
+            &control,
+            Command::EventsWait(
+                serde_json::from_value(json!({
+                    "thread_ids": [thread], "execution_thread_id": thread,
+                    "change_cursor": baseline["change_cursor"], "timeout_ms": 0
+                }))
+                .unwrap(),
+            ),
+        )
+        .await;
+        // A late reader gets the retained mark as a gap, never silence.
+        assert_eq!(
+            page["execution_change"],
+            json!({"status": "gap", "thread_id": thread}),
+            "{page}"
+        );
+        second.send(answer()).unwrap();
         control.shutdown().await.unwrap();
         owner.shutdown().await.unwrap();
         serving.abort();

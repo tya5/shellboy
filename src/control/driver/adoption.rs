@@ -702,7 +702,7 @@ pub(super) async fn finish_delegated_steps(
         }
         let append = appends.single();
         clock.commit_terminal_attempt(tx, &current.thread, &attempt)?;
-        super::publish_saved_tail(&clock,db,&current.thread,answer.as_deref().unwrap_or(""),append,Some(crate::control::change_clock::SavedReplyEnd { attempt: &attempt, outcome: shellboy_protocol::event_reply::EventAttemptOutcome::Adopted, output_limit: None }),completed);
+        super::publish_saved_tail(&clock,db,&current.thread,answer.as_deref().unwrap_or(""),append,Some(crate::control::change_clock::SavedReplyEnd { attempt: &attempt, outcome: shellboy_protocol::event_reply::EventAttemptOutcome::Adopted, output_limit: None }),true);
         use crate::control::wait::wakes::Key;
         if completed { wakes.publish([Key::Turn(current.turn)]); }
         if !current.receipts.is_empty() { wakes.publish([Key::CallerInput(current.thread)]); }

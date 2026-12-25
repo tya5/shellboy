@@ -1047,6 +1047,7 @@ pub fn snapshot(
     let turn_recovery = turn_recovery_fields("t");
     let shell_description = crate::readback::SHELL_DESCRIPTION_SQL;
     let shell_command = crate::readback::shell_command_prefix_sql();
+    let reported = crate::model::request_path::REPORTED_SELECTION_OF_A;
     // A scalar in the candidate compound's SELECT list is compiled for each
     // state arm. Keep the source cut outside that compound as well as out of
     // the activity seek, so SQLite prepares and evaluates it only once.
@@ -1077,9 +1078,7 @@ pub fn snapshot(
             json_extract(a.error_json,'$.error.status') IN (401,403)
           END
         )) ELSE 0 END AS authentication_required,
-      CASE WHEN w.kind='attempt' THEN (SELECT CASE WHEN json_valid(a.input_manifest_json) THEN
-        CASE WHEN json_type(a.input_manifest_json,'$.reported_selection')='object'
-         THEN json_extract(a.input_manifest_json,'$.reported_selection') END END
+      CASE WHEN w.kind='attempt' THEN (SELECT {reported}
         FROM model_attempt a WHERE a.rowid=p.rid) END AS reported_selection
     FROM page_keys p JOIN work w ON w.kind=p.kind AND w.id=p.id JOIN thread t ON t.id=w.thread_id ORDER BY {page_order}"#
     );
