@@ -831,8 +831,9 @@ still leaves the Run parked for another manual retry. To keep recovery manual,
 set `auto_retry_usage_limit = false` under `[recovery]` and restart Core.
 The setting covers both sources of the saved reset: a model connection's
 provider answer and an agent Thread's own limit. An agent Turn stopped by its
-plan limit resumes once at the reset the agent reported; with no reported reset
-it stays in recovery and you retry it yourself.
+plan limit resumes once at the reset the agent reported; with no reported reset,
+or one that has already passed, it stays in recovery and you retry it yourself (a
+retry can work at once).
 
 For an attachment rejected during recovery, inspect `/attachments`, use `/detach ATTACHMENT_ID`, then `/retry`. Exclusion does not delete the file. See [Recovery and storage](recovery-and-storage.md) for the CLI and file-move alternative.
 
