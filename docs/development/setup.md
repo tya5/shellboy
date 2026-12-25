@@ -301,10 +301,21 @@ verifies the tracked artifacts against the landing base.
 
 Landing assigns the next contiguous numbers, adds the upgrade ledger and
 version footer, renames SQL and metadata together, and rewrites `next_<slug>`
-references outside the migration inputs. It preserves the landed snapshot
-and appends each fresh body followed by its generated ledger and version
-statements, in migration order. The entire file is validated in the same
-foreign-key-enabled transaction used to bootstrap an empty database.
+references outside the migration inputs. `src/storage/current.sql` is generated, never
+edited: it is the final shape of the schema (#753). The generator runs the
+landed file and then each fresh body with its generated ledger and version
+statements, in migration order, in memory, in the same foreign-key-enabled
+transaction Core uses to bootstrap an empty database, and writes what SQLite
+holds: every table with all its columns, the indexes, the seed rows, the
+triggers, the ledger and `user_version`. Added columns and dropped indexes are
+not replayed, so a first start does not pay for them (every `ADD COLUMN`
+makes SQLite read the whole schema again). The generator then bootstraps the
+written file and fails unless it gives the same object text, columns, rows
+(the ledger's `applied_at` is stamped at bootstrap and not compared) and
+`user_version` as the replay. `--check` requires the tracked file to be exactly
+this rendering of the landing base's file, so a hand edit fails. Seed rows
+of different tables that refer to each other need foreign keys that are
+`DEFERRABLE INITIALLY DEFERRED`; a table's own rows may refer to each other.
 Historical upgrade fixtures still build forward to a pinned schema; do not
 add inverse DDL or change a shipped migration.
 
