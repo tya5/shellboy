@@ -1137,6 +1137,17 @@ where
                         unreachable!("only one UI submission wrapper is emitted")
                     }
                     UiAction::Quit => break,
+                    UiAction::SelectedViewRestored { thread_id, generation } => {
+                        if selection.active_thread.as_deref() == Some(&thread_id)
+                            && selection.generations.get(&thread_id) == Some(&generation)
+                        {
+                            if let Some(scope) = reply_scope.upgrade() {
+                                scope.lock().expect("reply demand mutex").wake();
+                            }
+                            live_wake = true;
+                            dirty_threads.insert(thread_id);
+                        }
+                    }
                     UiAction::RenderWidth { width } => {
                         render_width = width.max(1);
                         if let Some(thread) = &selection.active_thread {
