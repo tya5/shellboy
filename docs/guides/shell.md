@@ -40,12 +40,12 @@ For foreground work, the model waits for the tool to complete. This does not sto
 {"command":"sleep 2; printf '%s\\n' 'ready'","background":true}
 ```
 
-Observe the actual execution with these Bash commands. Replace uppercase IDs with returned values.
+Observe the actual execution with these Bash commands. Replace uppercase IDs with returned values. For a long build or test, choose a wait timeout that covers the expected duration; the example allows 20 minutes. If this Run owns the background shell and the current Turn needs no result, end the Turn and let the saved `shell_ended` event wake the Run.
 
 ```bash
 shellboy shell get --execution EXECUTION_ID
 shellboy shell read --execution EXECUTION_ID --limit-bytes 65536
-shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"EXECUTION_ID"}]' --timeout-ms 30000
+shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"EXECUTION_ID"}]' --timeout-ms 1200000
 ```
 
 Choose the next observation from the stored state and result:
@@ -271,7 +271,7 @@ CP932/windows-31j/ms932 are treated as Shift_JIS variants. For UTF-16, specify `
 If output may still grow, wait for updates using the returned cursor.
 
 ```bash
-shellboy wait --conditions-json '[{"type":"shell_output","execution_id":"EXECUTION_ID","cursor":"CURSOR"}]' --timeout-ms 30000
+shellboy wait --conditions-json '[{"type":"shell_output","execution_id":"EXECUTION_ID","cursor":"CURSOR"}]' --timeout-ms 1200000
 shellboy shell read --execution EXECUTION_ID --cursor CURSOR --limit-bytes 65536
 ```
 
@@ -342,7 +342,7 @@ changing the read encoding cannot restore characters already lost.
 Windows PowerShell 5.1 and newer pwsh differ in quoting JSON passed to native commands. Even for small JSON examples, check `shellboy --help` and argument passing in the shell in use. With Windows PowerShell 5.1's stop-parsing syntax, for example, insert actual IDs directly without variable expansion:
 
 ```powershell
-shellboy --% wait --conditions-json [{\"type\":\"run_ended\",\"run_id\":\"ACTUAL_RUN_ID\"}] --timeout-ms 30000
+shellboy --% wait --conditions-json [{\"type\":\"run_ended\",\"run_id\":\"ACTUAL_RUN_ID\"}] --timeout-ms 1200000
 ```
 
 Do not expect `$env:...` to expand normally after `--%`. This PowerShell example has not been verified on a physical Windows machine; execution on each PowerShell version remains unverified. Ordinary text sends can use simple arguments such as `shellboy message send --thread 'ACTUAL_THREAD_ID' --text 'Please check this'`.
