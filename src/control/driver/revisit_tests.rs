@@ -1,11 +1,13 @@
-//! Completion decisions after request-start admission closes are still ordinary
-//! completion for Runs without waiting Revisit messages.
+//! Completion decisions once request-start admission has closed: the owner-stop
+//! drain, never a completion, ends a Run that is live (#759); waiting Revisit
+//! messages stay with the next start.
 use super::*;
 use crate::app::DataOwner;
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
-async fn closed_start_gate_only_defers_a_waiting_message_and_preserves_child_completion() {
+async fn closed_start_gate_defers_a_waiting_message_and_leaves_the_end_of_an_idle_run_to_the_drain()
+{
     for waiting in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.toml");
@@ -26,10 +28,13 @@ async fn closed_start_gate_only_defers_a_waiting_message_and_preserves_child_com
             Ok(())
         }).await.unwrap();
         control.shell.close_start_admission();
-        assert!(matches!(
-            next(&control, "child", "child-run").await.unwrap(),
-            Next::Done
-        ));
+        let decided = next(&control, "child", "child-run").await.unwrap();
+        // A waiting message is handed off at the next start; without one the drain ends the Run.
+        assert!(if waiting {
+            matches!(decided, Next::Done)
+        } else {
+            matches!(decided, Next::Drain)
+        });
         control
             .store
             .database
@@ -39,11 +44,11 @@ async fn closed_start_gate_only_defers_a_waiting_message_and_preserves_child_com
                     [],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )?;
-                assert_eq!(state, if waiting { "live" } else { "completed" });
-                assert!(
-                    reason.is_none(),
-                    "a normal completion must not acquire app_shutdown"
+                assert_eq!(
+                    state, "live",
+                    "only the drain or the final shutdown save ends it"
                 );
+                assert!(reason.is_none());
                 if waiting {
                     let saved: (String, Option<String>) = db.query_row(
                         "SELECT state,run_id FROM receipt WHERE id='receipt'",
@@ -219,4 +224,56 @@ async fn reply_reminder_then_ignored_contains_every_sender() {
         .unwrap();
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();
+}
+
+/// #759: the shutdown itself ends the shell that kept a Run live. Before the start gate
+/// closes that exit completes the Run; after it, the exit leaves the end to the drain.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test]
+async fn an_owned_shell_that_ends_after_the_start_gate_closed_does_not_complete_its_run() {
+    for closed in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config.toml");
+        std::fs::write(&config, "default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://127.0.0.1:9/v1'\n").unwrap();
+        let owner = DataOwner::start(
+            Some(config),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        control.store.database.call(move |db| {
+            db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/AGENTS.md','fixture','fixture','now'); INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at,ended_at)VALUES('turn','t','r','completed','now','now'); INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES('shell','r','turn','shell','running','/','{}','UTF-8','UTF-8','closed','now');")?;
+            Ok(())
+        }).await.unwrap();
+        if closed {
+            control.shell.close_start_admission();
+        }
+        // The running shell keeps the Run live, as before.
+        assert!(matches!(
+            next(&control, "t", "r").await.unwrap(),
+            Next::Idle
+        ));
+        control.store.database.call(|db| {
+            db.execute("UPDATE shell_execution SET state='stopped',ended_at='now',output_complete=1,end_reason='stopped' WHERE id='shell'", [])?;
+            Ok(())
+        }).await.unwrap();
+        let decided = next(&control, "t", "r").await.unwrap();
+        let state: String = control
+            .store
+            .database
+            .call(|db| Ok(db.query_row("SELECT state FROM run WHERE id='r'", [], |r| r.get(0))?))
+            .await
+            .unwrap();
+        if closed {
+            assert!(matches!(decided, Next::Drain));
+            assert_eq!(state, "live");
+        } else {
+            assert!(matches!(decided, Next::Done));
+            assert_eq!(state, "completed");
+        }
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
 }

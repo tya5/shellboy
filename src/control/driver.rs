@@ -968,6 +968,11 @@ async fn next_with_clients(
                 events.push(tx.query_row("SELECT id,json_object('event_id',id,'kind',kind,'payload',json(payload_ref_json)) FROM event WHERE id=?1",[event],|r|Ok((r.get(0)?,r.get(1)?)))?);
             }
             if turn.is_none() {
+                // Once the start gate is closed, the owner-stop drain is the only writer of the end:
+                // the shutdown itself ends the handler or shell that kept this Run live, and that
+                // exit must not complete it (#759). The gate closes before the stop token is
+                // cancelled, so this returns to the drain, which stops the Run, without waiting.
+                if shutting_down.load(std::sync::atomic::Ordering::SeqCst) { return Ok(Next::Drain); }
                 let revision = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
