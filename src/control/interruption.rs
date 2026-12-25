@@ -68,6 +68,7 @@ SELECT json_object('turn_id', u.id,
     'end_message_node_id', u.answer_node_id,
     'recovery_reason', json(u.recovery_reason_json))
 FROM candidates c CROSS JOIN turn u ON u.id=c.id
+WHERE u.run_id NOT IN (SELECT value FROM json_each(?2))
 ORDER BY u.created_at, u.id";
 
 const SHELL_SNAPSHOT: &str = r"SELECT json_patch(json_object('execution_id', s.id,
@@ -116,6 +117,7 @@ const MESSAGE_SNAPSHOT: &str = r"SELECT json_object('receipt_id', id,
 FROM receipt INDEXED BY receipt_target
 WHERE target_thread_id = ?1
 AND state IN ('accepted', 'held')
+AND (run_id IS NULL OR run_id NOT IN (SELECT value FROM json_each(?2)))
 ORDER BY rowid";
 
 const WAIT_SNAPSHOT: &str = r"SELECT json_object('operation_id', json_extract(m.value, '$.operation_id'),
@@ -368,18 +370,22 @@ fn snapshot_section_with_params(
 
 /// Save the bounded pre-terminal snapshot in the caller's transaction.
 /// `reason` and `source` identify lifecycle boundaries, not OS process results.
+/// Runs kept for their usage-limit reset (`preserve_usage_waits`) did not end: the
+/// capture names their shells, tool calls and waits, never the Run, its Turn or its messages.
 pub(crate) fn capture_interrupted_context(
     tx: &rusqlite::Transaction<'_>,
     at: &str,
     reason: &'static str,
     source: &'static str,
+    preserve_usage_waits: bool,
 ) -> Result<(), StorageError> {
-    capture_context(tx, at, reason, source, false, None).map(|_| ())
+    capture_context(tx, at, reason, source, preserve_usage_waits, false, None).map(|_| ())
 }
 
 pub(crate) fn capture_startup_interrupted_context(
     tx: &rusqlite::Transaction<'_>,
     at: &str,
+    preserve_usage_waits: bool,
     timings: &mut crate::diagnostics::RecoveryTimings,
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let root_exists: bool = tx.query_row(
@@ -400,6 +406,7 @@ pub(crate) fn capture_startup_interrupted_context(
         at,
         "previous_instance_interrupted",
         "startup",
+        preserve_usage_waits,
         true,
         Some(timings),
     )
@@ -413,10 +420,14 @@ fn capture_context(
     at: &str,
     reason: &'static str,
     source: &'static str,
+    preserve_usage_waits: bool,
     isolate_bad_cursor: bool,
     mut timings: Option<&mut crate::diagnostics::RecoveryTimings>,
 ) -> Result<Vec<crate::diagnostics::ToolRepairFailure>, StorageError> {
     let mut failures = Vec::new();
+    // The same set the settlement in this transaction keeps; a kept Run's Thread
+    // stays a candidate so that its ended shells, calls and waits are named.
+    let kept = super::usage_limit_retry::preserved_runs(tx, preserve_usage_waits)?;
     let discover = || interrupted_threads(tx);
     let threads = if let Some(timings) = timings.as_deref_mut() {
         timings.measure(crate::diagnostics::RecoveryStage::Discovery, discover)?
@@ -449,15 +460,22 @@ fn capture_context(
         }
         let captured = (|| -> Result<(), StorageError> {
             let mut stager = CaptureStager::new(tx, &thread, at, source);
-            let runs = snapshot_section(
+            let runs = snapshot_section_with_params(
                 tx,
                 super::message_delivery::INTERRUPTED_RUN_SNAPSHOT,
-                &thread,
+                params![&thread, &kept],
                 "runs",
                 reason,
                 &mut stager,
             )?;
-            let turns = snapshot_section(tx, TURN_SNAPSHOT, &thread, "turns", reason, &mut stager)?;
+            let turns = snapshot_section_with_params(
+                tx,
+                TURN_SNAPSHOT,
+                params![&thread, &kept],
+                "turns",
+                reason,
+                &mut stager,
+            )?;
             let unverified = cfg!(unix) && reason == "previous_instance_interrupted";
             let shells = snapshot_section_with_params(
                 tx,
@@ -480,14 +498,6 @@ fn capture_context(
                 TOOL_CALL_SNAPSHOT,
                 &thread,
                 "tool_calls",
-                reason,
-                &mut stager,
-            )?;
-            let messages = snapshot_section(
-                tx,
-                MESSAGE_SNAPSHOT,
-                &thread,
-                "unreflected_messages",
                 reason,
                 &mut stager,
             )?;
@@ -532,6 +542,22 @@ fn capture_context(
                     item["conditions_are_preview"] = json!(true);
                 }
             }
+            // Nothing ended in this Thread (its only live work is kept): no capture. An
+            // empty section stages nothing, so this is decided before anything is staged.
+            if [&runs, &turns, &shells, &tool_calls, &waits]
+                .iter()
+                .all(|section| section["count"] == 0)
+            {
+                return Ok(());
+            }
+            let messages = snapshot_section_with_params(
+                tx,
+                MESSAGE_SNAPSHOT,
+                params![&thread, &kept],
+                "unreflected_messages",
+                reason,
+                &mut stager,
+            )?;
             let unknown = snapshot_section(
                 tx,
                 PENDING_UNKNOWN_SNAPSHOT,
@@ -920,8 +946,14 @@ mod tool_snapshot_tests {
                 ('wait.pending.caller','{"operation_id":"caller","caller":{"thread_id":"other"},"conditions":[{"run_id":"past"}]}');
         "#).unwrap();
         let tx = db.transaction().unwrap();
-        capture_interrupted_context(&tx, "after", "previous_instance_interrupted", "startup")
-            .unwrap();
+        capture_interrupted_context(
+            &tx,
+            "after",
+            "previous_instance_interrupted",
+            "startup",
+            false,
+        )
+        .unwrap();
         consume_staged_captures(&tx, "t", "after").unwrap();
         let text: String = tx.query_row("SELECT json_extract(payload_json,'$.text') FROM node WHERE kind='interruption_context'", [], |r| r.get(0)).unwrap();
         let context = serde_json::from_str::<Value>(&text).unwrap();
@@ -951,7 +983,7 @@ mod tool_snapshot_tests {
                 INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','live','now');
                 INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at) VALUES('published','context_changed','{}','t','{}','now');").unwrap();
             let tx = db.transaction().unwrap();
-            capture_interrupted_context(&tx, "capture", "app_shutdown", "shutdown").unwrap();
+            capture_interrupted_context(&tx, "capture", "app_shutdown", "shutdown", false).unwrap();
             tx.execute(
                 "UPDATE run SET state='stopped',ended_at='now' WHERE id='r'",
                 [],
@@ -989,7 +1021,8 @@ mod tool_snapshot_tests {
                 "repair" => {
                     consume_staged_captures(&tx, "t", "startup").unwrap();
                     assert_eq!(staged(&tx), initial);
-                    capture_interrupted_context(&tx, "again", "app_shutdown", "shutdown").unwrap();
+                    capture_interrupted_context(&tx, "again", "app_shutdown", "shutdown", false)
+                        .unwrap();
                     assert_eq!(staged(&tx), initial, "an existing capture is not replaced");
                     tx.execute("UPDATE thread SET cursor_node_id=NULL WHERE id='t'", [])
                         .unwrap();
@@ -1070,8 +1103,14 @@ mod tool_snapshot_tests {
             .unwrap();
         assert_eq!(selected_threads, ["t"]);
         let tx = db.transaction().unwrap();
-        capture_interrupted_context(&tx, "after", "previous_instance_interrupted", "startup")
-            .unwrap();
+        capture_interrupted_context(
+            &tx,
+            "after",
+            "previous_instance_interrupted",
+            "startup",
+            false,
+        )
+        .unwrap();
         assert_eq!(
             tx.query_row(
                 "SELECT count(*) FROM node WHERE kind='interruption_context'",
@@ -1136,10 +1175,14 @@ mod tool_snapshot_tests {
         db.execute("DELETE FROM app_meta WHERE key='root_revision'", [])
             .unwrap();
         let tx = db.transaction().unwrap();
-        let error =
-            capture_startup_interrupted_context(&tx, "fatal-startup", &mut Default::default())
-                .unwrap_err()
-                .into_api_error();
+        let error = capture_startup_interrupted_context(
+            &tx,
+            "fatal-startup",
+            false,
+            &mut Default::default(),
+        )
+        .unwrap_err()
+        .into_api_error();
         assert_eq!(error.code, crate::protocol::ErrorCode::SaveFailed);
         let details = error.details.unwrap();
         assert_eq!(details["stage"], "startup_global_metadata");
@@ -1151,6 +1194,7 @@ mod tool_snapshot_tests {
             capture_startup_interrupted_context(
                 &tx,
                 "all-skipped-without-global-root",
+                false,
                 &mut Default::default()
             )
             .unwrap_err()
@@ -1182,7 +1226,7 @@ mod stop_reason_review_tests {
             crate::storage::bootstrap_current(&db).unwrap();
             db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/','p','m','now'); INSERT INTO run(id,thread_id,state,created_at,stop_reason)VALUES('r','t','stopping','now','explicit_stop');").unwrap();
             let tx = db.transaction().unwrap();
-            capture_interrupted_context(&tx, "later", reason, "test").unwrap();
+            capture_interrupted_context(&tx, "later", reason, "test", false).unwrap();
             consume_staged_captures(&tx, "t", "later-consume").unwrap();
             let text:String=tx.query_row("SELECT json_extract(payload_json,'$.text') FROM node WHERE kind='interruption_context'",[],|r|r.get(0)).unwrap();
             let snapshot: Value = serde_json::from_str(&text).unwrap();

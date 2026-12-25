@@ -39,7 +39,7 @@ async fn startup_finds_each_interrupted_source_and_only_its_threads() {
             UPDATE thread SET deleted_at='before' WHERE id='deleted';
             INSERT INTO run(id,thread_id,state,created_at) VALUES ('staged-run','staged','live','before');
         "#)?;
-        capture_startup_interrupted_context(&tx, "before", &mut Default::default())?;
+        capture_startup_interrupted_context(&tx, "before", false, &mut Default::default())?;
         tx.execute_batch(r#"
             UPDATE run SET state='stopped' WHERE id='staged-run';
             INSERT INTO run(id,thread_id,state,created_at) VALUES
@@ -54,6 +54,8 @@ async fn startup_finds_each_interrupted_source_and_only_its_threads() {
                 VALUES ('conversation','group','group-attempt','group-turn',0,0,'fixture','fixture',0,'completed','{}','before');
             INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at)
                 VALUES ('pending-group','group-attempt','group-turn','running','before');
+            INSERT INTO tool_call(group_id,call_id,ordinal,tool_name,arguments_json,state)
+                VALUES ('pending-group','pending-call',0,'shell','{}','pending');
             INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)
                 VALUES ('wait-shell','wait-shell-run','shell-turn','wait-shell','stopped','.','{}','UTF-8','UTF-8','closed','before');
             INSERT INTO app_meta(key,value) VALUES

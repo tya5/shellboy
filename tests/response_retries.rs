@@ -2037,6 +2037,16 @@ impl Fixture {
     }
 
     async fn restart(self, expire_reset: Option<chrono::DateTime<chrono::Utc>>) -> Self {
+        self.restart_after(Stop::Clean, expire_reset, None).await
+    }
+
+    /// `seed` runs on the stopped owner's database with `?1` = Run ID and `?2` = Turn ID.
+    async fn restart_after(
+        self,
+        stop: Stop,
+        expire_reset: Option<chrono::DateTime<chrono::Utc>>,
+        seed: Option<&'static str>,
+    ) -> Self {
         let Self {
             _root,
             owner,
@@ -2045,8 +2055,24 @@ impl Fixture {
             server,
             accepted,
         } = self;
-        control.shutdown().await.unwrap();
+        match stop {
+            Stop::Clean => control.shutdown().await.unwrap(),
+            // A crash leaves the saved state as it was: no shutdown capture or drain.
+            Stop::Crash => {}
+        }
         drop(control);
+        if let Some(sql) = seed {
+            let run = accepted.run_id.clone().unwrap();
+            let turn = accepted.turn_id.clone().unwrap();
+            owner
+                .db
+                .call(move |db| {
+                    db.execute(sql, rusqlite::params![run, turn])?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
         if let Some(reset) = expire_reset {
             // Requests start maintenance on the old Control. Seed the overdue
             // reset only after shutdown has joined it and before opening the replacement.
@@ -2111,6 +2137,169 @@ async fn owner_start_rediscovers_overdue_usage_limit_once() {
     assert_eq!(fixture_request_log_lines(&f), 2);
     f.assert_usage_limit_admissions(1).await;
     f.close().await;
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Stop {
+    Clean,
+    Crash,
+}
+
+impl Fixture {
+    /// The interruption events (shutdown and startup captures) saved for this Thread.
+    async fn interruption_events(&self) -> Vec<Value> {
+        let thread = self.accepted.thread_id.clone();
+        self.owner
+            .db
+            .call(move |db| {
+                let mut statement = db.prepare(
+                    "SELECT payload_ref_json FROM event WHERE target_thread_id=?1 AND kind='context_changed'
+                     AND json_extract(payload_ref_json,'$.kind') IN ('previous_instance_interrupted','app_shutdown')
+                     ORDER BY rowid",
+                )?;
+                let rows = statement
+                    .query_map([thread], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows
+                    .iter()
+                    .map(|text| serde_json::from_str(text).unwrap())
+                    .collect())
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn receipt(&self) -> (String, Option<String>) {
+        let message = self.accepted.message_id.clone();
+        self.owner
+            .db
+            .call(move |db| {
+                Ok(db.query_row(
+                    "SELECT state,hold_reason FROM receipt WHERE message_node_id=?1",
+                    [message],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?)
+            })
+            .await
+            .unwrap()
+    }
+
+    async fn run_state(&self) -> String {
+        let run = self.accepted.run_id.clone().unwrap();
+        self.owner
+            .db
+            .call(move |db| {
+                Ok(db.query_row("SELECT state FROM run WHERE id=?1", [run], |row| row.get(0))?)
+            })
+            .await
+            .unwrap()
+    }
+}
+
+/// #768: a Run kept for its usage-limit reset did not end. After a crash or a clean stop no
+/// interruption event names it, its Turn or its message, the message stays accepted, and the
+/// retried request holds the message once and no interruption event.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_kept_for_its_usage_limit_reset_is_not_interrupted_by_a_restart() {
+    for stop in [Stop::Crash, Stop::Clean] {
+        let mut f = Fixture::new(0, 100, 120_000).await;
+        let reset = f.park_at_usage_limit_after(3600).await;
+        let mut f = f.restart_after(stop, Some(reset), None).await;
+        let resumed = f.incoming().await;
+        let named = [
+            f.accepted.run_id.clone().unwrap(),
+            f.accepted.turn_id.clone().unwrap(),
+            f.accepted.message_id.clone(),
+        ];
+        for event in f.interruption_events().await {
+            let text = event.to_string();
+            for id in &named {
+                assert!(!text.contains(id.as_str()), "{stop:?} names {id}: {text}");
+            }
+        }
+        assert_eq!(f.receipt().await, ("accepted".into(), None), "{stop:?}");
+        let input = resumed.body["input"].to_string();
+        assert_eq!(
+            input.matches("synthetic retry regression").count(),
+            1,
+            "{stop:?}: {input}"
+        );
+        for reason in ["previous_instance_interrupted", "app_shutdown"] {
+            assert!(!input.contains(reason), "{stop:?}: {input}");
+        }
+        resumed.reply.send(Reply::success()).ok().unwrap();
+        assert_eq!(f.settled().await, "completed", "{stop:?}");
+        assert_eq!(f.receipt().await.0, "applied", "{stop:?}");
+        f.close().await;
+    }
+}
+
+/// #768: the shell of a kept Run did end, so the startup event names it, and only it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_runs_background_shell_is_the_only_work_its_restart_event_names() {
+    let mut f = Fixture::new(0, 100, 120_000).await;
+    let reset = f.park_at_usage_limit_after(3600).await;
+    let mut f = f
+        .restart_after(
+            Stop::Crash,
+            Some(reset),
+            Some("INSERT INTO shell_execution(id,owner_run_id,turn_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at)VALUES('kept-run-shell',?1,?2,'kept-run-shell-op','running','/','{}','UTF-8','UTF-8','open','now')"),
+        )
+        .await;
+    let resumed = f.incoming().await;
+    let events = f.interruption_events().await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    let change = &events[0]["change"];
+    assert_eq!(change["shells"]["count"], 1, "{change}");
+    assert_eq!(
+        change["shells"]["items"][0]["execution_id"],
+        "kept-run-shell"
+    );
+    for section in ["runs", "turns", "unreflected_messages"] {
+        assert_eq!(change[section]["count"], 0, "{section}: {change}");
+    }
+    assert_eq!(f.receipt().await, ("accepted".into(), None));
+    resumed.reply.send(Reply::success()).ok().unwrap();
+    assert_eq!(f.settled().await, "completed");
+    f.close().await;
+}
+
+/// #768 leaves the setting off as it was: the parked Run is stopped and named.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_automatic_usage_limit_retry_a_restart_stops_and_names_the_parked_run() {
+    for stop in [Stop::Crash, Stop::Clean] {
+        let mut f = Fixture::configured(
+            0,
+            100,
+            120_000,
+            true,
+            None,
+            "synthetic retry regression",
+            FixtureSettings {
+                connection: "[recovery]\nauto_retry_usage_limit=false\n",
+                ..Default::default()
+            },
+        )
+        .await;
+        f.park_at_usage_limit_after(3600).await;
+        let mut f = f.restart_after(stop, None, None).await;
+        assert_eq!(f.run_state().await, "stopped", "{stop:?}");
+        let run = f.accepted.run_id.clone().unwrap();
+        assert!(
+            f.interruption_events()
+                .await
+                .iter()
+                .any(|event| event["change"]["runs"]["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["run_id"] == run.as_str())),
+            "{stop:?}"
+        );
+        assert_eq!(f.receipt().await.0, "applied", "{stop:?}");
+        f.no_more_requests().await;
+        f.close().await;
+    }
 }
 
 fn usage_limit_body(reset: chrono::DateTime<chrono::Utc>) -> String {

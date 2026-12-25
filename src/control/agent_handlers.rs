@@ -5768,6 +5768,90 @@ mod tests {
         }).await.unwrap();
     }
 
+    // #768: a Turn parked at the agent's usage limit is kept over a clean owner
+    // stop. Its retry grant holds the person's message once and no interruption
+    // event, and the message stays accepted while the retry runs.
+    #[tokio::test]
+    async fn a_kept_agent_turns_retry_grant_holds_its_message_once_and_no_restart_event() {
+        use shellboy_protocol::agent::{AgentFailureReason, FinishArgs, Outcome};
+        crate::test_watchdog::watchdog("kept agent Turn over an owner restart", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let open = async || {
+                let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into()).await.unwrap();
+                let control = Control::new(&owner, root.path().into());
+                let (rpc, receive) = tokio::sync::mpsc::channel(8);
+                let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+                let dispatch = tokio::spawn(control.clone().serve(receive));
+                (owner, control, server, dispatch)
+            };
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let finish = async |key: &HandlerKey, grant: &Value, outcome, failure_reason| invoke(Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome,
+                failure_reason, usage: None, reported_selection: None, context: None, background_pending: false,
+            })).await;
+
+            let (owner, control, server, dispatch) = open().await;
+            control.start().await.unwrap();
+            let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            })).await["thread_id"].as_str().unwrap().to_owned();
+            let slot = Slot::turn("fixture", &thread);
+            let publication = control.waits.keyed.subscribe([wake(&slot)]);
+            let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.clone()), text: "KEPT_AGENT_PROMPT".into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            })).await;
+            publication.notify.notified().await;
+            let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
+            let grant = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None })).await;
+            assert_eq!(grant["turn_id"], sent["turn_id"]);
+            let limit = AgentFailureReason::UsageLimit { resets_at: Some(chrono::Utc::now().timestamp() + 3600) };
+            assert_eq!(finish(&key, &grant, Outcome::Failed, Some(limit)).await["kind"], "reported");
+            let turn = sent["turn_id"].as_str().unwrap().to_owned();
+            assert_eq!(invoke(Command::TurnGet(crate::protocol::TurnTarget { turn_id: turn.clone() })).await["state"], "recovery_wait");
+
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            drop(control);
+            owner.db.call(move |db| {
+                let overdue = chrono::Utc::now().timestamp() - 3600;
+                assert_eq!(db.execute("UPDATE turn SET recovery_reason_json=json_set(recovery_reason_json,'$.details.usage_limit.resets_at',?1) WHERE id=?2 AND state='recovery_wait'", rusqlite::params![overdue, turn])?, 1, "the clean stop keeps the parked Turn");
+                Ok(())
+            }).await.unwrap();
+            owner.shutdown().await.unwrap();
+
+            let (owner, control, server, dispatch) = open().await;
+            let publication = control.waits.keyed.subscribe([wake(&slot)]);
+            control.start().await.unwrap();
+            publication.notify.notified().await;
+            let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
+            let retry = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None })).await;
+            assert_eq!(retry["turn_id"], sent["turn_id"]);
+            let input = retry["input"].to_string();
+            assert_eq!(input.matches("KEPT_AGENT_PROMPT").count(), 1, "{input}");
+            for reason in ["previous_instance_interrupted", "app_shutdown"] {
+                assert!(!input.contains(reason), "{input}");
+            }
+            let message = sent["message_id"].as_str().unwrap().to_owned();
+            let receipt: String = owner.db.call(move |db| Ok(db.query_row("SELECT state FROM receipt WHERE message_node_id=?1", [message], |row| row.get(0))?)).await.unwrap();
+            assert_eq!(receipt, "accepted");
+            assert_eq!(finish(&key, &retry, Outcome::Completed, None).await["kind"], "reported");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
     // #720: the process origin lives with the process and the slot, not the
     // Turn. A retained session's next Turn, in a new Run, acts with it; between
     // Turns it only reads; a process exit or slot retirement revokes it, and

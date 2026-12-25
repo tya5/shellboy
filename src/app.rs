@@ -831,7 +831,7 @@ impl DataOwner {
                     use crate::diagnostics::{RecoveryStage, RecoveryTimings};
                     let mut timings = RecoveryTimings::default();
                     let tx=connection.transaction()?;
-                    let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now,&mut timings)?;
+                    let capture_failures = crate::control::interruption::capture_startup_interrupted_context(&tx,&now,preserve_usage_waits,&mut timings)?;
                     let mut report = crate::control::state::interrupt_previous_work(&tx, &now, preserve_usage_waits, &mut timings)?;
                     timings.measure(RecoveryStage::Capture, || -> Result<(), StorageError> {
                     let capture_threads = crate::control::interruption::staged_capture_threads(&tx)?;
