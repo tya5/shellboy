@@ -144,7 +144,7 @@ def rust_files(migrations, preview):
     return {NAMES: '\n'.join(names + ['];', '']), EXECUTOR: '\n'.join(executor + ['];', ''])}
 
 
-def replayed(sql, expected=None):
+def replayed(sql, expected):
     """Run `sql` on an empty in-memory database the way Core bootstraps one; return the open database.
 
     The policy is Core's: one transaction, foreign keys on, and no statement that changes either.
@@ -171,8 +171,8 @@ def replayed(sql, expected=None):
         db.set_authorizer(None)
         if not db.in_transaction or db.execute('PRAGMA foreign_keys').fetchone() != (1,):
             raise ValueError('bootstrap changed its transaction or foreign key policy')
-        if expected is not None and (db.execute('PRAGMA user_version').fetchone() != (len(expected),) or (
-                db.execute('SELECT version,name FROM schema_migration ORDER BY version').fetchall() != expected)):
+        if db.execute('PRAGMA user_version').fetchone() != (len(expected),) or (
+                db.execute('SELECT version,name FROM schema_migration ORDER BY version').fetchall() != expected):
             raise ValueError('bootstrap ledger disagrees with the migration inventory')
         db.commit()
     except BaseException:
@@ -254,10 +254,6 @@ def final_shape(db):
     return ''.join(parts)
 
 
-def validate_snapshot(snapshot, expected):
-    replayed(snapshot, expected).close()
-
-
 def render_snapshot(migrations, read, preview, snapshot):
     """The current schema after the landed migrations and the pending ones, in its final shape.
 
@@ -277,9 +273,10 @@ def render_snapshot(migrations, read, preview, snapshot):
         try:
             written = replayed(rendered, expected)
         except sqlite3.Error as error:
-            raise ValueError(f'the final shape of the schema does not bootstrap: {error}. Seed rows of different '
-                             'tables that refer to each other need foreign keys that are DEFERRABLE INITIALLY '
-                             'DEFERRED') from error
+            advice = ('. Seed rows of different tables that refer to each other need foreign keys that are '
+                      'DEFERRABLE INITIALLY DEFERRED'
+                      if getattr(error, 'sqlite_errorname', None) == 'SQLITE_CONSTRAINT_FOREIGNKEY' else '')
+            raise ValueError(f'the final shape of the schema does not bootstrap: {error}{advice}') from error
         with closing(written):
             if state(written) != state(replay):
                 raise ValueError(f'{CURRENT} in final shape does not bootstrap to the state of the migration replay')
