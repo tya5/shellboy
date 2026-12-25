@@ -244,6 +244,10 @@ class LandMigrationTests(unittest.TestCase):
         self.commit('update and delete landed seed rows')
         result = self.land('seeded')
         self.assertEqual(result.returncode, 0, result.stderr)
+        final = self.read(CURRENT)
+        self.assertNotIn('next_change', final.split('INSERT INTO "events"')[0].split('INSERT INTO "seeds"')[0])
+        self.assertNotIn('UPDATE seeds', final)
+        self.assertNotIn('DELETE FROM seeds', final)
         with closing(sqlite3.connect(':memory:')) as db:
             db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + self.read(CURRENT))
             db.commit()
@@ -261,6 +265,8 @@ class LandMigrationTests(unittest.TestCase):
         result = self.land()
         self.assertEqual(result.returncode, 0, result.stderr)
         final = self.read(CURRENT)
+        for history in ('ALTER TABLE', 'DROP INDEX'):
+            self.assertNotIn(history, final)
         with closing(sqlite3.connect(':memory:')) as db:
             db.executescript('PRAGMA foreign_keys=ON; BEGIN IMMEDIATE;\n' + final)
             db.commit()
