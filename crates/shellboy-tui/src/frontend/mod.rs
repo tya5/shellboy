@@ -2006,7 +2006,7 @@ where
                                     &target,
                                     generation,
                                     view_revision,
-                                    known_view.is_none(),
+                                    !known_view,
                                 )
                                 .await
                                 {

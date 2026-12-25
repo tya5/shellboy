@@ -39,7 +39,7 @@ async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
         let Some(UiAction::SelectThread {
             generation,
             view_revision,
-            known_view: None,
+            known_view: false,
             ..
         }) = actions.last()
         else {
@@ -124,10 +124,16 @@ async fn fresh_ui_restores_owner_draft_and_reading_anchor() {
         load(&mut ui, data_dir, thread, &actions).await;
         assert_eq!(&ui.view().draft.text, text);
         assert!(!ui.view().navigation.follow());
+        assert_eq!(&ui.view().navigation.anchor, anchor);
+        // The held view keeps its position; the saved one is not restored over it.
         let actions = ui.select_thread(thread.into());
-        assert!(
-            matches!(actions.last(), Some(UiAction::SelectThread { known_view: Some((loaded, false)), .. }) if loaded == anchor)
-        );
+        assert!(matches!(
+            actions.last(),
+            Some(UiAction::SelectThread {
+                known_view: true,
+                ..
+            })
+        ));
     }
     server.shutdown().await.unwrap();
     control.shutdown().await.unwrap();
