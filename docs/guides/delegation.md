@@ -80,14 +80,17 @@ Use `thread_settled` for stalls and an explicit recovery decision; do not resend
 the same request merely because it is held or the wait timed out. Cancellation
 can withdraw a reply duty even after admission; inspect the receipt.
 
-Multiple conditions use **any** semantics:
+When only the child replies remain, end your Turn and let normal reply delivery
+wake the Thread. If this Turn needs a reply, wait once with a timeout that fits
+the child's work. This example allows 20 minutes. Multiple conditions use
+**any** semantics:
 
 ```bash
-shellboy wait --conditions-json '[{"type":"reply_received","message_id":"MESSAGE_A"},{"type":"reply_received","message_id":"MESSAGE_B"}]' --timeout-ms 30000
+shellboy wait --conditions-json '[{"type":"reply_received","message_id":"MESSAGE_A"},{"type":"reply_received","message_id":"MESSAGE_B"}]' --timeout-ms 1200000
 ```
 
-Inspect `matched` and `snapshot.conditions` and wait again for outstanding
-requests. A wait can also combine `reply_received` with `thread_settled` for
+Inspect `matched` and `snapshot.conditions` to see which requests settled.
+Leave outstanding replies to normal delivery unless this Turn needs them, too. A wait can also combine `reply_received` with `thread_settled` for
 `recovery_wait`, `failed`, or `stopped`. `interrupted` and `unavailable` require
 inspection, not an assumption of success. A wait on the invoking Run, Turn, or shell returns `self_wait`. So does any `thread_settled` condition that includes the authenticated caller's Thread, even alongside other Threads. Indirect dependency cycles are not detected and can time out. Do not replace
 normal reply delivery with a sleep loop. Ctrl+C or connection loss releases
@@ -102,10 +105,10 @@ shellboy thread get
 shellboy message send --thread PARENT_THREAD_ID --text 'Progress: read-only audit completed for 3 files; 1 remains. No changes. No reply needed.'
 ```
 
-This is an ordinary message notification. A child need not wait for a reply to every report; the parent adopts it at a safe boundary. A progress report does not replace the requested reply. Completion of the child's answer and termination of its Run also differ. Background shells can keep a Run live after its Turn answers. If all owned work must finish, wait for `run_ended`.
+This is an ordinary message notification. A child need not wait for a reply to every report; the parent adopts it at a safe boundary. A progress report does not replace the requested reply. Completion of the child's answer and termination of its Run also differ. Background shells can keep a Run live after its Turn answers. If this Turn needs all of the child's owned work to finish, wait once for `run_ended` with a timeout that fits that work.
 
 ```bash
-shellboy wait --conditions-json '[{"type":"run_ended","run_id":"TARGET_RUN_ID"}]' --timeout-ms 30000
+shellboy wait --conditions-json '[{"type":"run_ended","run_id":"TARGET_RUN_ID"}]' --timeout-ms 1200000
 ```
 
 The sender's Run can complete while the recipient Thread continues independently. Stopping the sender's Run
