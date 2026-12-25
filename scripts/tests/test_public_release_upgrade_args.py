@@ -21,7 +21,7 @@ spec.loader.exec_module(upgrade)
 
 
 class PublicUpgradeArguments(unittest.TestCase):
-    base = ['--old', 'synthetic-old', '--new', 'synthetic-new', '--root', 'synthetic-not-created']
+    base = ['--old', 'synthetic-old', '--new', 'synthetic-new', '--root', 'synthetic-not-created', '--old-version', '0.10.0']
 
     def test_upgrade_preflight_checks_legacy_old_and_selected_new_source(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,10 +51,6 @@ class PublicUpgradeArguments(unittest.TestCase):
         self.assertEqual(args.start_schema,42)
         args = upgrade.parse_args(self.base + ['--old-version', '0.11.0', '--expected-version', '0.11.1', '--expected-new-schema', '39'])
         self.assertEqual((args.old_version, args.start_schema, args.expected_new_schema, args.expected_version), ('0.11.0', 39, 39, '0.11.1'))
-
-    def test_historical_default_preserved(self):
-        args = upgrade.parse_args(self.base)
-        self.assertEqual((args.old_version, args.start_schema), ('0.10.0', 32))
 
 
     def test_receipt_lane_migration_defaults_all_existing_receipts_to_normal(self):

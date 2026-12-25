@@ -45,7 +45,9 @@ RETIRE_SUMMARY_LEDGER_SQL = ROOT / 'src/storage/migrate/retire_summary_ledger.sq
 SPILL_OVERRIDE_SCHEMA_VERSION = 45
 if SPILL_OVERRIDE_SCHEMA_VERSION not in REGISTERED_MIGRATION_VERSIONS:
     raise ValueError('spill override schema version is not registered')
-PUBLIC_SCHEMA = {'0.3.0': 14, '0.4.0': 14, '0.5.0': 17, '0.6.0': 19, '0.6.1': 19, '0.7.0': 24, '0.7.1': 25, '0.7.2': 27, '0.8.0': 27, '0.8.1': 28, '0.8.2': 28, '0.8.3': 29, '0.9.0': 31, '0.10.0': 32, '0.11.0': 39}
+# The standalone RAG store's schema comes from its owner, the same checkout as the migrations.
+RAG_SCHEMA_VERSION = int(re.search(r'^const SCHEMA_VERSION: i64 = ([0-9]+);', (ROOT / 'src/rag/store.rs').read_text(encoding='utf-8'), re.M)[1])
+PUBLIC_SCHEMA = {'0.3.0': 14, '0.4.0': 14, '0.5.0': 17, '0.6.0': 19, '0.6.1': 19, '0.7.0': 24, '0.7.1': 25, '0.7.2': 27, '0.8.0': 27, '0.8.1': 28, '0.8.2': 28, '0.8.3': 29, '0.9.0': 31, '0.10.0': 32, '0.11.0': 39, '0.30.1': 105}
 
 
 def read_only_uri(path, stopped=False):
@@ -384,7 +386,7 @@ def parse_args(argv=None):
     parser.add_argument('--old', type=Path, required=True)
     parser.add_argument('--new', type=Path, required=True)
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--old-version', choices=tuple(PUBLIC_SCHEMA), default='0.10.0')
+    parser.add_argument('--old-version', choices=tuple(PUBLIC_SCHEMA), required=True)
     parser.add_argument('--start-schema', type=int, choices=(14, *range(16, CURRENT_SCHEMA_VERSION + 1)), default=None,
                         help='defaults to the public old schema; 16/17 can stage derived indexes on a stopped schema 14 copy')
     parser.add_argument('--expected-version', default=CARGO_VERSION, help='defaults to the Cargo.toml package version')
@@ -405,8 +407,10 @@ def main():
     args = parse_args()
     public_schema = PUBLIC_SCHEMA[args.old_version]
     old, new = args.old.resolve(), args.new.resolve()
-    assert subprocess.check_output([str(old), '--version'], text=True).strip() == 'shellboy ' + args.old_version
-    verify_version(new, args.expected_version, args.protocol_schema)
+    # Releases before the protocol number joined --version print only the version.
+    reported = subprocess.check_output([str(old), '--version'], text=True).strip()
+    assert re.fullmatch(re.escape('shellboy ' + args.old_version) + r'(?: \(protocol [0-9]+\))?', reported), reported
+    new_reported = verify_version(new, args.expected_version, args.protocol_schema)
     root = args.root.resolve()
     root.mkdir()  # Existing fixture/user paths are never overwritten.
     work = root / 'work'
@@ -546,8 +550,8 @@ def main():
         seed = thread(old, data)
         first = cli(old, data, 'message', 'send', '--thread', seed, '--text', 'SYNTHETIC_SEED')['result']['message_id']
         settled(data, seed, 'completed')
-        wait_for(lambda: sql(data, "SELECT count(*) FROM embedding_job WHERE state='done'")[0][0] > 0, 'old indexing')
-        assert 'SYNTHETIC_ANSWER' in json.dumps(cli(old, data, 'history', 'search', '--thread', seed, '--query', 'SYNTHETIC_ANSWER'))
+        # The answer is indexed by its own job, after the seed's: wait for the search to find it.
+        wait_for(lambda: 'SYNTHETIC_ANSWER' in json.dumps(cli(old, data, 'history', 'search', '--thread', seed, '--query', 'SYNTHETIC_ANSWER')), 'old indexing of the answer')
         recovery = thread(old, data)
         state['recovery_thread'] = recovery
         cli(old, data, 'message', 'send', '--thread', recovery, '--text', 'SYNTHETIC_RECOVERY')
@@ -600,7 +604,7 @@ def main():
         usage = cli(new, upgraded, 'usage', 'get', '--thread', seed)['result']
         assert usage['model_attempts']['completed'] == original_usage
         assert usage['model_attempts']['completed']['input_tokens']['known_sum'] == 11
-        # RAG schema 4 is migrated only by the writer; readers ask for `rag init`.
+        # The RAG store is migrated only by the writer; readers ask for `rag init`.
         cli(new, upgraded, 'rag', 'init')
         assert 'SYNTHETIC_RAG_CONTENT' in json.dumps(cli(new, upgraded, 'rag', 'search', '--scope', 'source:synthetic-documents', '--query', 'SYNTHETIC_RAG_CONTENT'))
         schema = root / 'result.schema.json'
@@ -627,7 +631,7 @@ def main():
             rag_schema = rag.execute('PRAGMA user_version').fetchone()[0]
         finally:
             rag.close()
-        assert rag_schema == 4, rag_schema
+        assert rag_schema == RAG_SCHEMA_VERSION, (rag_schema, RAG_SCHEMA_VERSION)
         result = dict(old_public_version=args.old_version, new_version=args.expected_version,
                       old_binary_sha256=hashlib.sha256(old.read_bytes()).hexdigest(),
                       new_binary_sha256=hashlib.sha256(new.read_bytes()).hexdigest(),
@@ -642,7 +646,12 @@ def main():
                       old_and_new_usage='pass', conversation_search='pass', standalone_rag='pass',
                       mock_exec='pass', owner_shutdown_exit=exit_code,
                       mock_response_calls=state['response_calls'], mock_embedding_calls=state['embedding_calls'],
-                      environment='native Unix PTY; temporary synthetic stores, public old executable, loopback only')
+                      old_reported=reported, new_reported=new_reported,
+                      environment='native Unix PTY; temporary synthetic stores, public old executable, loopback only',
+                      not_covered=['Threads on an external agent connection and the session envelope they save',
+                                   'real providers, real user data and an installed Core',
+                                   'Windows and Linux (the fixture needs a Unix PTY)',
+                                   'a client of one version talking to an owner of the other'])
         (root / 'upgrade-result.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
         print(json.dumps(result, indent=2))
     finally:
