@@ -3247,6 +3247,7 @@ fn expired_history_rebases_without_clearing_content_and_ignores_old_window_failu
         thread_id: "recovery".into(),
         generation,
         view_revision: Some(previous),
+        history_ticket: None,
     });
     let actions = ui.take_deferred_actions();
     assert!(matches!(&actions[..], [UiAction::RebaseHistory {anchor:point,..}] if point==&anchor));
@@ -3313,6 +3314,7 @@ fn history_rebase_replaces_removed_anchor_and_rejects_old_refresh() {
         thread_id: "recovery".into(),
         generation,
         view_revision: Some(ui.view().navigation.view_revision),
+        history_ticket: None,
     });
     let current = ui.view().navigation.view_revision;
     ui.take_deferred_actions();
@@ -3368,6 +3370,7 @@ fn follow_latest_cancels_an_outstanding_history_rebase() {
         thread_id: "recovery".into(),
         generation,
         view_revision: Some(ui.view().navigation.view_revision),
+        history_ticket: None,
     });
     let previous = ui.view().navigation.view_revision;
     ui.take_deferred_actions();
@@ -3403,6 +3406,7 @@ fn history_rebase_adopts_clamped_character_offset_for_a_surviving_node() {
         thread_id: "recovery".into(),
         generation,
         view_revision: Some(ui.view().navigation.view_revision),
+        history_ticket: None,
     });
     let current = ui.view().navigation.view_revision;
     ui.take_deferred_actions();
@@ -3436,6 +3440,7 @@ fn sending_cancels_history_rebase_and_later_navigation_can_recover_again() {
         thread_id: "recovery".into(),
         generation,
         view_revision: Some(ui.view().navigation.view_revision),
+        history_ticket: None,
     });
     let previous = ui.view().navigation.view_revision;
     ui.take_deferred_actions();
@@ -3467,6 +3472,7 @@ fn sending_cancels_history_rebase_and_later_navigation_can_recover_again() {
         thread_id: "recovery".into(),
         generation,
         view_revision: Some(ui.view().navigation.view_revision),
+        history_ticket: None,
     });
     assert!(
         ui.take_deferred_actions()

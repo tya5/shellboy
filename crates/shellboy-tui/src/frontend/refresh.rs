@@ -719,15 +719,20 @@ pub(super) async fn run<H: Host<Error: Clone>>(
                     update(&updates,UiUpdate::ToolFacts {thread_id:thread.clone(),generation,revision,result:Err(error.to_string())}).await;
                 }
                 if let Some(ticket) = serial {
-                    update(&updates, UiUpdate::LoadFailed {
-                        thread_id: thread.clone(), generation, view_revision: None,
-                        history_ticket: Some(ticket), message: error.to_string(),
-                    }).await;
-                    if H::error_code(&error) == ErrorCode::CursorExpired {
-                        update(&updates, UiUpdate::HistoryInvalidated {
+                    // A reading position that left the selected path is not a failure:
+                    // the view rebases to it or to the tail (#762).
+                    let update_for_error = if H::error_code(&error) == ErrorCode::CursorExpired {
+                        UiUpdate::HistoryInvalidated {
                             thread_id: thread.clone(), generation, view_revision: None,
-                        }).await;
-                    }
+                            history_ticket: Some(ticket),
+                        }
+                    } else {
+                        UiUpdate::LoadFailed {
+                            thread_id: thread.clone(), generation, view_revision: None,
+                            history_ticket: Some(ticket), message: error.to_string(),
+                        }
+                    };
+                    update(&updates, update_for_error).await;
                 } else {
                     load_failed::<H>(&updates,thread.clone(),generation,error).await;
                 }
@@ -742,6 +747,85 @@ pub(super) async fn run<H: Host<Error: Clone>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct GoneAnchor;
+    impl crate::ui::test_host::FixtureClient for GoneAnchor {
+        fn from_fixture(_: crate::ui::test_host::FixtureOperation) -> Self {
+            panic!("the selected read opens no editor")
+        }
+        fn fixture(&self) -> &crate::ui::test_host::FixtureOperation {
+            panic!("the selected read opens no editor")
+        }
+        async fn selected<T: serde::de::DeserializeOwned>(
+            command: shellboy_protocol::Command,
+        ) -> Result<T, crate::ui::test_host::TestError> {
+            match command {
+                shellboy_protocol::Command::ConversationObserve(_) => {
+                    Err(crate::ui::test_host::TestError::new(
+                        ErrorCode::CursorExpired,
+                        "node is not on the selected path",
+                    ))
+                }
+                command => panic!("unexpected owner call {command:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_position_off_the_selected_path_rebases_without_a_failure() {
+        use crate::ui::test_host::{Facts, TestHost};
+        let (raw, incoming) = std::sync::mpsc::sync_channel(8);
+        let (sender, mut results) = mpsc::channel(1);
+        let viewport = ReplyViewport {
+            revision: 3,
+            anchor: Some(shellboy_protocol::draft::ViewAnchor {
+                node_id: Some("rewound".into()),
+                char_offset: 0,
+            }),
+        };
+        run::<TestHost<GoneAnchor>>(
+            Query {
+                data_dir: ".".into(),
+                instance_id: "fixture".into(),
+                thread: "t".into(),
+                ids: Vec::new(),
+                generation: Some(1),
+                visible: true,
+                render_width: 80,
+                tool_scope: None,
+                known: Vec::new(),
+                ticket: Some((5, None, viewport)),
+            },
+            Arc::new(Facts::default()),
+            crate::update_delivery::BufferedUpdates::new(raw),
+            sender,
+            CancellationToken::new(),
+            Arc::new(tokio::sync::Semaphore::new(1))
+                .try_acquire_owned()
+                .unwrap(),
+        )
+        .await;
+        let delivered: Vec<_> = incoming.try_iter().collect();
+        assert!(
+            matches!(
+                delivered.as_slice(),
+                [UiUpdate::HistoryInvalidated {
+                    thread_id,
+                    generation: 1,
+                    view_revision: None,
+                    history_ticket: Some(5),
+                }] if thread_id == "t"
+            ),
+            "{delivered:?}"
+        );
+        assert!(matches!(
+            results.try_recv(),
+            Ok(BackgroundResult::Refreshed {
+                baseline: Some((1, Baseline::Failed)),
+                ..
+            })
+        ));
+    }
 
     #[tokio::test]
     async fn oversized_paused_scope_is_rejected_before_any_owner_read() {

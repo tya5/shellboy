@@ -1897,6 +1897,7 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
             thread_id,
             generation,
             view_revision: Some(view_revision),
+            history_ticket: None,
         } => {
             assert_eq!(thread_id, "navigation");
             assert_eq!(generation, 19);
