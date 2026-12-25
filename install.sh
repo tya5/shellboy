@@ -37,7 +37,19 @@ binary=$tmp/shellboy-$version-$target/shellboy
 [ -f "$binary" ] || fail 'Archive does not contain shellboy.'
 chmod +x "$binary"
 installed_version=$("$binary" --version)
-[ "$installed_version" = "shellboy ${version#v}" ] || fail 'Archive binary version does not match the requested version.'
+# `shellboy X.Y.Z`, followed since v0.24.0 by ` (protocol N)`; nothing else.
+requested="shellboy ${version#v}"
+case "$installed_version" in
+    "$requested") ;;
+    "$requested (protocol "*")")
+        protocol=${installed_version#"$requested (protocol "}
+        protocol=${protocol%")"}
+        case "$protocol" in
+            '' | *[!0-9]*) fail 'Archive binary version does not match the requested version.' ;;
+        esac
+        ;;
+    *) fail 'Archive binary version does not match the requested version.' ;;
+esac
 dir=${SHELLBOY_INSTALL_DIR:-$HOME/.local/bin}
 mkdir -p "$dir"
 # Stage on the destination filesystem, then rename so readers never see a partial copy.

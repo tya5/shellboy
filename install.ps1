@@ -31,7 +31,9 @@
         Expand-Archive -LiteralPath (Join-Path $tmp $archive) -DestinationPath $tmp
         $binary = Join-Path $tmp "shellboy-$version-x86_64-pc-windows-msvc/shellboy.exe"
         $installedVersion = & $binary --version
-        if ($LASTEXITCODE -ne 0 -or $installedVersion -ne "shellboy $($version.Substring(1))") {
+        # `shellboy X.Y.Z`, followed since v0.24.0 by ` (protocol N)`; nothing else.
+        $versionLine = '\Ashellboy ' + [regex]::Escape($version.Substring(1)) + '( \(protocol [0-9]+\))?\z'
+        if ($LASTEXITCODE -ne 0 -or $installedVersion -isnot [string] -or $installedVersion -cnotmatch $versionLine) {
             throw 'Archive binary version does not match the requested version.'
         }
         $dir = $env:SHELLBOY_INSTALL_DIR

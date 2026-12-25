@@ -5,11 +5,16 @@ from pathlib import Path
 import subprocess
 
 
+def version_line(version, protocol):
+    """The one line `shellboy --version` prints; the installers accept it (#771)."""
+    return f'shellboy {version} (protocol {protocol})'
+
+
 def verify_version(binary, version, schema):
     protocol = json.loads(schema.read_text(encoding='utf-8'))['protocol_version']
     if type(protocol) is not int or not 0 <= protocol <= 0xffffffff:
         raise ValueError(f'invalid IPC version in {schema}: {protocol!r}')
-    expected = f'shellboy {version} (protocol {protocol})'
+    expected = version_line(version, protocol)
     actual = subprocess.check_output([str(binary.resolve()), '--version'], text=True)
     if actual != expected + '\n':
         raise ValueError(f'{binary}: expected {expected!r} on one line, got {actual!r}')
