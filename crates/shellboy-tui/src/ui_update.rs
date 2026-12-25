@@ -475,10 +475,13 @@ pub enum UiUpdate<E, F> {
         history_ticket: Option<u64>,
         message: String,
     },
+    /// The read position left the selected path: the view rebases. A ticketed
+    /// selected read that ends this way gives no compose basis.
     HistoryInvalidated {
         thread_id: String,
         generation: u64,
         view_revision: Option<u64>,
+        history_ticket: Option<u64>,
     },
     SelectedPreview {
         thread_id: String,

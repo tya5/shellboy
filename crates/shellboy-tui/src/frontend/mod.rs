@@ -558,6 +558,7 @@ async fn load_failed_with_history_ticket<H: Host>(
                 thread_id,
                 generation,
                 view_revision,
+                history_ticket,
             },
         )
         .await;

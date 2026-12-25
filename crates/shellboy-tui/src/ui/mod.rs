@@ -2391,7 +2391,14 @@ impl<H: Host> UiState<H> {
                 thread_id,
                 generation,
                 view_revision,
+                history_ticket,
             } => {
+                if history_ticket.is_some()
+                    && let Some(view) = self.view_for(&thread_id, generation)
+                {
+                    view.fail_draft_basis(history_ticket);
+                    self.dirty = true;
+                }
                 let Some(view) = self.view_for(&thread_id, generation) else {
                     return;
                 };
@@ -9422,6 +9429,7 @@ mod thread_view_boundary_tests {
             thread_id: "old".into(),
             generation,
             view_revision: Some(revision),
+            history_ticket: None,
         };
         ui.take_deferred_actions();
         ui.apply(invalidate(generation + 1, revision));
