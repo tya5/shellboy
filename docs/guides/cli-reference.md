@@ -388,7 +388,7 @@ check grant and the `agent.check.finish` report. Only a `reply` grant carries
 a prompt. Successful handshakes can declare selectable models in
 `capabilities.models`, each `{"value":ID}` with an optional `"name"` (the
 agent's own label, for example `Opus 5.6`; omit it when the agent gave none or it
-does not fit). A list holds at most 128 distinct values of 1–256 bytes, names
+does not fit). A list holds at most 128 distinct values, each nonblank and at most 256 bytes, names
 likewise, without control characters. `model list` returns the values for the
 current agent connection without starting a handler, and the names the agent
 gave in `names` (see the table below). An unchecked connection or one that

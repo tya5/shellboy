@@ -527,6 +527,8 @@ response carries `root_count` and `root_count_exact` for the bounded lineage,
 not the number of results that match the other filters. Missing roots produce
 `target_unavailable`. Continue with the same effective root and projection.
 
+`thread.list` accepts `roots: true` (#732) to list only the rows that head their subtree inside the request's `archived` selection. It is refused with `parent`, `count_only` and `thread_ids`, and a cursor is bound to it ([protocol 133](protocol-versions/133.md)).
+
 `include_descendant_count` adds `descendants: {total, by_state, capped, cycle}`
 from one bounded lineage observation. `by_state` uses the `thread.list` state
 selectors; a Thread can count both in an exact state and in a work group.

@@ -1427,7 +1427,7 @@ shellboy thread set --connection proxy --model YOUR_RESPONSES_MODEL_ID
 shellboy thread get
 ```
 
-Successful `model list` JSON returns the connection name and model-ID array in `result.connection` and `result.models`. For an agent connection, `result.names` maps an ID to the agent's own name for it, only for the IDs it named (an alias such as `opus` may stand for different versions over time); an ID without an entry has no name, and `thread set --model` takes the ID either way. Without an explicit connection it uses your Thread's connection. An external terminal uses the owner's default, so add `--thread THREAD` to target a specific Thread. Also supply a target ID when using `thread set` on another Thread.
+Successful `model list` JSON returns the connection name and model-ID array in `result.connection` and `result.models`. For an agent connection, `result.names` maps an ID to the agent's own name for it, only for the IDs it named (an alias such as `opus` may stand for different versions over time); an ID without an entry has no name, and `thread set --model` takes the ID either way. If an agent refuses a selection, `turn get` and `run get` show `details.agent_failure_reason` as `{"selection_refused":{"field":"model" or "effort","accepted":[{"value":ID,"name":NAME}…]}}`: choose a value from `accepted` (`name` is optional); with no `accepted` the agent offered no list. Without an explicit connection it uses your Thread's connection. An external terminal uses the owner's default, so add `--thread THREAD` to target a specific Thread. Also supply a target ID when using `thread set` on another Thread.
 A connection can filter this model list for display; a model omitted from it can still be named directly.
 
 Listing does not change settings. Do not infer capabilities from model names; embedding models can appear too. `thread set` updates only the specified Thread, without changing new-Thread defaults or an omitted effort setting. It does not retroactively modify an HTTP request in progress; changes apply from the next safe boundary. Choose models within the work delegated by the user.
@@ -1705,7 +1705,7 @@ configured `auto_at_tokens` (default 200,000; `compact list` shows
 `shellboy thread set --auto-compact-at N` (`0` turns it off for this Thread, `''`
 returns to the configured value); `thread get` shows `auto_compact_at` and
 `effective_auto_compact_at`. It applies from the next request boundary. `thread set` also takes
-`--auto-compact-target-percent` and `--summary-max-chars` (an empty string restores the inherited value). The optional
+`--auto-compact-target-percent` and `--summary-max-chars` (an empty string restores the inherited value). On an agent connection the agent manages its own context: `thread set` refuses all three (`invalid_argument`) and `thread get` shows no `effective_auto_compact_at`, `effective_auto_compact_target_percent` or `effective_summary_max_chars`; read `agent_context` instead. The optional
 per-connection `spill` is a native TOML boolean; no global spill key exists. For an
 explicit Thread policy, use `shellboy thread set --spill on` or `shellboy thread set --spill off`; use `--spill ''` to
 inherit again. `thread get` shows nullable raw `spill` separately from boolean
