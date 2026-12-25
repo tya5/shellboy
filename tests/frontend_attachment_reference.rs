@@ -277,7 +277,8 @@ async fn foreign_observation_shows_its_latest_answer_and_attachments_without_ret
                     assert_eq!(details.title, "viewer");
                     saw_header = true;
                 }
-                UiUpdate::History {
+                // The selected read is the first page (#761).
+                UiUpdate::CurrentView {
                     thread_id,
                     generation,
                     ..

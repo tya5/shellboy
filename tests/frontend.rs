@@ -1188,12 +1188,16 @@ async fn structured_history_pages_details_url_copy_and_wait_cancel_keep_original
     })
     .await
     .unwrap();
+    // The selected read is the first page (#761).
     let (nodes, selection_revision) = next_update(&mut incoming, |update| match update {
-        UiUpdate::History {
-            nodes,
-            selection_revision,
-            ..
-        } => Some((nodes, selection_revision)),
+        UiUpdate::CurrentView { history, .. } => match *history {
+            UiUpdate::History {
+                nodes,
+                selection_revision,
+                ..
+            } => Some((nodes, selection_revision)),
+            _ => None,
+        },
         _ => None,
     })
     .await;
@@ -1853,16 +1857,21 @@ async fn stale_history_navigation_recovers_after_path_change(remove_anchor: bool
     })
     .await
     .unwrap();
+    // The selected read is the first page (#761).
     let old_revision = next_update(&mut incoming, |update| match update {
-        UiUpdate::History {
-            thread_id,
-            selection_revision,
-            nodes,
-            ..
-        } if thread_id == "navigation" => {
-            assert!(nodes.iter().any(|node| node.node_id == "nav-40"));
-            Some(selection_revision)
-        }
+        UiUpdate::CurrentView {
+            thread_id, history, ..
+        } if thread_id == "navigation" => match *history {
+            UiUpdate::History {
+                selection_revision,
+                nodes,
+                ..
+            } => {
+                assert!(nodes.iter().any(|node| node.node_id == "nav-40"));
+                Some(selection_revision)
+            }
+            _ => None,
+        },
         _ => None,
     })
     .await;

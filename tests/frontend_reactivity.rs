@@ -201,8 +201,10 @@ impl Fixture {
         };
         if select_conversation {
             fixture
+                // The selected read is the first page (#761): while it is held,
+                // only the header can be shown.
                 .until("initial selected header", |ui, screen| {
-                    ui.view().title == "BASE_TITLE" && screen.contains("PAID_R6_HISTORY")
+                    ui.view().title == "BASE_TITLE" && (hold || screen.contains("PAID_R6_HISTORY"))
                 })
                 .await;
         }

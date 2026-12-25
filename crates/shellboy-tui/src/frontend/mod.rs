@@ -1995,7 +1995,6 @@ where
                         let instance = event_instance.clone();
                         let sender = updates.worker();
                         let target = thread_id.clone();
-                        let known = known_submissions.get(&thread_id).cloned().unwrap_or_default();
                         if !spawn_read(
                             &mut read_workers,
                             &read_slots,
@@ -2003,14 +2002,11 @@ where
                             async move {
                                 if let Err(error) = select_thread(
                                     crate::selected_history::Owner::<H>::new(&data_dir, &instance),
-                                    language,
                                     &sender,
                                     &target,
                                     generation,
                                     view_revision,
-                                    known_view,
-                                    render_width,
-                                    known,
+                                    known_view.is_none(),
                                 )
                                 .await
                                 {
@@ -2048,7 +2044,7 @@ where
                                 let reply = Reply::new(target, generation);
                                 if let Err(error) = HistoryReader::new(crate::selected_history::Owner::<H>::new(&data_dir, &instance), language, &sender, render_width)
                                     .with_submissions(known)
-                                    .page(&reply, before_cursor, None)
+                                    .page(&reply, before_cursor)
                                     .await
                                 {
                                     reply.failed::<H>(&sender, error).await;
@@ -3610,17 +3606,16 @@ async fn submit_announced<H: Host>(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The draft and, for a view new to this TUI, its saved reading position. The
+/// selected read (`conversation.observe`) that the same press marked due is the
+/// first page and its baseline (#761).
 async fn select_thread<H: Host>(
     owner: crate::selected_history::Owner<'_, H>,
-    language: UiLanguage,
     updates: &dyn UpdateTarget<H::Error, H::ContentFilterFacts>,
     thread: &str,
     generation: u64,
     view_revision: u64,
-    known_view: Option<(ViewAnchor, bool)>,
-    render_width: u16,
-    known: Vec<crate::queue_model::KnownSubmission>,
+    restore: bool,
 ) -> Result<(), H::Error> {
     let state: shellboy_protocol::draft::DraftState = owner
         .call(Command::DraftGet(
@@ -3630,45 +3625,27 @@ async fn select_thread<H: Host>(
             },
         ))
         .await?;
-    let draft = state.draft;
-    let view = state.view.map(|view| (view.anchor, view.follow_tail));
     update(
         updates,
         UiUpdate::SelectedDraft {
             thread_id: thread.into(),
             generation,
-            draft: draft.map(Box::new),
+            draft: state.draft.map(Box::new),
         },
     )
     .await;
-    let restore = known_view.is_none();
-    if let Some((anchor, follow)) = known_view.or(view) {
-        if restore {
-            update(
-                updates,
-                UiUpdate::ViewState {
-                    thread_id: thread.into(),
-                    generation,
-                    view_revision,
-                    anchor: anchor.clone(),
-                    follow,
-                },
-            )
-            .await;
-        }
-        HistoryReader::new(owner, language, updates, render_width)
-            .with_submissions(known)
-            .page(
-                &Reply::new(thread, generation),
-                None,
-                if follow { None } else { Some(anchor) },
-            )
-            .await?;
-    } else {
-        HistoryReader::new(owner, language, updates, render_width)
-            .with_submissions(known)
-            .page(&Reply::new(thread, generation), None, None)
-            .await?;
+    if restore && let Some(view) = state.view {
+        update(
+            updates,
+            UiUpdate::ViewState {
+                thread_id: thread.into(),
+                generation,
+                view_revision,
+                anchor: view.anchor,
+                follow: view.follow_tail,
+            },
+        )
+        .await;
     }
     Ok(())
 }
@@ -3883,5 +3860,74 @@ mod external_observation_tests {
         );
         let other = inspection_external::request_identity("thread:b", &"same request", 3).unwrap();
         assert!(inspection_external::retained_result(&slot, &other, kind).is_none());
+    }
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod selection_read_tests {
+    use super::*;
+    use crate::ui::test_host::{FixtureClient, FixtureOperation, TestError, TestHost};
+
+    /// The owner answers only `draft.get`; any other call fails the test.
+    struct DraftOnly;
+    impl FixtureClient for DraftOnly {
+        fn from_fixture(_: FixtureOperation) -> Self {
+            panic!("selection opens no editor")
+        }
+        fn fixture(&self) -> &FixtureOperation {
+            panic!("selection opens no editor")
+        }
+        async fn selected<T: serde::de::DeserializeOwned>(
+            command: Command,
+        ) -> Result<T, TestError> {
+            let Command::DraftGet(_) = command else {
+                panic!("selection reads no History of its own: {command:?}")
+            };
+            Ok(serde_json::from_value(serde_json::json!({
+                "selection_revision": 2,
+                "draft": null,
+                "view": {"anchor": {"node_id": "saved", "char_offset": 3}, "follow_tail": false},
+            }))
+            .expect("fixture draft state"))
+        }
+    }
+
+    #[tokio::test]
+    async fn selecting_a_thread_reads_only_its_draft_and_saved_position() {
+        let (raw, incoming) = std::sync::mpsc::sync_channel(8);
+        let updates = crate::update_delivery::BufferedUpdates::new(raw);
+        let owner = crate::selected_history::Owner::<TestHost<DraftOnly>>::new(
+            std::path::Path::new("."),
+            "fixture",
+        );
+        select_thread(owner, &updates, "t", 1, 4, true)
+            .await
+            .unwrap();
+        let delivered: Vec<_> = incoming.try_iter().collect();
+        assert!(
+            matches!(
+                delivered.as_slice(),
+                [
+                    UiUpdate::SelectedDraft { thread_id, generation: 1, draft: None },
+                    UiUpdate::ViewState { generation: 1, view_revision: 4, anchor, follow: false, .. },
+                ] if thread_id == "t" && anchor.node_id.as_deref() == Some("saved")
+            ),
+            "{delivered:?}"
+        );
+        // A view this TUI already holds takes no saved position.
+        let (raw, incoming) = std::sync::mpsc::sync_channel(8);
+        let updates = crate::update_delivery::BufferedUpdates::new(raw);
+        let owner = crate::selected_history::Owner::<TestHost<DraftOnly>>::new(
+            std::path::Path::new("."),
+            "fixture",
+        );
+        select_thread(owner, &updates, "t", 2, 4, false)
+            .await
+            .unwrap();
+        assert!(matches!(
+            incoming.try_iter().collect::<Vec<_>>().as_slice(),
+            [UiUpdate::SelectedDraft { generation: 2, .. }]
+        ));
     }
 }

@@ -360,6 +360,7 @@ mod pinned_tool {
         for action in ui.select_thread("thread".into()) {
             sender.try_send(action).unwrap();
         }
+        // The selected read is the first page (#761).
         let mut initial_history_reads = 0;
         crate::test_watchdog::watchdog(
         "changed refreshes a pinned tool outside the latest fifty nodes without reloading its body",
@@ -369,7 +370,7 @@ mod pinned_tool {
                 let first = tokio::task::block_in_place(|| deadline.receive(&incoming)).unwrap();
                 for update in std::iter::once(first).chain(incoming.try_iter()) {
                     initial_history_reads += usize::from(
-                        matches!(&update,UiUpdate::History{thread_id,..} if thread_id=="thread"),
+                        matches!(&update,UiUpdate::CurrentView{thread_id,..} if thread_id=="thread"),
                     );
                     ui.apply(update);
                     for action in ui.take_deferred_actions() {

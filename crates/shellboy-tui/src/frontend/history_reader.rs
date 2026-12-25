@@ -560,12 +560,7 @@ impl<'a, H: Host> HistoryReader<'a, H> {
         .await;
         Ok(())
     }
-    pub(super) async fn page(
-        &self,
-        reply: &Reply,
-        before: Option<String>,
-        anchor: Option<ViewAnchor>,
-    ) -> Result<(), H::Error> {
+    pub(super) async fn page(&self, reply: &Reply, before: Option<String>) -> Result<(), H::Error> {
         let thread = &reply.thread;
         let append = before.is_some();
         let page = if let Some(token) = before {
@@ -590,50 +585,12 @@ impl<'a, H: Host> HistoryReader<'a, H> {
             )
             .await?
         } else {
-            let anchored = match anchor.as_ref().and_then(|anchor| anchor.node_id.clone()) {
-                // The page is the last 50 nodes ending at most 49 after a
-                // saved reading anchor.
-                Some(node) => match read_page(
-                    self.language,
-                    &self.owner,
-                    self.width,
-                    &self.known,
-                    window_args(
-                        thread,
-                        Anchor::Node(node.clone()),
-                        PAGE_NODES - 1,
-                        PAGE_NODES - 1,
-                        Vec::new(),
-                    ),
-                    None,
-                    |items| {
-                        let at = items.iter().position(|item| item.node_id == node);
-                        let end = at.map_or(items.len(), |at| {
-                            (at + PAGE_NODES as usize).min(items.len())
-                        });
-                        end.saturating_sub(PAGE_NODES as usize)..end
-                    },
-                    |_| None,
-                )
-                .await
-                .map_err(unavailable::<H>)
-                {
-                    Err(error) if not_on_path::<H>(&error) => None,
-                    result => Some(result?),
-                },
-                None => None,
-            };
-            match anchored {
-                Some(page) => page,
-                None => {
-                    self.page_at(
-                        window_args(thread, Anchor::Tail, PAGE_NODES - 1, 0, Vec::new()),
-                        None,
-                        |_| None,
-                    )
-                    .await?
-                }
-            }
+            self.page_at(
+                window_args(thread, Anchor::Tail, PAGE_NODES - 1, 0, Vec::new()),
+                None,
+                |_| None,
+            )
+            .await?
         };
         let before_cursor = before_cursor::<H>(thread, page.info.first, page.info.revision)?;
         let received = received::read_native(&self.owner, &page, self.width, self.language).await?;
