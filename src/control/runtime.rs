@@ -1967,7 +1967,7 @@ mod cancel_tests {
 
     /// `RunStop`'s reply stays in its request guard for `self_reply_grace_ms` (60 s in the
     /// model fixture), while the stop itself is committed and published at once. Return
-    /// once the Run is `stopping`; the reply is collected after `control.shutdown()`
+    /// once the Run is no longer `live` (stopping, or already ended under a short grace); the reply is collected after `control.shutdown()`
     /// releases the guard, so the test waits for the event and not for the grace.
     async fn stop_run(
         control: &Arc<Control>,
@@ -2004,7 +2004,7 @@ mod cancel_tests {
                 )
                 .await["state"]
                     .clone();
-                if state == "stopping" {
+                if state != "live" {
                     break;
                 }
                 changed.await;
@@ -3412,14 +3412,17 @@ base_url="http://127.0.0.1:1"
     #[cfg(unix)]
     #[tokio::test]
     async fn named_request_wait_delivers_saved_membership_and_repairs_unoffered_changes() {
-        use super::super::model_fixture::{fixture, rpc, start, tool};
+        use super::super::model_fixture::{fixture_with_settings, rpc, start, tool};
         use crate::protocol::{
             Deliver, MessageAskArgs, MessageCancelArgs, MessageIgnoreArgs, MessageListArgs,
             MessageReplyArgs, Origin, ThreadDeleteArgs, TypedMessageReply,
         };
         use tokio::io::{AsyncBufReadExt, BufReader};
 
-        let (_root, owner, control, mut model, server) = fixture().await;
+        // The shell below stops its own Run, which Core ends after the reply grace; the
+        // test waits for the Run's end event and never for the reply.
+        let (_root, owner, control, mut model, server) =
+            fixture_with_settings("self_reply_grace_ms=100\n").await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let thread = start(&control).await;
@@ -3886,11 +3889,7 @@ base_url="http://127.0.0.1:1"
             .await;
         }
 
-        rpc(
-            &control,
-            Command::RunStop(crate::protocol::RunStopTarget::exact(origin.run_id.clone())),
-        )
-        .await;
+        let stop_reply = stop_run(&control, &thread, &origin.run_id).await;
         let settled = WaitArgs {
             conditions: vec![WaitCondition::RunEnded {
                 run_id: origin.run_id.clone(),
@@ -3925,6 +3924,7 @@ base_url="http://127.0.0.1:1"
             "recipient_deleted",
         );
         control.shutdown().await.unwrap();
+        stop_reply.await.unwrap();
         owner.shutdown().await.unwrap();
         server.abort();
     }
