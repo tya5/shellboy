@@ -504,24 +504,33 @@ See the [native Outputs contract](../design/protocol.md#saved-outputs-after-imag
 
 ## Waiting for a shell, and leaving shells behind
 
-A background shell has no time limit. A shell that never ends keeps your Run
-live after your Turn ends. An explicit `thread_settled` observer keeps waiting. Shellboy does not stop it automatically, because that
-would also stop correct long commands.
+If your Run owns the background shell and you have nothing else to do, end
+this Turn instead of waiting. Shellboy saves a `shell_ended` event and wakes the
+live Run to handle it in a new Turn if no other Turn is open. A Thread-owned
+service without a Run does not wake the Thread this way. A background shell has
+no time limit: one that never ends keeps the Run live after your Turn ends, and
+an explicit `thread_settled` observer keeps waiting. Shellboy does not stop it
+automatically, because that would also stop correct long commands.
 
-- Wait for a shell with `shellboy wait` and `shell_ended` for its
-  `execution_id`. This also works for a Thread-owned service execution with no
-  Run. For output, wait with `shell_output` and the saved `shell read` cursor,
-  then read again and put the new read cursor in the next condition. On `shellboy wait`,
-  `--settlement-cursor` is only for `thread_settled` (the separate `events wait` has its own cursor). Do not use a loop you
-  write such as `until grep ...; do sleep 1; done`. The wait is saved, has a
-  timeout, and a timeout leaves the shell running. The timeout includes time
-  waiting for admission: the CLI retries capacity refusals itself and reports
+- If you need the result in this Turn, wait once with `shellboy wait` and
+  `shell_ended` for the work's `execution_id`. Choose a timeout that covers how
+  long the work may take. The wait returns as soon as the condition matches;
+  repeating short waits costs another model call each time. A foreground wait
+  stays in the foreground unless explicitly released; elapsed time does not
+  background it. The timeout leaves the work running. This also works for a
+  Thread-owned service execution with no Run.
+- For output, wait with `shell_output` and the saved `shell read` cursor, then
+  read again and put the new read cursor in the next condition. On `shellboy wait`,
+  `--settlement-cursor` is only for `thread_settled` (the separate `events wait`
+  has its own cursor). The wait is saved. Its timeout includes time waiting for
+  admission: the CLI retries capacity refusals itself and reports
   `admission_wait_ms` and `admission_refusals` in the result. If the deadline
-  expires before admission, the snapshot is empty and `settlement_cursor`, if supplied, stays at the
-  supplied `--settlement-cursor` position.
-- Do not wait for other work (another process, a build, a child) by polling
-  `pgrep`, `ps`, or similar. Wait on the Shellboy target: the shell's
-  `execution_id`. For child requests, end your Turn and await normal reply delivery.
+  expires before admission, the snapshot is empty and `settlement_cursor`, if
+  supplied, stays at the supplied `--settlement-cursor` position.
+- Do not write a polling loop such as `until grep ...; do sleep 1; done`, or
+  poll `pgrep`, `ps`, or similar for other work. Wait on the Shellboy target:
+  the shell's `execution_id`. For child requests, end your Turn and await normal
+  reply delivery.
 - Before you end a Turn, stop owned shells you no longer need with
   `shellboy shell stop --execution EXECUTION_ID`, and confirm with `shell get`
   that the state is terminal. Leave one running only on purpose, and say so in
@@ -533,8 +542,10 @@ would also stop correct long commands.
   with `shell get`; to end it, ask the child to stop it, or a person or leader
   can use `shell stop` or `run stop`.
 
+For example, allow 20 minutes for a build that may take that long:
+
 ```sh
-shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"WORK_EXECUTION_ID"}]' --timeout-ms 30000
+shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"WORK_EXECUTION_ID"}]' --timeout-ms 1200000
 ```
 
 Use `result.execution_id` from `shell get` or `shell read` for the work you
@@ -576,7 +587,7 @@ execution ID, not the shell that runs these commands:
 ```sh
 shellboy shell read --execution EXECUTION_ID --tail --limit-bytes 8192
 # Save result.cursor as CURSOR even if the execution is still running.
-shellboy wait --conditions-json '[{"type":"shell_output","execution_id":"EXECUTION_ID","cursor":"CURSOR"}]' --timeout-ms 30000
+shellboy wait --conditions-json '[{"type":"shell_output","execution_id":"EXECUTION_ID","cursor":"CURSOR"}]' --timeout-ms 1200000
 shellboy shell read --execution EXECUTION_ID --cursor CURSOR
 ```
 
@@ -1758,7 +1769,7 @@ Original source nodes remain available through history and restore operations.
 
 Before range editing, use `shellboy history list --thread THREAD_ID --excerpt-chars 0 --limit 20` to retrieve node IDs, kind, `selection.ordinal`, and `payload_chars`, then get only necessary bodies. payload_chars counts characters of stored JSON, not tokens; reclaimed content is null. Keep the same excerpt-chars on continuation pages. In `history window`, size can also be null because the source was not loaded (zero excerpt length or more than 1 MiB); a requested excerpt over the source budget is a placeholder.
 
-For a long `rag index`, pass a fixed index command to the shell tool with `background:true`, and retain the work execution ID returned by that tool. Wait with `shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"WORK_EXECUTION_ID"}]' --timeout-ms 30000`, then retrieve the result with `shellboy shell read --execution WORK_EXECUTION_ID --encoding UTF-8 --limit-bytes 65536`. Read the RAG JSON in `result.text` and inspect success/partial failure and failure_count/failures. Do not read a different execution that ran wait or message send. Continue partial/large output using the read cursor. For later per-source state, last scan/content-change times, and failures, use `rag status`; inspect a document with `rag inspect --id ID`. See [RAG](rag.md).
+For a long `rag index`, pass a fixed index command to the shell tool with `background:true`, and retain the work execution ID returned by that tool. If nothing else needs doing, end the Turn and read the result on the `shell_ended` notification. If this Turn needs the result, wait once with `shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"WORK_EXECUTION_ID"}]' --timeout-ms 1200000`, then retrieve the result with `shellboy shell read --execution WORK_EXECUTION_ID --encoding UTF-8 --limit-bytes 65536`. Read the RAG JSON in `result.text` and inspect success/partial failure and failure_count/failures. Do not read a different execution that ran wait or message send. Continue partial/large output using the read cursor. For later per-source state, last scan/content-change times, and failures, use `rag status`; inspect a document with `rag inspect --id ID`. See [RAG](rag.md).
 
 A hybrid search with `ok:true` and `degraded:true` used only keyword search for some scopes. Follow `scope_status` reasons, missing counts, and `next.steps[].command`; inspect dry-run before explicitly running potentially charged indexing. Do not guess that real configuration, authentication, or communication errors merely mean “not ready.”
 

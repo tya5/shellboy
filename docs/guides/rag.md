@@ -143,10 +143,10 @@ Semantic dry-run calls no external API and reports `text_bytes`/`segments` and `
 
 ### Final results from a background indexing shell
 
-A model passes `command: "shellboy rag index --source notes --mode semantic"` with `background:true` to the shell tool and retains the **work execution ID** returned by that tool. If using explicit `--db`/`--config`/`--data-dir`, include those same options in the command.
+A model passes `command: "shellboy rag index --source notes --mode semantic"` with `background:true` to the shell tool and retains the **work execution ID** returned by that tool. If using explicit `--db`/`--config`/`--data-dir`, include those same options in the command. If nothing else needs doing, end the Turn and read the result when the Run receives `shell_ended`. If this Turn needs the result, wait once with a timeout that fits the index, such as 20 minutes:
 
 ```bash
-shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"WORK_EXECUTION_ID"}]' --timeout-ms 30000
+shellboy wait --conditions-json '[{"type":"shell_ended","execution_id":"WORK_EXECUTION_ID"}]' --timeout-ms 1200000
 shellboy shell read --execution WORK_EXECUTION_ID --encoding UTF-8 --limit-bytes 65536
 ```
 
