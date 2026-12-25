@@ -836,8 +836,8 @@ async fn an_agent_usage_limit_parks_and_resumes_once_at_its_reset() {
     preparation_tests::close(control, owner).await;
 }
 
-/// The message and saved fact of each unknown or passed reset are decided in
-/// `delegated::tests::an_unknown_or_passed_agent_reset_is_said_and_saves_no_fact`;
+/// Each unknown or passed reset saves no fact
+/// (`delegated::tests::an_unknown_or_passed_agent_reset_saves_no_usage_limit_fact`);
 /// this is the joint: a reason without the fact parks nothing for `drive`.
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
@@ -857,30 +857,12 @@ async fn a_passed_agent_reset_arms_nothing() {
     .unwrap();
     let parked = saved_run(&control, &snapshot.run).await;
     let reason = timed_recovery(&parked);
-    assert!(
-        reason["message"]
-            .as_str()
-            .unwrap()
-            .contains("is not in the future")
-    );
     assert!(reason["details"].get("usage_limit").is_none());
     drive(&control, move || at + chrono::Duration::days(365))
         .await
         .unwrap();
     assert_eq!(saved_run(&control, &snapshot.run).await, parked);
     preparation_tests::close(control, owner).await;
-}
-
-/// `drive` honours the setting through the saved hint; its owner proof is
-/// `owner_usage_limit_evaluation_respects_opt_out_after_reset`.
-#[test]
-fn an_agent_usage_limit_promises_a_resume_only_with_the_setting_on() {
-    let at = reset_time();
-    let error = agent_limit(Some(at.timestamp()), at - chrono::Duration::hours(1));
-    let reason = crate::control::state::recovery_reason(&error, None);
-    let hint = |auto_retry| crate::control::usage_limit_retry::hint(&reason, auto_retry).unwrap();
-    assert!(hint(false).starts_with("Wait until the reported reset"));
-    assert!(hint(true).starts_with("An eligible wait retries once"));
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

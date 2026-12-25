@@ -190,6 +190,26 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn a_reported_reset_is_ahead_passed_or_unknown() {
+        let now = DateTime::from_timestamp(2_000_000_000, 0).unwrap();
+        let before = DateTime::from_timestamp(now.timestamp() - 1, 0).unwrap();
+        assert_eq!(classify_reported(None, now), Reported::Unknown);
+        assert_eq!(
+            classify_reported(Some(before.timestamp()), now),
+            Reported::Passed(before)
+        );
+        assert_eq!(
+            classify_reported(Some(now.timestamp()), now),
+            Reported::Passed(now)
+        );
+        assert_eq!(classify_reported(Some(0), now), Reported::Unknown);
+        assert_eq!(classify_reported(Some(i64::MAX), now), Reported::Unknown);
+        assert!(matches!(
+            classify_reported(Some(now.timestamp() + 1), now),
+            Reported::Ahead(fact) if fact.resets_at == now.timestamp() + 1
+        ));
+    }
+    #[test]
     fn facts_require_exact_code_and_valid_future_integer_time() {
         let now = DateTime::from_timestamp(1_793_404_800, 0).unwrap();
         let at = now.timestamp() + 3600;
