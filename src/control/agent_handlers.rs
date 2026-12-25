@@ -5705,6 +5705,65 @@ mod tests {
         }).await.unwrap();
     }
 
+    // #759: once shutdown has closed the start gate, the end of the handler that kept a
+    // Run live must not complete it; the drain stops it. Part d) of the test above pins the
+    // other side: an exit before the gate closes completes the Run.
+    #[tokio::test]
+    async fn native_agent_background_that_ends_after_the_start_gate_closed_does_not_complete_the_run()
+     {
+        use shellboy_protocol::agent::{FinishArgs, Outcome};
+        crate::test_watchdog::watchdog("agent background exit after the start gate closed", async {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let invoke = async |command| {
+                let reply = crate::ipc::call(&data, command, None, None).await.unwrap();
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            })).await["thread_id"].as_str().unwrap().to_owned();
+            let slot = Slot::turn("fixture", &thread);
+            let publication = control.waits.keyed.subscribe([wake(&slot)]);
+            let sent = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.clone()), text: "start a background job".into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            })).await;
+            publication.notify.notified().await;
+            let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
+            let grant = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None })).await;
+            assert_eq!(grant["run_id"], sent["run_id"]);
+            let finished = invoke(Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: true,
+            })).await;
+            assert_eq!(finished["kind"], "reported");
+            // The handler ends while its work is pending, after shutdown closed the gate.
+            control.shell.close_start_admission();
+            control.agent_handlers.entries.lock().await[&slot].handle.stop();
+            let ended = invoke(Command::Wait(crate::protocol::WaitArgs {
+                conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: grant["run_id"].as_str().unwrap().into() }],
+                timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
+            })).await;
+            assert_eq!(ended["status"], "satisfied");
+            let run = invoke(Command::RunGet(crate::protocol::RunTarget { run_id: grant["run_id"].as_str().unwrap().into() })).await;
+            assert_eq!(run["state"], "stopped");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
     // #720: the process origin lives with the process and the slot, not the
     // Turn. A retained session's next Turn, in a new Run, acts with it; between
     // Turns it only reads; a process exit or slot retirement revokes it, and
