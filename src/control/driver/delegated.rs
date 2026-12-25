@@ -11,7 +11,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-// Charge only the open step.
+// Charge only what is open: the text and the calls without a saved pair (#757).
 const MAX_HELD_BYTES: usize = 1024 * 1024;
 
 /// Why Core ended a delegated Turn itself, saved with its recovery reason.
@@ -222,16 +222,6 @@ pub(super) fn reported_failure(
     }
 }
 
-#[derive(Default, PartialEq, Eq)]
-enum StepKind {
-    #[default]
-    Empty,
-    Text,
-    Tools {
-        pending: usize,
-    },
-}
-
 enum StepInput {
     Append(Update),
     Finish,
@@ -242,7 +232,6 @@ enum StepAdvance {
         update: Update,
         held: usize,
         close_text: bool,
-        paint_text: bool,
     },
     Finish {
         close_text: bool,
@@ -255,66 +244,55 @@ enum StepRefusal {
     Storage(ApiError),
 }
 
+/// A call without a saved pair. Its result, once it arrived, waits here only
+/// behind open text (#757).
+struct OpenCall {
+    call_id: String,
+    item: Value,
+    approval: Option<PolicyDecision>,
+    result: Option<String>,
+    bytes: usize,
+}
+
+/// What the attempt holds in memory: the open text and the calls without a
+/// saved pair, in arrival order. Only these count toward the bound (#757).
 #[derive(Default)]
 struct Output {
-    kind: StepKind,
-    items: Vec<Value>,
-    tool_results: Vec<adoption::DelegatedToolResult>,
-    tool_approvals: BTreeMap<String, PolicyDecision>,
-    held_bytes: usize,
+    text: Option<Value>,
+    text_bytes: usize,
     text_chars: u64,
+    calls: Vec<OpenCall>,
+    held_bytes: usize,
 }
 impl Output {
-    fn has_tools(&self) -> bool {
-        matches!(self.kind, StepKind::Tools { .. })
+    fn call(&self, call_id: &str) -> Option<&OpenCall> {
+        self.calls.iter().find(|call| call.call_id == call_id)
     }
 
-    fn tools_complete(&self) -> bool {
-        self.kind == (StepKind::Tools { pending: 0 })
-    }
-
-    async fn settle(
-        &mut self,
-        control: &Control,
-        snapshot: &Snapshot,
-        attempt: &str,
-        positioned: bool,
-        attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
-    ) -> Result<bool, ApiError> {
-        let output = std::mem::take(self);
-        adoption::settle_delegated_step(
-            control,
-            snapshot,
-            attempt,
-            adoption::DelegatedStep {
-                items: output.items,
-                results: output.tool_results,
-                approvals: output.tool_approvals,
-                positioned,
-                attachments,
-            },
-        )
-        .await
+    fn waiting_bytes(&self) -> usize {
+        self.calls
+            .iter()
+            .filter(|call| call.result.is_some())
+            .map(|call| call.bytes)
+            .sum()
     }
 
     fn plan(&self, input: StepInput) -> Result<StepAdvance, StepRefusal> {
         let StepInput::Append(update) = input else {
-            return if self.has_tools() {
+            return if self.calls.iter().any(|call| call.result.is_none()) {
                 Err(StepRefusal::Recover(invalid(
-                    "Agent finished with an open tool step",
+                    "Agent finished with an open tool call",
                 )))
             } else {
                 Ok(StepAdvance::Finish {
-                    close_text: self.kind == StepKind::Text,
+                    close_text: self.text.is_some(),
                 })
             };
         };
-        let called = |call_id: &str| self.items.iter().any(|item| item["call_id"] == call_id);
-        let answered = |call_id: &str| {
-            self.tool_results
-                .iter()
-                .any(|result| result.call_id == call_id)
-        };
+        // A call is open until its pair is saved; a result or an approval for
+        // an ID that is not open (unknown, answered or saved) is refused.
+        let unanswered =
+            |call_id: &str| self.call(call_id).is_some_and(|call| call.result.is_none());
         let valid = match &update {
             Update::Session { .. } | Update::Input { .. } => {
                 unreachable!("session observations and mid-turn input bypass output")
@@ -327,13 +305,16 @@ impl Output {
             } => {
                 !call_id.is_empty()
                     && !name.is_empty()
-                    && !called(call_id)
+                    && self.call(call_id).is_none()
                     && serde_json::from_str::<Value>(arguments).is_ok()
             }
             Update::ToolApproval { call_id, .. } => {
-                called(call_id) && !answered(call_id) && !self.tool_approvals.contains_key(call_id)
+                unanswered(call_id)
+                    && self
+                        .call(call_id)
+                        .is_some_and(|call| call.approval.is_none())
             }
-            Update::ToolResult { call_id, .. } => called(call_id) && !answered(call_id),
+            Update::ToolResult { call_id, .. } => unanswered(call_id),
         };
         if !valid {
             return Err(StepRefusal::Invalid(ApiError::new(
@@ -344,9 +325,15 @@ impl Output {
         let held = serde_json::to_vec(&update)
             .expect("serializable agent update")
             .len();
-        let close_text = self.kind == StepKind::Text && matches!(update, Update::ToolCall { .. });
-        let bytes = if close_text { 0 } else { self.held_bytes };
-        if bytes.saturating_add(held) > MAX_HELD_BYTES {
+        // A call closes open text, which saves the text and the pairs waiting
+        // behind it; only their bytes leave memory.
+        let close_text = self.text.is_some() && matches!(update, Update::ToolCall { .. });
+        let released = if close_text {
+            self.text_bytes + self.waiting_bytes()
+        } else {
+            0
+        };
+        if (self.held_bytes - released).saturating_add(held) > MAX_HELD_BYTES {
             return Err(StepRefusal::Recover(stopped(
                 "Agent output exceeded the open step memory limit",
                 AgentStop::OutputLimit {
@@ -354,12 +341,10 @@ impl Output {
                 },
             )));
         }
-        let paint_text = matches!(update, Update::Text { .. }) && !self.has_tools();
         Ok(StepAdvance::Append {
             update,
             held,
             close_text,
-            paint_text,
         })
     }
 
@@ -374,22 +359,22 @@ impl Output {
                 unreachable!("session observations and mid-turn input bypass output")
             }
             Update::Text { delta } => {
-                if self.kind == StepKind::Empty {
-                    self.kind = StepKind::Text;
-                }
                 if let Some(live) = live {
                     live.received(std::time::Instant::now());
                     live.record(self.text_chars, &delta, false);
                 }
                 self.text_chars += delta.chars().count() as u64;
+                self.text_bytes += held;
                 if let Some(Value::String(text)) = self
-                    .items
-                    .last_mut()
+                    .text
+                    .as_mut()
                     .and_then(|item| item.pointer_mut("/content/0/text"))
                 {
                     text.push_str(&delta);
                 } else {
-                    self.items.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":delta}]}));
+                    self.text = Some(
+                        json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":delta}]}),
+                    );
                 }
             }
             Update::ToolCall {
@@ -397,27 +382,60 @@ impl Output {
                 name,
                 arguments,
             } => {
-                if let StepKind::Tools { pending } = &mut self.kind {
-                    *pending += 1;
-                } else {
-                    self.kind = StepKind::Tools { pending: 1 };
-                }
-                self.items.push(json!({"type":"function_call","call_id":call_id,"name":name,"arguments":arguments}));
+                let item = json!({"type":"function_call","call_id":call_id,"name":name,"arguments":arguments});
+                self.calls.push(OpenCall {
+                    call_id,
+                    item,
+                    approval: None,
+                    result: None,
+                    bytes: held,
+                });
             }
             Update::ToolApproval { call_id, decision } => {
-                self.tool_approvals.insert(call_id, decision);
+                let call = self
+                    .calls
+                    .iter_mut()
+                    .find(|call| call.call_id == call_id)
+                    .expect("validated approval names an open call");
+                call.approval = Some(decision);
+                call.bytes += held;
             }
             Update::ToolResult { call_id, output } => {
-                let StepKind::Tools { pending } = &mut self.kind else {
-                    unreachable!("validated call belongs to a tool step");
-                };
-                *pending -= 1;
-                self.tool_results
-                    .push(adoption::DelegatedToolResult { call_id, output });
+                let call = self
+                    .calls
+                    .iter_mut()
+                    .find(|call| call.call_id == call_id)
+                    .expect("validated result names an open call");
+                call.result = Some(output);
+                call.bytes += held;
             }
         }
         self.held_bytes += held;
     }
+
+    /// The open text as its own step; its bytes leave memory.
+    fn take_text(&mut self) -> Option<Value> {
+        let text = self.text.take()?;
+        self.held_bytes -= self.text_bytes;
+        self.text_bytes = 0;
+        self.text_chars = 0;
+        Some(text)
+    }
+
+    /// The first call whose result arrived, as its own step.
+    fn take_pair(&mut self) -> Option<OpenCall> {
+        let index = self.calls.iter().position(|call| call.result.is_some())?;
+        let call = self.calls.remove(index);
+        self.held_bytes -= call.bytes;
+        Some(call)
+    }
+}
+
+enum Closed {
+    /// The attempt no longer owns the Turn.
+    Lost,
+    /// The text step's node, when text was open.
+    Saved { text: Option<String> },
 }
 
 enum TextPosition {
@@ -433,46 +451,100 @@ struct Steps<'a> {
     text_position: TextPosition,
     live: change_clock::LiveTextGuard<'a>,
     attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
+    /// The text Finish closed: the Turn's answer, even when pairs that waited
+    /// behind it are saved after it (#757).
+    answer: Option<String>,
 }
 
 impl Steps<'_> {
-    async fn settle(&mut self, positioned: bool) -> Result<bool, StepRefusal> {
-        let saved = self
-            .output
-            .settle(
-                self.control,
-                self.snapshot,
-                self.attempt,
-                positioned,
-                self.attachments.clone(),
-            )
-            .await
-            .map_err(StepRefusal::Storage)?;
-        if saved {
+    /// Save one step. None: the attempt no longer owns the Turn.
+    async fn settle(
+        &mut self,
+        step: adoption::DelegatedStep,
+    ) -> Result<Option<String>, StepRefusal> {
+        let saved =
+            adoption::settle_delegated_step(self.control, self.snapshot, self.attempt, step)
+                .await
+                .map_err(StepRefusal::Storage)?;
+        if saved.is_some() {
             self.attachments = None;
             self.text_position = TextPosition::NeedsReservation;
         }
         Ok(saved)
     }
 
+    /// Save the open text, then the pairs that waited behind it. A pair never
+    /// takes a painted reply, so the text goes first.
+    async fn close_text(&mut self) -> Result<Closed, StepRefusal> {
+        let mut text_node = None;
+        if let Some(text) = self.output.take_text() {
+            let step = adoption::DelegatedStep {
+                items: vec![text],
+                results: Vec::new(),
+                approvals: BTreeMap::new(),
+                positioned: true,
+                attachments: self.attachments.clone(),
+            };
+            let Some(node) = self.settle(step).await? else {
+                return Ok(Closed::Lost);
+            };
+            text_node = Some(node);
+        }
+        Ok(if self.save_pairs().await? {
+            Closed::Saved { text: text_node }
+        } else {
+            Closed::Lost
+        })
+    }
+
+    /// Save each call whose result arrived as its own step, in arrival order.
+    async fn save_pairs(&mut self) -> Result<bool, StepRefusal> {
+        while let Some(call) = self.output.take_pair() {
+            let result = call.result.expect("a taken pair has its result");
+            let step = adoption::DelegatedStep {
+                items: vec![call.item],
+                results: vec![adoption::DelegatedToolResult {
+                    call_id: call.call_id.clone(),
+                    output: result,
+                }],
+                approvals: call
+                    .approval
+                    .map(|decision| BTreeMap::from([(call.call_id, decision)]))
+                    .unwrap_or_default(),
+                positioned: false,
+                attachments: self.attachments.clone(),
+            };
+            if self.settle(step).await?.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     async fn apply(&mut self, input: StepInput) -> Result<bool, StepRefusal> {
         match self.output.plan(input)? {
             StepAdvance::Finish { close_text } => {
-                if close_text {
-                    self.settle(true).await
-                } else {
-                    Ok(true)
+                if !close_text {
+                    return Ok(true);
+                }
+                match self.close_text().await? {
+                    Closed::Lost => Ok(false),
+                    Closed::Saved { text } => {
+                        self.answer = text;
+                        Ok(true)
+                    }
                 }
             }
             StepAdvance::Append {
                 update,
                 held,
                 close_text,
-                paint_text,
             } => {
-                if close_text && !self.settle(true).await? {
+                if close_text && matches!(self.close_text().await?, Closed::Lost) {
                     return Ok(false);
                 }
+                // Text is live text, also while a call is open (#757).
+                let paint_text = matches!(update, Update::Text { .. });
                 if paint_text && matches!(self.text_position, TextPosition::NeedsReservation) {
                     if !reserve_next_text(self.control, self.snapshot, self.attempt)
                         .await
@@ -486,10 +558,13 @@ impl Steps<'_> {
                         .await;
                     self.text_position = TextPosition::Reserved;
                 }
+                let result = matches!(update, Update::ToolResult { .. });
                 self.output
                     .advance(held, update, paint_text.then_some(&self.live));
-                if self.output.tools_complete() {
-                    self.settle(false).await
+                // A result is saved with its call at once, unless open text is
+                // still streaming: it then waits for that text to close.
+                if result && self.output.text.is_none() {
+                    self.save_pairs().await
                 } else {
                     Ok(true)
                 }
@@ -498,23 +573,17 @@ impl Steps<'_> {
     }
 }
 
-/// Join assigned mid-turn messages to the path at the current step boundary
-/// (#730): open text closes first; an open tool step keeps them until its
-/// results settle, so a call and its result are never split. False: the
-/// attempt no longer owns the Turn.
+/// Join assigned mid-turn messages to the path at once (#730, #757): open text
+/// closes first, with the pairs that waited behind it. An open call does not
+/// hold them; its pair is saved where its result arrives. False: the attempt
+/// no longer owns the Turn.
 async fn join_mid_turn_input(
     steps: &mut Steps<'_>,
     joining: &mut VecDeque<(String, String)>,
 ) -> Result<bool, StepRefusal> {
     while let Some((receipt, node)) = joining.front() {
-        match steps.output.kind {
-            StepKind::Tools { .. } => return Ok(true),
-            StepKind::Text => {
-                if !steps.settle(true).await? {
-                    return Ok(false);
-                }
-            }
-            StepKind::Empty => {}
+        if matches!(steps.close_text().await?, Closed::Lost) {
+            return Ok(false);
         }
         match adoption::admit_mid_turn_input(steps.control, steps.snapshot, receipt, node)
             .await
@@ -874,6 +943,7 @@ pub(super) async fn drive(
                         steps = Some(Steps {
                             control, snapshot, attempt: &attempt,
                             output: Output::default(), text_position: TextPosition::Reserved,
+                            answer: None,
                             live: control.admit_live_stream(&snapshot.thread, &attempt, boundary).await,
                             attachments: Some(prepared.clone()),
                         });
@@ -1040,7 +1110,7 @@ pub(super) async fn drive(
                             operation: operation.clone(),
                             reported_selection: selection.clone(),
                         };
-                        match adoption::finish_delegated_steps(control, snapshot, &attempt, finish, raw, steps.attachments.clone()).await
+                        match adoption::finish_delegated_steps(control, snapshot, &attempt, finish, raw, steps.attachments.clone(), steps.answer.clone()).await
                         {
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
