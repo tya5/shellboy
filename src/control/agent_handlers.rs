@@ -2436,6 +2436,9 @@ mod tests {
                     };
                     let ack = |message_ids: Vec<String>| append(Update::Input { message_ids });
                     let mut answer = true;
+                    // A Finish Core refuses and recovers instead (#757).
+                    let mut finish_refused = false;
+                    let mut failure_reason = None;
                     // The test releases this once the wait below is parked at Core.
                     let parked = |name: &'static str| {
                         let (data, wait) = (
@@ -2642,6 +2645,112 @@ mod tests {
                             refused(append(call("outer")).await.unwrap());
                             answer = false;
                             Outcome::Completed
+                        }
+                        // #757 (c): the lane ends with the outer call still open, an
+                        // inner pair saved and two real results waiting behind painted
+                        // text, in reverse start order; each way out saves the waiting
+                        // pairs in arrival order, then the open call.
+                        "leave: exit with a call open"
+                        | "leave: exit with a failing save"
+                        | "leave: failure with a call open"
+                        | "leave: finish with a call open"
+                        | "leave: generation change at finish"
+                        | "leave: interrupt with a call open"
+                        | "leave: stop with a call open"
+                        | "leave: limit with a call open" => {
+                            for update in [
+                                Update::ToolCall {
+                                    call_id: "outer".into(),
+                                    name: "fixture".into(),
+                                    arguments: "{\"task\":\"read\"}".into(),
+                                },
+                                Update::ToolCall {
+                                    call_id: "inner".into(),
+                                    name: "fixture".into(),
+                                    arguments: "{}".into(),
+                                },
+                                Update::ToolCall {
+                                    call_id: "ahead".into(),
+                                    name: "fixture".into(),
+                                    arguments: "{}".into(),
+                                },
+                                Update::ToolCall {
+                                    call_id: "behind".into(),
+                                    name: "fixture".into(),
+                                    arguments: "{}".into(),
+                                },
+                                Update::ToolResult {
+                                    call_id: "inner".into(),
+                                    output: "inner done".into(),
+                                },
+                                Update::Text {
+                                    delta: "painted while outer runs".into(),
+                                },
+                                Update::ToolResult {
+                                    call_id: "behind".into(),
+                                    output: "behind done".into(),
+                                },
+                                Update::ToolResult {
+                                    call_id: "ahead".into(),
+                                    output: "ahead done".into(),
+                                },
+                            ] {
+                                let applied = append(update).await.unwrap();
+                                assert_eq!(
+                                    applied
+                                        .result
+                                        .unwrap_or_else(|| panic!("{:?}", applied.error))["kind"],
+                                    "accepted"
+                                );
+                            }
+                            answer = false;
+                            finish_refused = true;
+                            match text.as_str() {
+                                "leave: exit with a call open"
+                                | "leave: exit with a failing save" => std::process::exit(0),
+                                "leave: finish with a call open" => Outcome::Completed,
+                                "leave: failure with a call open" => {
+                                    finish_refused = false;
+                                    failure_reason = Some(
+                                        shellboy_protocol::agent::AgentFailureReason::NotSignedIn,
+                                    );
+                                    Outcome::Failed
+                                }
+                                "leave: generation change at finish" => {
+                                    use std::io::{Read, Write};
+                                    let address =
+                                        std::fs::read_to_string(data.join("leave-rendezvous"))
+                                            .unwrap();
+                                    let mut gate = std::net::TcpStream::connect(address).unwrap();
+                                    gate.write_all(b"g").unwrap();
+                                    gate.read_exact(&mut [0]).unwrap();
+                                    Outcome::Completed
+                                }
+                                "leave: limit with a call open" => {
+                                    let over = append(Update::Text {
+                                        delta: "x".repeat(1024 * 1024),
+                                    })
+                                    .await
+                                    .unwrap();
+                                    assert!(over.error.is_some(), "{:?}", over.result);
+                                    Outcome::Completed
+                                }
+                                _ => {
+                                    std::fs::write(
+                                        data.join("leave-ready"),
+                                        grant["turn_id"].as_str().unwrap(),
+                                    )
+                                    .unwrap();
+                                    loop {
+                                        let waited = wait_input().await;
+                                        match waited["kind"].as_str() {
+                                            Some("cancelled") => break Outcome::Cancelled,
+                                            Some("retired") => std::process::exit(0),
+                                            _ => continue,
+                                        }
+                                    }
+                                }
+                            }
                         }
                         // #730 crash row 4: the handler dies after the ack, before the path.
                         "steer then exit after the ack" => {
@@ -2852,7 +2961,7 @@ mod tests {
                         background_pending,
                         reported_selection: None,
                         context: None,
-                        failure_reason: None,
+                        failure_reason,
                         handler: key.clone(),
                         attempt_id,
                         outcome,
@@ -2860,6 +2969,12 @@ mod tests {
                     }))
                     .await
                     .unwrap();
+                    if finish_refused && outcome == Outcome::Completed {
+                        assert!(finished.error.is_some(), "{:?}", finished.result);
+                        // The lane has settled; after a connection change no
+                        // further grant comes to this handler.
+                        std::process::exit(0);
+                    }
                     assert_eq!(
                         finished
                             .result
@@ -3543,6 +3658,190 @@ mod tests {
             control.shutdown().await.unwrap();
             owner.shutdown().await.unwrap();
         }).await.unwrap();
+    }
+
+    /// The painted text and each saved call on the path, in path order; a call
+    /// with its result's status and output.
+    async fn left_calls(owner: &DataOwner, thread: &str) -> Vec<(String, String, String)> {
+        let thread = thread.to_owned();
+        owner.db.call(move |db| {
+            let mut rows = db.prepare("SELECT CASE WHEN n.payload_json LIKE '%painted while outer runs%' THEN 'text' ELSE c.call_id END,COALESCE(r.status,''),COALESCE(json_extract(n.payload_json,'$.item.output'),'') FROM thread_path p JOIN node n ON n.id=p.node_id LEFT JOIN tool_result r ON r.node_id=n.id LEFT JOIN tool_call c ON c.group_id=r.group_id AND c.call_id=r.call_id WHERE p.thread_id=?1 AND (r.node_id IS NOT NULL OR n.payload_json LIKE '%painted while outer runs%') ORDER BY p.ordinal")?;
+            Ok(rows.query_map([&thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?)
+        }).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn every_way_out_of_a_lane_saves_its_open_call() {
+        crate::test_watchdog::watchdog("open calls saved at every end", async {
+            for scenario in [
+                "leave: exit with a call open",
+                "leave: finish with a call open",
+                "leave: limit with a call open",
+                "leave: interrupt with a call open",
+                "leave: stop with a call open",
+                "leave: generation change at finish",
+                "leave: failure with a call open",
+                "leave: exit with a failing save",
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (owner, control, server, dispatch, data, thread) =
+                    grant_settle_owner(root.path()).await;
+                let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .await
+                    .unwrap();
+                std::fs::write(
+                    data.join("leave-rendezvous"),
+                    listener.local_addr().unwrap().to_string(),
+                )
+                .unwrap();
+                if scenario == "leave: exit with a failing save" {
+                    // The exit transaction fails at its interrupted row.
+                    owner.db.call(|db| Ok(db.execute_batch("CREATE TRIGGER exit_save_fails BEFORE INSERT ON tool_result WHEN NEW.status='interrupted' BEGIN SELECT RAISE(ABORT,'exit save fails'); END")?)).await.unwrap();
+                }
+                let events = |change_cursor| {
+                    Command::EventsWait(crate::protocol::EventsWaitArgs {
+                        execution_thread_id: None,
+                        change_cursor,
+                        thread_ids: vec![thread.clone()],
+                        timeout_ms: 0,
+                        include_text: true,
+                        include_reasoning_activity: false,
+                        include_output: false,
+                        history_thread_ids: Vec::new(),
+                        outputs_thread_ids: Vec::new(),
+                        history_display: false,
+                        named_request_recipient: None,
+                        named_request_fence: None,
+                    })
+                };
+                let baseline = crate::ipc::call(&data, events(None), None, None).await.unwrap();
+                let baseline = baseline.result.unwrap()["change_cursor"].as_str().unwrap().to_owned();
+                let sent = grant_settle_send(&data, &thread, scenario).await;
+                let run = sent["run_id"].as_str().unwrap().to_owned();
+                if scenario == "leave: generation change at finish" {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let (mut gate, _) = listener.accept().await.unwrap();
+                    assert_eq!(gate.read_u8().await.unwrap(), b'g');
+                    // A new definition of the running connection, adopted before Finish.
+                    let config = root.path().join("config.toml");
+                    let changed = std::fs::read_to_string(&config).unwrap().replace(
+                        "grant_settle_child\"]",
+                        "grant_settle_child\",\"--nocapture\"]",
+                    );
+                    std::fs::write(&config, changed).unwrap();
+                    let get = crate::ipc::call(
+                        &data,
+                        Command::ConfigGet(crate::protocol::ConfigGetArgs {}),
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    let hash = get.result.unwrap()["file"]["content_hash"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned();
+                    let adopted = crate::ipc::call(
+                        &data,
+                        Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs {
+                            expected_hash: hash,
+                        }),
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert!(adopted.ok, "{:?}", adopted.error);
+                    gate.write_all(b"x").await.unwrap();
+                }
+                if let "leave: interrupt with a call open" | "leave: stop with a call open" = scenario {
+                    let turn = crate::test_watchdog::wait_for_condition(
+                        "the lane holds its open call",
+                        async || std::fs::read_to_string(data.join("leave-ready")).ok(),
+                    )
+                    .await
+                    .unwrap();
+                    let command = if scenario == "leave: stop with a call open" {
+                        Command::RunStop(crate::protocol::RunStopTarget::exact(run.clone()))
+                    } else {
+                        Command::TurnInterrupt(crate::protocol::TurnTarget { turn_id: turn })
+                    };
+                    let stopped = crate::ipc::call(&data, command, None, None).await.unwrap();
+                    assert!(stopped.ok, "{:?}", stopped.error);
+                }
+                let end = grant_settle_run_end(&data, &run).await;
+                // Text, pairs, settlement: the inner pair saved before the text keeps
+                // its place; the painted text comes next; then the pair that waited
+                // behind it with its real result, then the open call with Core's
+                // typed result.
+                let typed =
+                    json!({"status":"interrupted","result_uncertain":true,"output_complete":false})
+                        .to_string();
+                let saved = |call: &str, status: &str, output: &str| {
+                    (call.to_owned(), status.to_owned(), output.to_owned())
+                };
+                let mut expected = vec![
+                    saved("inner", "completed", "inner done"),
+                    saved("text", "", ""),
+                    saved("behind", "completed", "behind done"),
+                    saved("ahead", "completed", "ahead done"),
+                    saved("outer", "interrupted", &typed),
+                ];
+                if scenario == "leave: exit with a failing save" {
+                    // Nothing of the failed exit transaction shows; the text is kept
+                    // by the settlement, which still runs.
+                    expected.truncate(2);
+                }
+                assert_eq!(left_calls(&owner, &thread).await, expected, "{scenario}: {end}");
+                // Each reply ends once; the reason the agent reported is told once,
+                // by the settlement, last.
+                let page = crate::ipc::call(&data, events(Some(baseline)), None, None).await.unwrap();
+                let page = page.result.unwrap();
+                let ends = page["attempt_ends"].as_array().unwrap();
+                let painted = {
+                    let thread = thread.clone();
+                    owner.db.call(move |db| Ok(db.query_row("SELECT n.id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.payload_json LIKE '%painted while outer runs%'", [thread], |r| r.get::<_, String>(0))?)).await.unwrap()
+                };
+                let replies = ends.iter().filter_map(|end| end["reply_id"].as_str()).collect::<Vec<_>>();
+                assert_eq!(replies.iter().filter(|reply| **reply == painted).count(), 1, "{scenario}: {ends:?}");
+                assert_eq!(replies.iter().collect::<std::collections::BTreeSet<_>>().len(), replies.len(), "{scenario}: {ends:?}");
+                let told = ends.iter().filter(|end| end.get("agent_failure_reason").is_some()).collect::<Vec<_>>();
+                if scenario == "leave: failure with a call open" {
+                    assert_eq!(told.len(), 1, "{ends:?}");
+                    assert_eq!(told[0]["agent_failure_reason"], "not_signed_in", "{ends:?}");
+                    assert_eq!(told[0], ends.last().unwrap(), "{ends:?}");
+                } else {
+                    assert!(told.is_empty(), "{scenario}: {ends:?}");
+                }
+                if let "leave: generation change at finish"
+                | "leave: failure with a call open"
+                | "leave: exit with a failing save" = scenario
+                {
+                    // The obsolete completion is not accepted; the attempt settles,
+                    // and no second grant is given.
+                    assert_eq!(end["status"], "recovery_wait", "{end}");
+                    let turn = sent["turn_id"].as_str().unwrap().to_owned();
+                    let attempts: i64 = owner
+                        .db
+                        .call(move |db| {
+                            Ok(db.query_row(
+                                "SELECT count(*) FROM model_attempt WHERE turn_id=?1",
+                                [turn],
+                                |r| r.get(0),
+                            )?)
+                        })
+                        .await
+                        .unwrap();
+                    assert_eq!(attempts, 1);
+                }
+                server.shutdown().await.unwrap();
+                dispatch.await.unwrap();
+                control.shutdown().await.unwrap();
+                owner.shutdown().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test]

@@ -10,6 +10,9 @@ pub(super) struct DelegatedFinish {
 pub(super) struct DelegatedToolResult {
     pub(super) call_id: String,
     pub(super) output: String,
+    /// `completed`, or `interrupted` for Core's typed result of a call that
+    /// was still open when its lane ended (#757).
+    pub(super) status: &'static str,
 }
 
 // The display projection never owns the canonical provider items. Its ordinals
@@ -221,8 +224,8 @@ fn save_delegated_tools(
         }
         appends.append(&node, "tool_result", &payload)?;
         tx.execute(
-            "INSERT INTO tool_result(group_id,call_id,node_id,status) VALUES(?1,?2,?3,'completed')",
-            params![group, call, node],
+            "INSERT INTO tool_result(group_id,call_id,node_id,status) VALUES(?1,?2,?3,?4)",
+            params![group, call, node, result.status],
         )?;
         index
             .authorize_new_tx(tx, &[node])
@@ -232,6 +235,112 @@ fn save_delegated_tools(
         return Err(mismatch().into());
     }
     Ok(())
+}
+
+/// Append one delegated step and, for a call, its result in the caller's
+/// transaction. The first saved step acknowledges the attachments and applies
+/// the input, as native first adoption does; true when it applied input.
+fn append_step_tx(
+    index: &crate::index::IndexService,
+    attempt: &str,
+    node: &str,
+    group: Option<&str>,
+    step: &DelegatedStep,
+    appends: &mut AdoptionAppends<'_, '_>,
+) -> Result<bool, crate::storage::StorageError> {
+    let (tx, current) = (appends.tx, appends.current);
+    if let Some(prepared) = &step.attachments {
+        crate::attachments::acknowledge_delegated_step_tx(tx, prepared, attempt)
+            .map_err(crate::storage::StorageError::from)?;
+        for notice in &prepared.sent_suffix {
+            appends.append(&id(), "event", notice)?;
+        }
+    }
+    appends.append(
+        node,
+        "assistant_response",
+        &json!({
+            "output": step.items, "reasoning_epoch": current.epoch, "group_id": group,
+            "delegated_step": true,
+        }),
+    )?;
+    tx.execute(
+        "UPDATE node SET cwd=?2 WHERE id=?1",
+        params![node, current.cwd.to_string_lossy()],
+    )?;
+    let start: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(ordinal)+1,0) FROM output_item WHERE attempt_id=?1",
+        [attempt],
+        |row| row.get(0),
+    )?;
+    for (ordinal, item) in (start..).zip(&step.items) {
+        tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES(?1,?2,?3,'completed',?4,?5)",
+            params![attempt,ordinal,item["type"].as_str(),item.to_string(),node])?;
+    }
+    if let Some(group) = group {
+        save_delegated_tools(index, attempt, group, node, step, appends)?;
+    }
+    index
+        .authorize_new_tx(tx, &[node.to_owned()])
+        .map_err(crate::storage::StorageError::from)?;
+    let mut applied = false;
+    for receipt in &current.receipts {
+        applied |= tx.execute(
+            "UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",
+            params![receipt, now()],
+        )? != 0;
+    }
+    Ok(applied)
+}
+
+/// What a lane still holds when it ends (#757): each call with its result, or
+/// with Core's typed result when none arrived, in one transaction of its own
+/// before the settlement. Painted text that no step saved goes first, kept as
+/// commentary and its reply ended as the interrupt and Stop fences do, so a
+/// pair never takes a painted reply and the text keeps its place before the
+/// pairs. The attempt's failure reason is told once, by the settlement. It
+/// needs only the attempt to be in flight: a fence may already have raised
+/// the Turn's generation. False: the attempt was no longer in flight.
+pub(super) async fn save_left_calls(
+    control: &Control,
+    current: &Snapshot,
+    attempt: &str,
+    steps: Vec<DelegatedStep>,
+) -> Result<bool, ApiError> {
+    let current = current.clone();
+    let thread = current.thread.clone();
+    let attempt = attempt.to_owned();
+    let index = control.index.clone();
+    let clock = control.change_clock.clone();
+    let wakes = control.waits.keyed.clone();
+    let saved = control.store.database.call(move |db| {
+        let tx = db.transaction()?;
+        let inflight: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE id=?1 AND turn_id=?2 AND generation=?3 AND state='inflight')", params![attempt, current.turn, current.generation], |row| row.get(0))?;
+        if !inflight { return Ok(false); }
+        let kept: Vec<_> = clock.keep_commentary(&tx, &current.thread, Some(&attempt), Some(&current.run), Some(&current.turn))?.into_iter().collect();
+        let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
+        let (mut last, mut applied) = (String::new(), false);
+        for step in &steps {
+            let node = id();
+            let group = id();
+            applied |= append_step_tx(&index, &attempt, &node, Some(group.as_str()), step, &mut appends)?;
+            last = node;
+        }
+        let append = appends.single();
+        tx.commit()?;
+        // A rollback drops the kept reply unpublished, which releases its seal.
+        if !kept.is_empty() {
+            clock.publish_terminal(db, [current.thread.as_str()], None, None, vec![], None, &kept, None, None, &[]);
+        }
+        super::publish_saved_tail(&clock, db, &current.thread, &last, append, None, false);
+        if applied { wakes.publish([crate::control::wait::wakes::Key::CallerInput(current.thread.clone())]); }
+        Ok(true)
+    }).await.map_err(storage_error)?;
+    if saved {
+        control.index.wake();
+        control.notify_thread_changed(&thread, false);
+    }
+    Ok(saved)
 }
 
 /// The driver passes only a closed text block or one call with its result
@@ -257,56 +366,78 @@ pub(super) async fn settle_delegated_step(
     let index = control.index.clone();
     let clock = control.change_clock.clone();
     let wakes = control.waits.keyed.clone();
-    let saved = control.store.database.call(move |db| {
-        let tx = db.transaction()?;
-        let admitted: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM model_attempt a JOIN turn t ON t.id=a.turn_id
+    let saved = control
+        .store
+        .database
+        .call(move |db| {
+            let tx = db.transaction()?;
+            let admitted: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM model_attempt a JOIN turn t ON t.id=a.turn_id
              JOIN run r ON r.id=t.run_id WHERE a.id=?1 AND a.turn_id=?2 AND a.generation=?3
              AND a.state='inflight' AND t.state='running' AND t.generation=a.generation
              AND t.interrupt_requested_at IS NULL AND r.state='live')",
-            params![attempt, current.turn, current.generation], |row| row.get(0),
-        )?;
-        if !admitted { return Ok(None); }
-        // A text step needs its open reply. A tool step adopts an open reply
-        // as its row, like a native tool-only response, so the reservation never
-        // outlives the path it was positioned on (#670). A ToolCall closes
-        // painted text first, so a reply sealed here holds none.
-        let settlement = clock.seal_reply(&current.thread, Some(&attempt), Some(&current.run), Some(&current.turn));
-        if step.positioned && settlement.is_none() { return Ok(None); }
-        let node = settlement.as_ref().map_or_else(id, |settlement| settlement.node.clone());
-        let group = (!step.results.is_empty()).then(id);
-        let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
-        if let Some(prepared) = &step.attachments {
-            crate::attachments::acknowledge_delegated_step_tx(&tx, prepared, &attempt)
-                .map_err(crate::storage::StorageError::from)?;
-            for notice in &prepared.sent_suffix { appends.append(&id(), "event", notice)?; }
-        }
-        appends.append(&node, "assistant_response", &json!({
-            "output": step.items, "reasoning_epoch": current.epoch, "group_id": group,
-            "delegated_step": true,
-        }))?;
-        tx.execute("UPDATE node SET cwd=?2 WHERE id=?1", params![node,current.cwd.to_string_lossy()])?;
-        let start: i64 = tx.query_row("SELECT COALESCE(MAX(ordinal)+1,0) FROM output_item WHERE attempt_id=?1", [&attempt], |row| row.get(0))?;
-        for (ordinal, item) in (start..).zip(&step.items) {
-            tx.execute("INSERT INTO output_item(attempt_id,ordinal,item_type,status,payload_json,node_id) VALUES(?1,?2,?3,'completed',?4,?5)",
-                params![attempt,ordinal,item["type"].as_str(),item.to_string(),node])?;
-        }
-        if let Some(group) = group {
-            save_delegated_tools(&index, &attempt, &group, &node, &step, &mut appends)?;
-        }
-        index.authorize_new_tx(&tx, std::slice::from_ref(&node)).map_err(crate::storage::StorageError::from)?;
-        // The first saved step applies the input, as native first adoption does.
-        let mut applied = false;
-        for receipt in &current.receipts { applied |= tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",params![receipt,now()])? != 0; }
-        let append = appends.single();
-        tx.commit()?;
-        super::publish_saved_tail(&clock, db, &current.thread, &node, append,
-            settlement.as_ref().map(|_| crate::control::change_clock::SavedReplyEnd {
-                attempt: &attempt, outcome: shellboy_protocol::event_reply::EventAttemptOutcome::Adopted, output_limit: None,
-            }), false);
-        if applied { wakes.publish([crate::control::wait::wakes::Key::CallerInput(current.thread.clone())]); }
-        Ok(Some(node))
-    }).await.map_err(storage_error)?;
+                params![attempt, current.turn, current.generation],
+                |row| row.get(0),
+            )?;
+            if !admitted {
+                return Ok(None);
+            }
+            // A text step needs its open reply. A tool step adopts an open reply
+            // as its row, like a native tool-only response, so the reservation never
+            // outlives the path it was positioned on (#670). A ToolCall closes
+            // painted text first, so a reply sealed here holds none.
+            let settlement = clock.seal_reply(
+                &current.thread,
+                Some(&attempt),
+                Some(&current.run),
+                Some(&current.turn),
+            );
+            if step.positioned && settlement.is_none() {
+                return Ok(None);
+            }
+            let node = settlement
+                .as_ref()
+                .map_or_else(id, |settlement| settlement.node.clone());
+            let group = (!step.results.is_empty()).then(id);
+            let mut appends = AdoptionAppends {
+                tx: &tx,
+                current: &current,
+                cut: AppendCut::default(),
+            };
+            let applied = append_step_tx(
+                &index,
+                &attempt,
+                &node,
+                group.as_deref(),
+                &step,
+                &mut appends,
+            )?;
+            let append = appends.single();
+            tx.commit()?;
+            super::publish_saved_tail(
+                &clock,
+                db,
+                &current.thread,
+                &node,
+                append,
+                settlement
+                    .as_ref()
+                    .map(|_| crate::control::change_clock::SavedReplyEnd {
+                        attempt: &attempt,
+                        outcome: shellboy_protocol::event_reply::EventAttemptOutcome::Adopted,
+                        output_limit: None,
+                    }),
+                false,
+            );
+            if applied {
+                wakes.publish([crate::control::wait::wakes::Key::CallerInput(
+                    current.thread.clone(),
+                )]);
+            }
+            Ok(Some(node))
+        })
+        .await
+        .map_err(storage_error)?;
     if saved.is_some() {
         control.index.wake();
         control.notify_thread_changed(&thread, false);

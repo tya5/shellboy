@@ -235,6 +235,9 @@ enum StepAdvance {
     },
     Finish {
         close_text: bool,
+        /// A call is still open: after its text is saved the attempt
+        /// recovers (#730), and the exit save writes the call (#757).
+        open_call: bool,
     },
 }
 
@@ -254,8 +257,41 @@ struct OpenCall {
     bytes: usize,
 }
 
+impl OpenCall {
+    /// The call as its own step: with its result, or, when none arrived, with
+    /// Core's typed result, as a native interrupted call has.
+    fn step(
+        &self,
+        attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
+    ) -> adoption::DelegatedStep {
+        let (status, output) = match &self.result {
+            Some(output) => ("completed", output.clone()),
+            None => (
+                "interrupted",
+                json!({"status":"interrupted","result_uncertain":true,"output_complete":false})
+                    .to_string(),
+            ),
+        };
+        adoption::DelegatedStep {
+            items: vec![self.item.clone()],
+            results: vec![adoption::DelegatedToolResult {
+                call_id: self.call_id.clone(),
+                output,
+                status,
+            }],
+            approvals: self
+                .approval
+                .map(|decision| BTreeMap::from([(self.call_id.clone(), decision)]))
+                .unwrap_or_default(),
+            positioned: false,
+            attachments,
+        }
+    }
+}
+
 /// What the attempt holds in memory: the open text and the calls without a
-/// saved pair, in arrival order. Only these count toward the bound (#757).
+/// saved pair: open calls in call order, then calls with a result in the order
+/// their results arrived. Only these count toward the bound (#757).
 #[derive(Default)]
 struct Output {
     text: Option<Value>,
@@ -279,15 +315,10 @@ impl Output {
 
     fn plan(&self, input: StepInput) -> Result<StepAdvance, StepRefusal> {
         let StepInput::Append(update) = input else {
-            return if self.calls.iter().any(|call| call.result.is_none()) {
-                Err(StepRefusal::Recover(invalid(
-                    "Agent finished with an open tool call",
-                )))
-            } else {
-                Ok(StepAdvance::Finish {
-                    close_text: self.text.is_some(),
-                })
-            };
+            return Ok(StepAdvance::Finish {
+                close_text: self.text.is_some(),
+                open_call: self.calls.iter().any(|call| call.result.is_none()),
+            });
         };
         // A call is open until its pair is saved; a result or an approval for
         // an ID that is not open (unknown, answered or saved) is refused.
@@ -401,13 +432,17 @@ impl Output {
                 call.bytes += held;
             }
             Update::ToolResult { call_id, output } => {
-                let call = self
+                // The call moves behind the others, so pairs that wait behind
+                // text are saved in the order their results arrived (#757).
+                let index = self
                     .calls
-                    .iter_mut()
-                    .find(|call| call.call_id == call_id)
+                    .iter()
+                    .position(|call| call.call_id == call_id)
                     .expect("validated result names an open call");
+                let mut call = self.calls.remove(index);
                 call.result = Some(output);
                 call.bytes += held;
+                self.calls.push(call);
             }
         }
         self.held_bytes += held;
@@ -422,12 +457,17 @@ impl Output {
         Some(text)
     }
 
-    /// The first call whose result arrived, as its own step.
-    fn take_pair(&mut self) -> Option<OpenCall> {
-        let index = self.calls.iter().position(|call| call.result.is_some())?;
-        let call = self.calls.remove(index);
-        self.held_bytes -= call.bytes;
-        Some(call)
+    /// The first call whose result arrived. It stays held until its save
+    /// commits, so an exit still sees its real result.
+    fn first_pair(&self) -> Option<&OpenCall> {
+        self.calls.iter().find(|call| call.result.is_some())
+    }
+
+    /// The pair's save committed; it leaves memory.
+    fn saved_pair(&mut self, call_id: &str) {
+        if let Some(index) = self.calls.iter().position(|call| call.call_id == call_id) {
+            self.held_bytes -= self.calls.remove(index).bytes;
+        }
     }
 }
 
@@ -473,67 +513,100 @@ impl Steps<'_> {
         Ok(saved)
     }
 
+    /// Save the open text as its own step.
+    async fn save_text(&mut self) -> Result<Closed, StepRefusal> {
+        let Some(text) = self.output.take_text() else {
+            return Ok(Closed::Saved { text: None });
+        };
+        let step = adoption::DelegatedStep {
+            items: vec![text],
+            results: Vec::new(),
+            approvals: BTreeMap::new(),
+            positioned: true,
+            attachments: self.attachments.clone(),
+        };
+        Ok(match self.settle(step).await? {
+            Some(node) => Closed::Saved { text: Some(node) },
+            None => Closed::Lost,
+        })
+    }
+
     /// Save the open text, then the pairs that waited behind it. A pair never
     /// takes a painted reply, so the text goes first.
     async fn close_text(&mut self) -> Result<Closed, StepRefusal> {
-        let mut text_node = None;
-        if let Some(text) = self.output.take_text() {
-            let step = adoption::DelegatedStep {
-                items: vec![text],
-                results: Vec::new(),
-                approvals: BTreeMap::new(),
-                positioned: true,
-                attachments: self.attachments.clone(),
-            };
-            let Some(node) = self.settle(step).await? else {
-                return Ok(Closed::Lost);
-            };
-            text_node = Some(node);
+        let closed = self.save_text().await?;
+        if matches!(closed, Closed::Saved { .. }) && !self.save_pairs().await? {
+            return Ok(Closed::Lost);
         }
-        Ok(if self.save_pairs().await? {
-            Closed::Saved { text: text_node }
-        } else {
-            Closed::Lost
-        })
+        Ok(closed)
     }
 
     /// Save each call whose result arrived as its own step, in arrival order.
     async fn save_pairs(&mut self) -> Result<bool, StepRefusal> {
-        while let Some(call) = self.output.take_pair() {
-            let result = call.result.expect("a taken pair has its result");
-            let step = adoption::DelegatedStep {
-                items: vec![call.item],
-                results: vec![adoption::DelegatedToolResult {
-                    call_id: call.call_id.clone(),
-                    output: result,
-                }],
-                approvals: call
-                    .approval
-                    .map(|decision| BTreeMap::from([(call.call_id, decision)]))
-                    .unwrap_or_default(),
-                positioned: false,
-                attachments: self.attachments.clone(),
-            };
+        while let Some(call) = self.output.first_pair() {
+            let (step, call_id) = (call.step(self.attachments.clone()), call.call_id.clone());
             if self.settle(step).await?.is_none() {
                 return Ok(false);
             }
+            self.output.saved_pair(&call_id);
         }
         Ok(true)
     }
 
+    /// Before the lane settles, save what it still holds (#757), in one
+    /// transaction: painted text no step saved, kept as commentary with its
+    /// reply ended as the fences do, then each pair with its real result, then
+    /// each open call with Core's typed result. The settlement tells the
+    /// attempt's reason. If the save fails the settlement runs without it.
+    async fn leave(&mut self) {
+        let (waiting, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.output.calls)
+            .into_iter()
+            .partition(|call| call.result.is_some());
+        self.output.held_bytes = self.output.text_bytes;
+        if waiting.is_empty() && open.is_empty() {
+            return;
+        }
+        let attachments = self.attachments.clone();
+        let steps = waiting
+            .iter()
+            .chain(&open)
+            .enumerate()
+            .map(|(index, call)| {
+                call.step(if index == 0 {
+                    attachments.clone()
+                } else {
+                    None
+                })
+            })
+            .collect();
+        // The settlement that follows is the guarantee; this save adds facts.
+        if let Ok(true) =
+            adoption::save_left_calls(self.control, self.snapshot, self.attempt, steps).await
+        {
+            self.attachments = None;
+        }
+    }
+
     async fn apply(&mut self, input: StepInput) -> Result<bool, StepRefusal> {
         match self.output.plan(input)? {
-            StepAdvance::Finish { close_text } => {
-                if !close_text {
-                    return Ok(true);
-                }
-                match self.close_text().await? {
-                    Closed::Lost => Ok(false),
-                    Closed::Saved { text } => {
-                        self.answer = text;
-                        Ok(true)
+            StepAdvance::Finish {
+                close_text,
+                open_call,
+            } => {
+                // The text Finish closes is a step, saved before any pair;
+                // results that waited behind it go in the exit save.
+                if close_text {
+                    match self.save_text().await? {
+                        Closed::Lost => return Ok(false),
+                        Closed::Saved { text } => self.answer = text,
                     }
                 }
+                if open_call {
+                    return Err(StepRefusal::Recover(invalid(
+                        "Agent finished with an open tool call",
+                    )));
+                }
+                Ok(true)
             }
             StepAdvance::Append {
                 update,
@@ -643,6 +716,14 @@ async fn reserve_next_text(
         super::publish_attempt_change(control, &thread);
     }
     Ok(reserved)
+}
+
+/// How an admitted lane settles, deferred until it has saved what it holds.
+type Settle<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ApiError>> + Send + 'a>>;
+
+fn settle_now<'a>(result: Result<(), ApiError>) -> Settle<'a> {
+    Box::pin(std::future::ready(result))
 }
 
 #[derive(serde::Serialize)]
@@ -871,11 +952,13 @@ pub(super) async fn drive(
         // waiting for a step boundary to reach the path.
         let mut mid_turn: Vec<String> = Vec::new();
         let mut joining: VecDeque<(String, String)> = VecDeque::new();
-        loop {
+        // Every way out of an admitted lane breaks with its settlement, so the
+        // lane saves what it holds first, in this one place (#757).
+        let settle: Settle<'_> = loop {
             let (request, reply) = tokio::select! { biased;
                 _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
                     if interrupted || cancel.is_cancelled() {
-                        return if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await };
+                        break Box::pin(async move { if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await } });
                     }
                     let status = completion.borrow().clone();
                     let tail = super::super::handler_stderr::finished(&mut stderr).await.filter(|tail| !tail.text.is_empty());
@@ -885,15 +968,21 @@ pub(super) async fn drive(
                         stderr_truncated: tail.as_ref().is_some_and(|tail| tail.truncated),
                         stderr_tail: tail.map(|tail| tail.text),
                     });
-                    return recover(control, snapshot, error, steps.is_some().then(|| attempt.clone())).await;
+                    let admitted = steps.is_some().then(|| attempt.clone());
+                    break Box::pin(recover(control, snapshot, error, admitted));
                 },
                 _ = cancel.cancelled(), if !interrupted => {
-                    if steps.is_none() { return Ok(()); }
+                    if steps.is_none() { break settle_now(Ok(())); }
                     interrupted = true;
                     control.waits.keyed.publish([super::super::agent_handlers::wake(&slot)]);
                     continue;
                 },
-                request = receive.recv() => request.ok_or_else(|| invalid("Agent Turn lane retired"))?,
+                request = receive.recv() => match request {
+                    Some(request) => request,
+                    // An admitted attempt still settles (#757).
+                    None if steps.is_some() => break Box::pin(recover(control, snapshot, invalid("Agent Turn lane retired"), Some(attempt.clone()))),
+                    None => break settle_now(Err(invalid("Agent Turn lane retired"))),
+                },
             };
             let result = match request {
                 TurnCall::Grant(pull) => {
@@ -978,7 +1067,7 @@ pub(super) async fn drive(
                                                 Ok(json!({"kind":"accepted"}))
                                             }
                                             Ok(false) => Ok(cancellation()),
-                                            Err(error) => { let _ = reply.send(Err(error.clone())); return Err(error); }
+                                            Err(error) => { let _ = reply.send(Err(error.clone())); break settle_now(Err(error)); }
                                         }
                                     }
                                 }
@@ -1006,16 +1095,16 @@ pub(super) async fn drive(
                                     joining.extend(assigned);
                                     match join_mid_turn_input(steps, &mut joining).await {
                                         Ok(true) => Ok(json!({"kind":"accepted"})),
-                                        Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                                        Ok(false) => { let _ = reply.send(Ok(cancellation())); break settle_now(Ok(())); }
                                         Err(StepRefusal::Invalid(error)) => Err(error),
                                         Err(StepRefusal::Recover(error)) => {
                                             let _ = reply.send(Err(error.clone()));
-                                            return recover(control, snapshot, error, Some(attempt.clone())).await;
+                                            break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
                                         }
-                                        Err(StepRefusal::Storage(error)) => return Err(error),
+                                        Err(StepRefusal::Storage(error)) => break settle_now(Err(error)),
                                     }
                                 }
-                                Ok(None) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                                Ok(None) => { let _ = reply.send(Ok(cancellation())); break settle_now(Ok(())); }
                                 Err(error) => Err(error),
                             }
                         }
@@ -1033,13 +1122,13 @@ pub(super) async fn drive(
                         };
                         match applied {
                             Ok(true) => Ok(json!({"kind":"accepted"})),
-                            Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                            Ok(false) => { let _ = reply.send(Ok(cancellation())); break settle_now(Ok(())); }
                             Err(StepRefusal::Invalid(error)) => Err(error),
                             Err(StepRefusal::Recover(error)) => {
                                 let _ = reply.send(Err(error.clone()));
-                                return recover(control, snapshot, error, Some(attempt.clone())).await;
+                                break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
                             }
-                            Err(StepRefusal::Storage(error)) => return Err(error),
+                            Err(StepRefusal::Storage(error)) => break settle_now(Err(error)),
                         }
                     } else {
                         Err(conflict("Agent Turn is not admitted"))
@@ -1050,58 +1139,73 @@ pub(super) async fn drive(
                         let _ = reply.send(Err(conflict("Agent Turn is not admitted")));
                         continue;
                     };
-                    if let (Some(context), Some(id)) = (context, &session_id) {
-                        adoption::save_agent_context(control, snapshot, connection, &generation.definition, id, context).await?;
+                    if let (Some(context), Some(id)) = (context, &session_id)
+                        && let Err(error) = adoption::save_agent_context(control, snapshot, connection, &generation.definition, id, context).await
+                    {
+                        break settle_now(Err(error));
                     }
                     if cancel.is_cancelled() {
                         if outcome != Outcome::Cancelled {
                             Ok(cancellation())
                         } else {
-                            let report = || state::CancelledAgentAttempt {
-                                attempt: attempt.clone(), turn: snapshot.turn.clone(),
-                                generation: snapshot.generation, usage: usage.map(Into::into), reported_selection: selection.clone(),
-                            };
-                            match super::super::turn_interrupt::acknowledge_with_report(control, &snapshot.thread, &snapshot.run, Some(report())).await? {
-                                super::super::turn_interrupt::CancellationSettlement::Interrupted => (),
-                                super::super::turn_interrupt::CancellationSettlement::RunStopping => {
-                                    try_drain_and_stop(control, &snapshot.run, Some(&snapshot.thread), Some(report())).await.map_err(storage_error)?;
+                            let (attempt, terminal) = (attempt.clone(), terminal.clone());
+                            break Box::pin(async move {
+                                let cancelled = json!({"kind":"cancelled","attempt_id":attempt});
+                                let report = || state::CancelledAgentAttempt {
+                                    attempt: attempt.clone(), turn: snapshot.turn.clone(),
+                                    generation: snapshot.generation, usage: usage.map(Into::into), reported_selection: selection.clone(),
+                                };
+                                match super::super::turn_interrupt::acknowledge_with_report(control, &snapshot.thread, &snapshot.run, Some(report())).await? {
+                                    super::super::turn_interrupt::CancellationSettlement::Interrupted => (),
+                                    super::super::turn_interrupt::CancellationSettlement::RunStopping => {
+                                        try_drain_and_stop(control, &snapshot.run, Some(&snapshot.thread), Some(report())).await.map_err(storage_error)?;
+                                    }
+                                    super::super::turn_interrupt::CancellationSettlement::NotOwned => {
+                                        return Err(conflict("No ordinary cancellation owns this attempt"));
+                                    }
                                 }
-                                super::super::turn_interrupt::CancellationSettlement::NotOwned => {
-                                    return Err(conflict("No ordinary cancellation owns this attempt"));
-                                }
-                            }
-                            let _ = terminal.set(Arc::new(Terminal {
-                                finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
-                                result: cancellation(),
-                            }));
-                            let _ = reply.send(Ok(cancellation()));
-                            return Ok(());
+                                let _ = terminal.set(Arc::new(Terminal {
+                                    finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
+                                    result: cancelled.clone(),
+                                }));
+                                let _ = reply.send(Ok(cancelled));
+                                Ok(())
+                            });
                         }
                     } else if outcome != Outcome::Completed {
-                        let error = reported_failure(reason.clone(), chrono::Utc::now());
-                        recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason: reason.clone(), reported_selection: selection.clone() })).await?;
-                        let result = json!({"kind":"reported"});
-                        let _ = terminal.set(Arc::new(Terminal {
-                            finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
-                            result: result.clone(),
-                        }));
-                        let _ = reply.send(Ok(result));
-                        return Ok(());
+                        let (attempt, terminal) = (attempt.clone(), terminal.clone());
+                        break Box::pin(async move {
+                            let error = reported_failure(reason.clone(), chrono::Utc::now());
+                            recover_with_observation(control, snapshot, error, Some(attempt), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason: reason.clone(), reported_selection: selection.clone() })).await?;
+                            let result = json!({"kind":"reported"});
+                            let _ = terminal.set(Arc::new(Terminal {
+                                finish: finish_digest(&operation, outcome, usage, &reason, &selection, context),
+                                result: result.clone(),
+                            }));
+                            let _ = reply.send(Ok(result));
+                            Ok(())
+                        });
                     } else {
                         let _config = control.config_write.lock().await;
-                        control.require_agent_generation(connection, &generation)?;
-                        // Assigned mid-turn input waits only behind an open tool
-                        // step, and a finish with one open recovers (#730).
+                        // An obsolete completion is not accepted, and the
+                        // admitted attempt still settles (#757).
+                        if let Err(error) = control.require_agent_generation(connection, &generation) {
+                            let _ = reply.send(Err(error.clone()));
+                            break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
+                        }
+                        // A finish with a call open recovers (#730); the lane saves
+                        // that call first (#757).
                         match steps.apply(StepInput::Finish).await {
                             Ok(true) => {}
-                            Ok(false) => { let _ = reply.send(Ok(cancellation())); return Ok(()); }
+                            Ok(false) => { let _ = reply.send(Ok(cancellation())); break settle_now(Ok(())); }
                             Err(StepRefusal::Invalid(_)) => unreachable!(),
                             Err(StepRefusal::Recover(error)) => {
                                 let _ = reply.send(Err(error.clone()));
-                                return recover(control, snapshot, error, Some(attempt.clone())).await;
+                                break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
                             }
-                            Err(StepRefusal::Storage(error)) => return Err(error),
+                            Err(StepRefusal::Storage(error)) => break settle_now(Err(error)),
                         }
+                        steps.leave().await;
                         let mut raw = json!({"id":attempt,"status":"completed","output":[]});
                         if let Some(usage) = usage {
                             raw["usage"] = crate::usage::StandardUsage::from(usage).to_value();
@@ -1119,7 +1223,7 @@ pub(super) async fn drive(
                                         result: result.clone(),
                                 }));
                                 let _ = reply.send(Ok(result));
-                                return Ok(());
+                                break settle_now(Ok(()));
                             }
                             Ok(false) => Ok(cancellation()),
                             Err(error) => Err(error),
@@ -1128,7 +1232,11 @@ pub(super) async fn drive(
                 }
             };
             let _ = reply.send(result);
+        };
+        if let Some(steps) = &mut steps {
+            steps.leave().await;
         }
+        settle.await
     }.await;
     control
         .retire_agent_turn(&slot, &attempt, &snapshot.run)

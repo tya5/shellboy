@@ -379,7 +379,7 @@ fn result(
         } else {
             match value.get("status").and_then(Value::as_str) {
             Some("not_started") => "前回の終了時点では未開始でした。自動再実行はしていません。",
-            Some("interrupted") => "前回の終了により結果は不確かです。再実行前に保存済みの出力と副作用を確認してください。",
+            Some("interrupted") => "実行が中断されたため結果は不確かです。再実行前に保存済みの出力と副作用を確認してください。",
             _ => crate::text_width::glyphs::select("実行結果 · 詳細", "実行結果 | 詳細"),
         }.into()
         };

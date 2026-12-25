@@ -5689,10 +5689,10 @@
     "reason": "Generated no-output fallback is translated by ui::presentation::display_tool_result only for non-source-exact blocks; saved output remains verbatim.",
     "source_tokens_sha256": "1098b490514047b3a56433f82b20aea50b90788714c350881d3c6ff90b2f2a5b"
   },
-  "crates/shellboy-tui/src/presentation/projection/envelopes.rs:b689c404f2e501a8:1": {
+  "crates/shellboy-tui/src/presentation/projection/envelopes.rs:3b141ac887c9312c:1": {
     "category": "a",
     "reason": "Generated no-output fallback is translated by ui::presentation::display_tool_result only for non-source-exact blocks; saved output remains verbatim.",
-    "source_tokens_sha256": "f0077c259392caa68cefcea25646ac4f8285fbeddc0378d826f4a00e6920321f"
+    "source_tokens_sha256": "2a5f857fa0391b7cc300561c14f2cd0eb3aad6bde3c54f395151612defc22c31"
   },
   "crates/shellboy-tui/src/presentation/projection/envelopes.rs:1c1831366cbc529f:1": {
     "category": "a",
@@ -5754,10 +5754,10 @@
     "reason": "Generated no-output tool-result sentence has an explicit English UI mapping; source-exact saved output is never translated.",
     "source_tokens_sha256": "1098b490514047b3a56433f82b20aea50b90788714c350881d3c6ff90b2f2a5b"
   },
-  "crates/shellboy-tui/src/ui/presentation.rs:b689c404f2e501a8:1": {
+  "crates/shellboy-tui/src/ui/presentation.rs:3b141ac887c9312c:1": {
     "category": "a",
     "reason": "Generated no-output tool-result sentence has an explicit English UI mapping; source-exact saved output is never translated.",
-    "source_tokens_sha256": "f0077c259392caa68cefcea25646ac4f8285fbeddc0378d826f4a00e6920321f"
+    "source_tokens_sha256": "2a5f857fa0391b7cc300561c14f2cd0eb3aad6bde3c54f395151612defc22c31"
   },
   "crates/shellboy-tui/src/presentation/projection/envelopes.rs:25b59e2e47cb2413:1": {
     "category": "protected",
