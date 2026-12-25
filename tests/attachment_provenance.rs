@@ -2505,30 +2505,97 @@ impl RejectedSuffix {
     }
 }
 
+/// One owner and one loopback proxy with a connection per provider API; each case runs in its
+/// own Thread on the connection its API names, so every case keeps its own wire assertions.
+struct SuffixOwner {
+    root: tempfile::TempDir,
+    receive: mpsc::Receiver<Incoming>,
+    server: tokio::task::JoinHandle<()>,
+    owner: DataOwner,
+    control: Arc<Control>,
+}
+
+impl SuffixOwner {
+    async fn start() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let (url, receive, server) = proxy().await;
+        let config = root.path().join("config.toml");
+        let connections: String = ["responses", "anthropic_messages", "chat_completions"]
+            .iter()
+            .map(|api| {
+                format!(
+                    "[connections.{api}]\napi={api:?}\nbase_url={url:?}\nresponse_max_retries=2\n"
+                )
+            })
+            .collect();
+        std::fs::write(
+            &config,
+            format!("default_connection=\"responses\"\ndefault_model=\"fixture\"\n{connections}"),
+        )
+        .unwrap();
+        let owner = DataOwner::start(
+            Some(config),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        Self {
+            root,
+            receive,
+            server,
+            owner,
+            control,
+        }
+    }
+
+    async fn finish(self) {
+        self.control.shutdown().await.unwrap();
+        self.owner.shutdown().await.unwrap();
+        self.server.abort();
+    }
+}
+
 async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
-    let root = tempfile::tempdir().unwrap();
-    let (url, mut receive, server) = proxy().await;
-    let config = root.path().join("config.toml");
-    std::fs::write(&config, format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\napi={:?}\nbase_url={url:?}\nresponse_max_retries=2\n", case.api())).unwrap();
-    let owner = DataOwner::start(
-        Some(config),
-        Some(root.path().join("data")),
-        root.path().into(),
+    let mut fixture = SuffixOwner::start().await;
+    rejected_suffix_case(&mut fixture, case, later_failures).await;
+    fixture.finish().await;
+}
+
+async fn rejected_suffix_cases(cases: impl IntoIterator<Item = RejectedSuffix>) {
+    let mut fixture = SuffixOwner::start().await;
+    for case in cases {
+        rejected_suffix_case(&mut fixture, case, false).await;
+    }
+    fixture.finish().await;
+}
+
+async fn rejected_suffix_case(
+    fixture: &mut SuffixOwner,
+    case: RejectedSuffix,
+    later_failures: bool,
+) {
+    let (root, owner, control) = (&fixture.root, &fixture.owner, &fixture.control);
+    let receive = &mut fixture.receive;
+    let created = request(
+        control,
+        Command::ThreadCreate(ThreadCreateArgs {
+            connection: Some(case.api().into()),
+            ..defaults()
+        }),
     )
-    .await
-    .unwrap();
-    let control = Control::new(&owner, root.path().into());
-    let created = request(&control, Command::ThreadCreate(defaults())).await;
+    .await;
     let thread = created["thread_id"].as_str().unwrap();
     if !matches!(case, RejectedSuffix::NoSuccess) {
-        send(&control, thread, "retained user text").await;
-        let baseline = incoming(&control, thread, &mut receive).await;
+        send(control, thread, "retained user text").await;
+        let baseline = incoming(control, thread, receive).await;
         let mut response = case.answer("retained provider answer");
         if matches!(case, RejectedSuffix::ResponsesImage) {
             response["output"].as_array_mut().unwrap().insert(0, json!({"type":"reasoning","id":"rs_baseline","summary":[],"encrypted_content":"SIGNED-BASELINE"}));
         }
         baseline.reply.send((200, response)).unwrap();
-        settled(&control, thread).await;
+        settled(control, thread).await;
     }
     if later_failures {
         let thread = thread.to_owned();
@@ -2547,7 +2614,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
     }
     if matches!(case, RejectedSuffix::SwitchedModel) {
         request(
-            &control,
+            control,
             Command::ThreadSet(Box::new(ThreadSetArgs {
                 agent_session_reset: false,
                 thread_id: Some(thread.into()),
@@ -2571,7 +2638,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
     std::fs::write(&path, b"\x89PNG\r\n\x1a\nsynthetic bytes").unwrap();
     let accepted = control
         .send_draft(
-            operation(&control),
+            operation(control),
             defaults(),
             Some(thread.into()),
             "keep the new user text".into(),
@@ -2582,7 +2649,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
         )
         .await
         .unwrap();
-    let rejected = incoming(&control, thread, &mut receive).await;
+    let rejected = incoming(control, thread, receive).await;
     let wire = rejected.body.to_string();
     assert!(
         wire.contains(if case.api() == "anthropic_messages" {
@@ -2602,7 +2669,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
     }
     if matches!(case, RejectedSuffix::SelectionConflict) {
         let listed = request(
-            &control,
+            control,
             Command::AttachmentList(AttachmentListArgs {
                 thread_id: Some(thread.into()),
                 attachment_ids: None,
@@ -2616,7 +2683,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
             .unwrap()
             .to_owned();
         request(
-            &control,
+            control,
             Command::AttachmentRemove(AttachmentRemoveArgs {
                 thread_id: Some(thread.into()),
                 attachment_id,
@@ -2636,7 +2703,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
         RejectedSuffix::ResponsesImage | RejectedSuffix::MessagesSize
     );
     if replacement {
-        let second = incoming(&control, thread, &mut receive).await;
+        let second = incoming(control, thread, receive).await;
         let wire = second.body.to_string();
         if matches!(case, RejectedSuffix::ResponsesImage) {
             assert!(wire.contains("SIGNED-BASELINE"));
@@ -2671,7 +2738,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
             "replacement still contains the image"
         );
         let history = request(
-            &control,
+            control,
             Command::HistoryWindow(HistoryWindowArgs {
                 thread_id: thread.into(),
                 include_placement: false,
@@ -2705,13 +2772,13 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
             })
             .unwrap();
     }
-    settled(&control, thread).await;
+    settled(control, thread).await;
     assert!(
         receive.try_recv().is_err(),
         "provider received an unapproved extra request"
     );
     let turn = request(
-        &control,
+        control,
         Command::TurnGet(TurnTarget {
             turn_id: accepted["turn_id"].as_str().unwrap().into(),
         }),
@@ -2734,7 +2801,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
             "{turn}"
         );
         let history = request(
-            &control,
+            control,
             Command::HistoryWindow(HistoryWindowArgs {
                 thread_id: thread.into(),
                 include_placement: false,
@@ -2764,7 +2831,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
             std::fs::write(&path, b"\x89PNG\r\n\x1a\nsecond fixture").unwrap();
             control
                 .send_draft(
-                    operation(&control),
+                    operation(control),
                     defaults(),
                     Some(thread.into()),
                     "follow-up after replacement".into(),
@@ -2776,9 +2843,9 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
                 .await
                 .unwrap();
         } else {
-            send(&control, thread, "follow-up after replacement").await;
+            send(control, thread, "follow-up after replacement").await;
         }
-        let next = incoming(&control, thread, &mut receive).await;
+        let next = incoming(control, thread, receive).await;
         let wire = next.body.to_string();
         assert!(
             wire.contains("[Shellboy omitted content]")
@@ -2789,7 +2856,7 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
             assert!(wire.contains("SIGNED-BASELINE"));
             assert!(wire.contains("data:image/png;base64,"));
             next.reply.send(case.rejection()).unwrap();
-            let replacement = incoming(&control, thread, &mut receive).await;
+            let replacement = incoming(control, thread, receive).await;
             let wire = replacement.body.to_string();
             for text in [
                 "SIGNED-BASELINE",
@@ -2817,16 +2884,12 @@ async fn rejected_suffix_witness(case: RejectedSuffix, later_failures: bool) {
                 .send((200, case.answer("accepted follow-up")))
                 .unwrap();
         }
-        settled(&control, thread).await;
+        settled(control, thread).await;
     }
-    control.shutdown().await.unwrap();
-    owner.shutdown().await.unwrap();
-    server.abort();
 }
-
 #[tokio::test]
 async fn request_replacement_handles_only_documented_content_errors() {
-    for case in [
+    rejected_suffix_cases([
         RejectedSuffix::ResponsesImage,
         RejectedSuffix::MessagesSize,
         RejectedSuffix::SwitchedModel,
@@ -2836,21 +2899,19 @@ async fn request_replacement_handles_only_documented_content_errors() {
         RejectedSuffix::NoSuccess,
         RejectedSuffix::ReplacementFails,
         RejectedSuffix::SelectionConflict,
-    ] {
-        rejected_suffix_witness(case, false).await;
-    }
+    ])
+    .await;
 }
 
 #[tokio::test]
 async fn request_replacement_never_resends_on_policy_stops() {
-    for case in [
+    rejected_suffix_cases([
         RejectedSuffix::ResponsesPolicy,
         RejectedSuffix::ResponsesFiltered,
         RejectedSuffix::MessagesPolicy,
         RejectedSuffix::ChatPolicy,
-    ] {
-        rejected_suffix_witness(case, false).await;
-    }
+    ])
+    .await;
 }
 
 #[tokio::test]
