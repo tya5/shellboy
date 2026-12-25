@@ -339,10 +339,12 @@ jobs:
           retention-days: 90
 
 
+  # Every assembled asset set, a candidate's or a tag's own build, runs the
+  # installers before anything can publish it (#771).
   candidate-installers:
     name: Candidate installer ${{ matrix.os }} ${{ matrix.shell }}
-    if: ${{ !inputs.installer_checks && inputs.candidate_ref }}
-    needs: assemble
+    if: ${{ !inputs.installer_checks && !inputs.dry_run && needs.select.outputs.route == 'build' }}
+    needs: [select, assemble]
     strategy:
       fail-fast: false
       matrix:
@@ -360,7 +362,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.candidate_ref }}
+          ref: ${{ inputs.candidate_ref || format('refs/tags/{0}', inputs.release_tag || github.ref_name) }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -379,7 +381,7 @@ jobs:
       - name: Verify stamped scripts and isolated native installation
         shell: bash
         env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
           INSTALLER_SHELL: ${{ matrix.shell }}
         run: |
           set -euo pipefail
@@ -397,8 +399,10 @@ jobs:
 
   publish:
     name: Publish release and checksums
-    if: ${{ always() && !inputs.installer_checks && !inputs.candidate_ref && !inputs.dry_run && needs.select.result == 'success' && (needs.select.outputs.route == 'reuse' || needs.assemble.result == 'success') }}
-    needs: [select, assemble]
+    # Reuse: the candidate's own installer jobs passed (release_candidate.py).
+    # Build: this run's installer jobs must pass; skipped, cancelled or failed stops it.
+    if: ${{ always() && !inputs.installer_checks && !inputs.candidate_ref && !inputs.dry_run && needs.select.result == 'success' && (needs.select.outputs.route == 'reuse' || (needs.assemble.result == 'success' && needs.candidate-installers.result == 'success')) }}
+    needs: [select, assemble, candidate-installers]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

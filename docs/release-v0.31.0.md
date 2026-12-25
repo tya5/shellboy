@@ -6,6 +6,7 @@ Changes since the v0.30.1 tag. This is a feature release: agent Threads stop les
 
 ### 気づく変更
 
+- v0.24.0 から v0.30.1 までのインストーラー（`install.sh`、`install.ps1`）は「Archive binary version does not match the requested version.」で止まり、何もインストールしません。v0.31.0 のインストーラーは動作し、`SHELLBOY_VERSION` でそれらのバージョンを指定した場合も動作します。
 - 外部エージェントのスレッドが、エージェント自身のプランや利用上限で止まったとき、エージェントが解除時刻を報告するたびに、その時刻の後に、Core が 1 回だけ自動で続きを実行します。以前は復旧待ちのまま、`run retry` を待っていました。既存の設定 `recovery.auto_retry_usage_limit`（既定は有効）が、モデル接続のプロバイダー応答に加えてエージェントの上限にも効きます。手動のままにするには、`[recovery]` で `false` にして Core を再起動します。解除時刻が過ぎるときに Core が止まっていても、待ちは保存されたまま残り、次に Core が起動したときに（設定が有効なら）1 回だけ再開します。モデル接続と同じです。解除時刻が報告されていない、または失敗の保存時にすでに過ぎている場合は、自動では再開しません。メッセージがそのことを説明し、過ぎている場合はすぐに再試行できると伝えます。解除時刻に Core が再試行するときは、同じエージェントセッションを続ける場合も、`run retry` と同じように、ターンのメッセージをもう一度送ります。
 - 利用上限の解除を待つランがあるときに Core を再起動しても、そのランに「停止した」という誤った記録は渡らず、メッセージは受け付け済みのままです。
 - TUI のヘッダー（タイトル、コンテキスト量、activity、送信済みの表示）が、リリースビルドで最初の読み取りのまま更新されなくなる不具合を直しました。今は変化に追従します。TUI が履歴の選択を取りこぼして古い表示のままになることがあった点も直し、受け入れられるまで読み直します。
@@ -43,6 +44,7 @@ Changes since the v0.30.1 tag. This is a feature release: agent Threads stop les
 
 ### What you will notice
 
+- The installers of v0.24.0 to v0.30.1 (`install.sh`, `install.ps1`) stop with "Archive binary version does not match the requested version." and install nothing. The installers of v0.31.0 work, also for those versions through `SHELLBOY_VERSION`.
 - When an external agent Thread stops because the agent's own plan or usage limit ended the prompt, Core now continues it by itself, once for each reset the agent reports, after that reset. Before, the Thread stayed in recovery until a person ran `run retry`. The existing setting `recovery.auto_retry_usage_limit` (on by default) now covers the agent's limit as well as a model connection's provider answer; to keep recovery manual, set it to `false` under `[recovery]` and restart Core. If the reset passes while Core is stopped, the wait stays saved and the Turn resumes once when Core next starts (with the setting on), as for a model connection. When the agent reported no reset, or the reset had already passed when the failure was saved, nothing is resumed automatically; the message says so, and says a retry can work at once when the reset has passed. When Core retries at the reset, it sends the Turn's message again even if it continues the same agent session, just as with `run retry`.
 - When Core restarts while a Run waits for a usage-limit reset, the Run is no longer told that it stopped, and its message stays accepted.
 - The TUI header (title, context use, activity and the sent state) no longer stays on its first read in a release build; it follows changes. A TUI that could keep an old view after dropping a History selection now asks again until the selection is accepted.
