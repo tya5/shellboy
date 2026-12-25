@@ -79,7 +79,13 @@ pub(super) async fn fixture_in(root: &std::path::Path, extra: &str) -> OwnerFixt
         }
     });
     let config = root.join("config.toml");
-    std::fs::write(&config,format!("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://{address}/v1'\n[io]\nterm_grace_ms=50\ndrain_timeout_ms=100\nself_reply_grace_ms=60000\n{extra}")).unwrap();
+    // A test that needs another grace states it in `extra`; the default never expires inside a test.
+    let grace = if extra.contains("self_reply_grace_ms") {
+        ""
+    } else {
+        "self_reply_grace_ms=60000\n"
+    };
+    std::fs::write(&config,format!("default_connection='fixture'\ndefault_model='fixture'\n[connections.fixture]\nbase_url='http://{address}/v1'\n[io]\nterm_grace_ms=50\ndrain_timeout_ms=100\n{grace}{extra}")).unwrap();
     let owner = DataOwner::start(Some(config), Some(root.join("data")), root.into())
         .await
         .unwrap();
