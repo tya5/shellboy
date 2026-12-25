@@ -444,8 +444,8 @@ class ReleaseUpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'migration 40 missing'):
             checks.check_migration(db, before, 39, 40)
 
-    def test_arguments_default_to_public_v0100_schema32_and_current_target(self):
-        required = ['--old', '/old', '--new', '/new', '--root', '/new-fixture']
+    def test_arguments_default_to_the_named_public_schema_and_current_target(self):
+        required = ['--old', '/old', '--new', '/new', '--root', '/new-fixture', '--old-version', '0.10.0']
         args = checks.parse_args(required)
         self.assertEqual((args.old_version, args.start_schema, args.expected_version, args.expected_new_schema),
                          ('0.10.0', 32, checks.CARGO_VERSION, checks.CURRENT_SCHEMA_VERSION))

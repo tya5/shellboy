@@ -142,6 +142,32 @@ with `Copyright`, `©`, or `(c)`/`(C)` and a year; a row's lines are unique and
 sorted. One set of sections feeds both files; a package without a text stops the
 generator, and both files are replaced only after both were built.
 
+## Synthetic upgrade check (#766)
+
+`scripts/check-release-upgrade.py` starts the published old executable on a
+temporary store, saves synthetic conversations, a pending message, usage and a
+standalone RAG source, stops it, copies the store, and opens the copy with the new
+executable. It checks the migration ledger and indexes, the saved rows, senders,
+usage, conversation search, RAG search, a mock `exec` and a clean stop. It
+needs a Unix PTY, loopback only, an empty fixture path, and no build: the old
+executable is the published archive's, the new one the candidate archive's.
+
+```sh
+python3 scripts/check-release-upgrade.py --old OLD_PUBLISHED_BINARY \
+  --old-version 0.30.1 --new NEW_BINARY --expected-version 0.31.0 --root NEW_EMPTY_PATH
+```
+
+`--old-version` has no default and must be a key of `PUBLIC_SCHEMA`; add the
+release being cut to that table when it is published (the old store's
+`user_version` is checked against it). The new side reads its expected schema
+from `migrations/` and the RAG schema from `src/rag/store.rs`, both of the
+checkout the script runs from, and the new binary's `--version` is compared with
+`docs/reference/protocol.schema.json` (pass `--protocol-schema` for a binary
+from another source). The result file `upgrade-result.json` lists what was not
+covered: Threads on an external agent connection and their saved session
+envelope, real providers and data, other operating systems, and mixed-version
+clients. The check is not a release gate.
+
 ## Historical v0.3.0 preparation (#62, superseded)
 
 This subsection records the pre-approval preparation stage, not current release
