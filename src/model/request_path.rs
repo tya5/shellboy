@@ -96,6 +96,7 @@ pub(crate) async fn persist_received_attempt(
     _: AttemptKind,
     cancelled: bool,
     outcome: &RequestOutcome,
+    reply: Option<(std::sync::Arc<crate::control::ChangeClock>, String)>,
 ) -> Result<StandardUsage, StorageError> {
     let (facts, state, facts_json) = match outcome {
         Ok(response) => (
@@ -112,7 +113,7 @@ pub(crate) async fn persist_received_attempt(
         facts_json,
         facts,
         0,
-        (&CancellationToken::new(), None),
+        (&CancellationToken::new(), reply),
     )
     .await
 }
@@ -173,9 +174,11 @@ async fn persist_outcome(
             } else {
                 tx.commit()?;
             }
-            // Ending a conversation attempt changes which attempt is the Thread's
-            // newest ended one, so the execution image is published (#763).
-            match (&reply, kept) {
+            // An attempt that cannot be adopted ends here and publishes the
+            // execution image (#763). One that can still be adopted publishes
+            // nothing yet: the commit that adopts or rejects it does, so no
+            // waiter wakes before its answer is saved.
+            match (terminal, kept) {
                 (Some((clock, thread)), Some(kept)) => clock.publish_terminal(
                     db,
                     [thread.as_str()],

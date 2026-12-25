@@ -739,22 +739,23 @@ pub(super) async fn adopt_response(
             let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id WHERE u.id=?1 AND u.generation=?2 AND r.state='live' AND u.state='running')",params![current.turn,current.generation],|r|r.get(0))?;
             if !live {
                 let rejected = reject_adoption(&tx,&current,&attempt_id)?;
-                let kept = if rejected {
+                let kept = if rejected == Rejection::Unchanged { None } else {
                     reply_clock.keep_commentary(&tx, &current.thread, Some(&attempt_id), Some(&current.run), Some(&current.turn))?
-                } else { None };
+                };
                 tx.commit()?;
-                if let Some(kept) = kept { reply_clock.publish_terminal(db, [current.thread.as_str()], None, None, vec![], None, &[kept], None, end_limit, &[]); }
-                return Ok(rejected.then_some(EventAttemptOutcome::NotAdopted));
+                let published = publish_rejection(&reply_clock, db, &current.thread, rejected, kept, end_limit);
+                return Ok(((rejected != Rejection::Unchanged).then_some(EventAttemptOutcome::NotAdopted), published));
             }
             let Some(settlement) = reply_clock.seal_reply(&current.thread, Some(&attempt_id), Some(&current.run), Some(&current.turn)) else {
                 let rejected = reject_adoption(&tx, &current, &attempt_id)?;
                 tx.commit()?;
-                return Ok(rejected.then_some(EventAttemptOutcome::NotAdopted));
+                let published = publish_rejection(&reply_clock, db, &current.thread, rejected, None, end_limit);
+                return Ok(((rejected != Rejection::Unchanged).then_some(EventAttemptOutcome::NotAdopted), published));
             };
             let node = settlement.node.clone();
             if crate::control::state::adopt_attempt(&tx, &attempt_id)?
                 != crate::control::state::AttemptTransition::Applied {
-                return Ok(None);
+                return Ok((None, false));
             }
             // Adoption ends the resumed request; any later tool continuation has its own cause.
             if current.human_retry {
@@ -825,16 +826,20 @@ pub(super) async fn adopt_response(
             crate::attachments::mark_success_tx(&tx,&successful_attachments,&attempt_id).map_err(crate::storage::StorageError::from)?;
             let append = appends.single();
             reply_clock.commit_terminal_attempt(tx, &current.thread, &attempt_id)?;
+            // The adopting commit ends the attempt, so it publishes the execution
+            // image (#763); `completed` decides only the Turn wake.
             super::publish_saved_tail(&reply_clock, db, &current.thread, &node, append, Some(
                 crate::control::change_clock::SavedReplyEnd { attempt: &attempt_id, outcome: EventAttemptOutcome::Adopted, output_limit: end_limit }
-            ), completed);
+            ), true);
             use crate::control::wait::wakes::Key;
             if completed { wait_wakes.publish([Key::Turn(current.turn)]); }
             if !current.receipts.is_empty() { wait_wakes.publish([Key::CallerInput(current.thread)]); }
-            Ok(Some(EventAttemptOutcome::Adopted))
+            Ok((Some(EventAttemptOutcome::Adopted), true))
         }).await.map_err(storage_error)?;
     control.index.wake();
-    if adoption == Some(EventAttemptOutcome::Adopted) {
+    let (adoption, published) = adoption;
+    // A published adoption or rejection already woke the Thread's waiters.
+    if published {
         control.notify_thread_changed(&snapshot.thread, false);
     } else {
         control.changed(&snapshot.thread);
