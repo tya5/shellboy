@@ -19,6 +19,62 @@ async fn store() -> (tempfile::TempDir, Store) {
     }).await.unwrap();
     (root, store)
 }
+#[tokio::test]
+async fn draft_without_caller_revision_accepts_a_held_plan_after_the_turn_appends() {
+    let (root, owner, control) = crate::tui_attached_fixture::unbound_fixture("en").await;
+    let path = root.path().join("ordinary.txt");
+    std::fs::write(&path, "synthetic attachment").unwrap();
+    let prepared = control
+        .prepare_draft_send(
+            owner.operation_epoch.mint(),
+            ThreadCreateArgs {
+                agents: None,
+                cwd: None,
+                parent_thread_id: None,
+                connection: None,
+                model: None,
+                effort: None,
+            },
+            Some("thread".into()),
+            crate::attachments::DraftContent::appended("ordinary draft".into(), 1),
+            vec![
+                crate::attachments::AttachmentInput {
+                    path,
+                    kind: AttachmentKind::File,
+                }
+                .into(),
+            ],
+            DraftSendOptions {
+                deliver: Deliver::Next,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    owner
+        .db
+        .call(|db| {
+            let tx = db.transaction()?;
+            crate::history::append_node(
+                &tx,
+                "thread",
+                "draft-answer",
+                Some("target-run"),
+                "assistant_response",
+                &json!({"output":[]}),
+                "now",
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let accepted = control.accept_draft_send(prepared).await.unwrap();
+    assert!(accepted["message_id"].is_string());
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
+}
+
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
 async fn external_attachment_plan_survives_result_append_but_explicit_draft_cas_does_not() {
