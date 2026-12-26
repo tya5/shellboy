@@ -128,8 +128,6 @@ pub enum StorageError {
     CleanupRollback(Arc<rusqlite::Error>),
     #[error("database worker has shut down")]
     Closed,
-    #[error("database worker queue is full; operation was not accepted")]
-    QueueFull,
     #[error("input preparation: {0}")]
     InvalidInput(String),
     #[error("database worker failed: {0}")]
@@ -184,8 +182,6 @@ impl StorageError {
                 api
             }
             Self::InvalidInput(message) => ApiError::new(ErrorCode::InvalidState, message),
-            Self::QueueFull => ApiError::new(ErrorCode::InvalidState, self.to_string())
-                .details(serde_json::json!({"reason": "database_queue_full", "transient": true})),
             error @ (Self::Closed | Self::ObservationCancelled) => {
                 ApiError::new(ErrorCode::InvalidState, error.to_string())
             }
@@ -1672,8 +1668,10 @@ impl DbWorker {
         Ok(reply)
     }
 
-    /// Nonblocking foreground admission for callers which must preserve input when full.
-    pub fn try_call<T, F>(&self, operation: F) -> Result<DbReply<T>, StorageError>
+    /// Test fixtures only: attempt foreground admission without waiting.
+    #[cfg(any(test, feature = "quiet-test-support"))]
+    #[doc(hidden)]
+    pub fn try_call<T, F>(&self, operation: F) -> Result<DbReply<T>, mpsc::error::TrySendError<()>>
     where
         T: Send + 'static,
         F: FnOnce(&mut Connection) -> Result<T, StorageError> + Send + 'static,
@@ -1683,7 +1681,10 @@ impl DbWorker {
             .sender
             .lock()
             .expect("DB admission mutex poisoned");
-        let sender = &admission.as_ref().ok_or(StorageError::Closed)?.foreground;
+        let sender = &admission
+            .as_ref()
+            .ok_or(mpsc::error::TrySendError::Closed(()))?
+            .foreground;
         let (mut command, reply) = make_job(operation);
         if let Command::Run { queued_at, .. } = &mut command {
             *queued_at = self.shared.diagnostic_clock.now();
@@ -1696,8 +1697,8 @@ impl DbWorker {
                 .foreground_waiting
                 .fetch_sub(1, Ordering::AcqRel);
             match error {
-                mpsc::error::TrySendError::Full(_) => StorageError::QueueFull,
-                mpsc::error::TrySendError::Closed(_) => StorageError::Closed,
+                mpsc::error::TrySendError::Full(_) => mpsc::error::TrySendError::Full(()),
+                mpsc::error::TrySendError::Closed(_) => mpsc::error::TrySendError::Closed(()),
             }
         })?;
         Ok(reply)

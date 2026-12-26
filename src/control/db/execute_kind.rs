@@ -446,10 +446,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(value, vec![1, 2, 3]);
-        let error = call::<(), _>(&db, Kind::Status, |_| Err(StorageError::QueueFull))
+        let error = call::<(), _>(&db, Kind::Status, |_| Err(StorageError::Closed))
             .await
             .unwrap_err();
-        assert!(matches!(error, StorageError::QueueFull));
+        assert!(matches!(error, StorageError::Closed));
         db.shutdown().await.unwrap();
     }
 

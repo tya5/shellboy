@@ -243,14 +243,14 @@ async fn bounded_admission_and_shared_shutdown_drain_accepted_jobs() {
         .unwrap();
     assert!(matches!(
         database.try_call(|_| Ok(())),
-        Err(StorageError::QueueFull)
+        Err(tokio::sync::mpsc::error::TrySendError::Full(()))
     ));
     let shutdown = database.shutdown();
     tokio::pin!(shutdown);
     assert!(futures_util::poll!(&mut shutdown).is_pending());
     assert!(matches!(
         database.try_call(|_| Ok(())),
-        Err(StorageError::Closed)
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(()))
     ));
     release_send.send(()).unwrap();
     first.receive().await.unwrap();
@@ -358,7 +358,7 @@ async fn cancelling_shutdown_observer_still_closes_and_joins_writer() {
         assert!(futures_util::poll!(&mut observer).is_pending());
         assert!(matches!(
             database.try_call(|_| Ok(())),
-            Err(StorageError::Closed)
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(()))
         ));
     }
     release_send.send(()).unwrap();
@@ -675,7 +675,6 @@ async fn actual_sql_failure_remains_fatal_but_admission_and_domain_errors_do_not
         ErrorCode::SaveFailed
     );
     for failure in [
-        StorageError::QueueFull,
         StorageError::Closed,
         StorageError::InvalidInput("stale source".into()),
     ] {

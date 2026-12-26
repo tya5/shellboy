@@ -81,7 +81,7 @@ async fn install_budget_demand(f: &Fixture) {
             move |_| {
                 match worker.try_call(|_| Ok(())) {
                     Ok(reply) => drop(reply),
-                    Err(shellboy::storage::StorageError::QueueFull) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(())) => {}
                     Err(error) => return Err(rusqlite::Error::UserFunctionError(Box::new(error))),
                 }
                 Ok(0_i64)
@@ -1399,7 +1399,7 @@ async fn history_gc_keeps_single_over_budget_reachability_candidate() {
                 observed.fetch_add(1, Ordering::Relaxed);
                 match worker.try_call(|_| Ok(())) {
                     Ok(reply) => drop(reply),
-                    Err(shellboy::storage::StorageError::QueueFull) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(())) => {}
                     Err(_) => return Authorization::Deny,
                 }
             }
