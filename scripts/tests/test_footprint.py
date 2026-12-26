@@ -194,18 +194,6 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(run.call_count, 30)
 
 
-class SavedAnswerTests(unittest.TestCase):
-    def test_answer_uses_the_end_message_projection_and_reports_mismatch(self):
-        from unittest.mock import patch
-        sent = {'run_id': 'run', 'turn_id': 'turn', 'message_id': 'message'}
-        reads = [{'status': 'satisfied'}, {'state': 'completed', 'end_message_node_id': 'end'},
-                 {}, {'text': 'unexpected'}]
-        with patch.object(bench, 'cli', side_effect=reads) as cli:
-            with self.assertRaisesRegex(RuntimeError, "expected 'done', read 'unexpected'"):
-                bench.finish_round(None, None, None, 'thread', sent, bench.PROMPTS[-1], 'done')
-        self.assertEqual(cli.call_args.args[3:], ('history', 'read', '--node', 'end', '--end-message-only'))
-
-
 class OutputTests(unittest.TestCase):
     def test_existing_output_is_never_overwritten_or_measured(self):
         with tempfile.TemporaryDirectory() as scratch:

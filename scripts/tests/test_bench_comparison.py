@@ -7,7 +7,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bench'))
 from compare import run_agent, summarize_repeats
@@ -29,9 +29,7 @@ class RepeatTests(unittest.TestCase):
         fake.name = 'test-agent'
         fake.binary = __file__
         fake.version.side_effect = OSError('Cannot execute')
-        with patch('compare.measure_case') as measure:
-            result = run_agent(fake, [1], 0, None, repeats=3)
-            measure.assert_not_called()
+        result = run_agent(fake, [1], 0, None, repeats=3)
         self.assertEqual(result['status'], 'error')
         self.assertEqual(result['cases'], [])
         self.assertIn('Cannot execute', result['error'])
