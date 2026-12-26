@@ -20435,6 +20435,16 @@
         "last_input": {
           "default": null
         },
+        "last_reported_selection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReportedSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "max_tokens": {
           "default": null,
           "format": "uint64",
@@ -20564,17 +20574,6 @@
     },
     "ThreadExecution": {
       "properties": {
-        "last_reported_selection": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ReportedSelection"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The report of the Thread's newest ended conversation attempt; absent when that\nattempt reported none. A running attempt has not reported yet and does not count."
-        },
         "recovering": {
           "type": "boolean"
         },
@@ -26661,6 +26660,16 @@
         },
         "last_input": {
           "default": null
+        },
+        "last_reported_selection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReportedSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "max_tokens": {
           "default": null,

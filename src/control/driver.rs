@@ -486,7 +486,7 @@ async fn drive_inner(
             }
         }
         if turn_binding.cancel.is_cancelled() || slot.stop.is_cancelled() {
-            let published = match (outcome, &output_limit) {
+            match (outcome, &output_limit) {
                 (Ok(_), _) | (Err(_), Some(_)) => {
                     let current = snapshot.clone();
                     let saved = attempt.clone();
@@ -498,9 +498,7 @@ async fn drive_inner(
                         .call(move |db| {
                             let tx = db.transaction()?;
                             let rejected = reject_adoption(&tx, &current, &saved)?;
-                            let kept = if rejected == Rejection::Unchanged {
-                                None
-                            } else {
+                            let kept = if rejected {
                                 clock.keep_commentary(
                                     &tx,
                                     &current.thread,
@@ -508,37 +506,40 @@ async fn drive_inner(
                                     Some(&current.run),
                                     Some(&current.turn),
                                 )?
+                            } else {
+                                None
                             };
                             tx.commit()?;
-                            Ok(publish_rejection(
-                                &clock,
-                                db,
-                                &current.thread,
-                                rejected,
-                                kept,
-                                end_limit,
-                            ))
+                            if let Some(kept) = kept {
+                                clock.publish_terminal(
+                                    db,
+                                    [current.thread.as_str()],
+                                    None,
+                                    None,
+                                    vec![],
+                                    None,
+                                    &[kept],
+                                    None,
+                                    end_limit,
+                                    &[],
+                                );
+                            }
+                            Ok(())
                         })
                         .await
-                        .map_err(storage_error)?
+                        .map_err(storage_error)?;
                 }
                 (Err(failure), None) if !slot.stop.is_cancelled() => {
                     let body = model::request_path::interrupted_failure_body(&attempt, &failure);
                     record_interrupted_outcome(&control, &snapshot, &body).await?;
-                    false
                 }
-                (Err(_), None) => false,
-            };
+                (Err(_), None) => {}
+            }
             if slot.stop.is_cancelled() {
                 drain_and_stop(&control, &slot.run_id, &thread).await;
                 return Ok(());
             }
-            // A published rejection already woke the Thread's waiters.
-            if published {
-                control.notify_thread_changed(&thread, false);
-            } else {
-                control.changed(&thread);
-            }
+            control.changed(&thread);
             continue;
         }
         let response = match (outcome, output_limit) {
@@ -1103,68 +1104,12 @@ fn save_partial_attempts(
     Ok(())
 }
 
-/// What `reject_adoption` changed.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Rejection {
-    /// Nothing: the attempt is already decided or belongs to another generation.
-    Unchanged,
-    /// A stored `cancelled` attempt; the commit that stored it published its end.
-    Cancelled,
-    /// A completed or output-limited attempt that could still be adopted: this
-    /// commit ends it, so it publishes the execution image (#763).
-    Adoptable,
-}
-
 fn reject_adoption(
     tx: &rusqlite::Transaction<'_>,
     snapshot: &Snapshot,
     attempt: &str,
-) -> rusqlite::Result<Rejection> {
-    let state: Option<String> = tx.query_row("UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.adoption',json_object('outcome','not_adopted','reason','turn_fenced')) WHERE id=?1 AND turn_id=?2 AND generation=?3 AND (state IN ('completed','cancelled') OR (state='incomplete' AND json_extract(error_json,'$.error.kind')='output_limit')) AND json_type(input_manifest_json,'$.adoption') IS NULL RETURNING state",params![attempt,snapshot.turn,snapshot.generation],|row|row.get(0)).optional()?;
-    Ok(match state.as_deref() {
-        None => Rejection::Unchanged,
-        Some("cancelled") => Rejection::Cancelled,
-        Some(_) => Rejection::Adoptable,
-    })
-}
-
-/// Publishes a committed rejection once: kept commentary through its terminal
-/// publication, which carries the execution image when the rejection ended an
-/// adoptable attempt; without commentary, one lifecycle publication for that
-/// case. Returns whether anything was published, so the caller adds no second
-/// wake for the same rejection.
-fn publish_rejection(
-    clock: &ChangeClock,
-    db: &rusqlite::Connection,
-    thread: &str,
-    rejection: Rejection,
-    kept: Option<super::change_clock::KeptCommentary<'_>>,
-    output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
-) -> bool {
-    let ended = rejection == Rejection::Adoptable;
-    match kept {
-        Some(kept) => {
-            let execution = if ended { vec![thread] } else { Vec::new() };
-            clock.publish_terminal(
-                db,
-                [thread],
-                None,
-                None,
-                execution,
-                None,
-                &[kept],
-                None,
-                output_limit,
-                &[],
-            );
-            true
-        }
-        None if ended => {
-            clock.record_lifecycle_commit(db, [], [thread], None);
-            true
-        }
-        None => false,
-    }
+) -> rusqlite::Result<bool> {
+    Ok(tx.execute("UPDATE model_attempt SET input_manifest_json=json_set(input_manifest_json,'$.adoption',json_object('outcome','not_adopted','reason','turn_fenced')) WHERE id=?1 AND turn_id=?2 AND generation=?3 AND (state IN ('completed','cancelled') OR (state='incomplete' AND json_extract(error_json,'$.error.kind')='output_limit')) AND json_type(input_manifest_json,'$.adoption') IS NULL",params![attempt,snapshot.turn,snapshot.generation])? == 1)
 }
 
 fn save_interrupted_outcome(

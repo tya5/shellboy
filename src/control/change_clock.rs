@@ -639,24 +639,6 @@ impl ChangeClock {
     pub(super) fn record_change(&self, thread_id: &str, recovery: bool) {
         self.record_thread_change(thread_id, recovery, None, false, true, None);
     }
-    /// The latest sequence; a test's cut for `execution_publications_after`.
-    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-    #[cfg(test)]
-    pub(crate) fn sequence(&self) -> u64 {
-        self.lock().seq
-    }
-    /// How many execution-image publications for `thread` came after `after`:
-    /// 0, 1, or 2 for two or more (the clock keeps the last two marks).
-    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
-    #[cfg(test)]
-    pub(crate) fn execution_publications_after(&self, thread: &str, after: u64) -> usize {
-        self.lock()
-            .execution_marks
-            .get(thread)
-            .map_or(0, |&(latest, previous)| {
-                usize::from(latest > after) + usize::from(previous > after)
-            })
-    }
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
     pub(super) fn record_shell_placement(&self, thread_id: &str, execution_id: &str) {
