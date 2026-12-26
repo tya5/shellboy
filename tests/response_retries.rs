@@ -2103,7 +2103,7 @@ impl Fixture {
 
     async fn expire_parked_reset(
         owner: &DataOwner,
-        accepted: &Accepted,
+        accepted: &MessageAccepted,
         reset: chrono::DateTime<chrono::Utc>,
     ) {
         let run = accepted.run_id.clone().unwrap();
