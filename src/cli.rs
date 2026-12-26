@@ -1358,7 +1358,10 @@ pub enum IndexCommand {
     Preview(IndexOptions),
     /// Start paid indexing of explicitly selected history. Check preview first.
     Backfill(IndexOptions),
-    /// Resume failed work that was already authorized; takes no --kind.
+    /// Clear an index pause or retry previously authorized failed work; takes no --kind.
+    #[command(
+        after_help = "Run index preview first. While paused, retry clears the pause and retries no failed work. The preview is a snapshot of held recovery work that may resume; unsplit admissions have unknown size, and new messages are indexed again if automatic indexing is enabled. A pause discards ordinary queued work, including revert work. Use index preview and index backfill to see and add missing work."
+    )]
     Retry(IndexTargetOptions),
     /// Build a candidate index; embedding API costs may apply. Check preview first.
     Rebuild(IndexRebuildOptions),

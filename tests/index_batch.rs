@@ -555,6 +555,70 @@ async fn retry_preview_matches_current_targets_and_reports_unread_admissions() {
 }
 
 #[tokio::test]
+async fn paused_retry_preview_reports_only_held_recovery_and_clears_an_empty_pause() {
+    let f = Fixture::new(1, 64, 16).await;
+    f.nodes(&[("held", "keep"), ("ordinary", "fail")]).await;
+    let pause_key = f.db.call(|db| {
+        let splitter: String = db.query_row("SELECT s.splitter_version FROM index_space s JOIN app_meta m ON m.key='index.active_space' AND m.value=s.id", [], |r| r.get(0))?;
+        let pause = format!("index.pause.{}", splitter.strip_prefix("unicode-paragraph-v1:").unwrap());
+        db.execute("INSERT INTO app_meta VALUES(?1,'{}')", [&pause])?;
+        db.execute("UPDATE embedding_job SET authorized_watermark=json_set(authorized_watermark,'$.recovery',json('true')) WHERE source_node_id='held'", [])?;
+        db.execute("UPDATE app_meta SET value=json_set(value,'$.recovery',json('true')) WHERE key=(SELECT 'index.input.'||id FROM embedding_job WHERE source_node_id='held')", [])?;
+        db.execute("UPDATE embedding_job SET state='failed' WHERE source_node_id='ordinary'", [])?;
+        Ok(pause)
+    }).await.unwrap();
+    let preview =
+        serde_json::to_value(f.service.preview(IndexArgs::default()).await.unwrap()).unwrap();
+    assert_eq!(preview["paused"], true);
+    assert_eq!(preview["sources"], 1);
+    assert_eq!(preview["prepared_jobs"], 1);
+    assert_eq!(preview["admissions"], 0);
+    assert_eq!(preview["segments"], 1);
+    assert_eq!(preview["characters"], 4);
+    assert!(
+        preview["effects"]
+            .as_str()
+            .unwrap()
+            .contains("index backfill")
+    );
+    let before = f.proxy.requests().len();
+    f.service.retry(IndexArgs::default()).await.unwrap();
+    f.drain().await;
+    let requests = f.proxy.requests();
+    assert_eq!(requests.len(), before + 1);
+    assert_eq!(requests[before]["input"], json!(["keep"]));
+    f.db.call(move |db| {
+        db.execute("INSERT INTO app_meta VALUES(?1,'{}')", [&pause_key])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let empty =
+        serde_json::to_value(f.service.preview(IndexArgs::default()).await.unwrap()).unwrap();
+    assert_eq!(empty["paused"], true);
+    for field in [
+        "sources",
+        "prepared_jobs",
+        "admissions",
+        "segments",
+        "characters",
+    ] {
+        assert_eq!(empty[field], 0);
+    }
+    assert!(
+        empty["effects"]
+            .as_str()
+            .unwrap()
+            .contains("Automatic indexing of new messages resumes")
+    );
+    f.service.retry(IndexArgs::default()).await.unwrap();
+    let resumed =
+        serde_json::to_value(f.service.preview(IndexArgs::default()).await.unwrap()).unwrap();
+    assert!(resumed.get("paused").is_none());
+    f.close().await;
+}
+
+#[tokio::test]
 async fn long_provider_delay_returns_typed_deferred_history_search_without_a_send() {
     let f = Fixture::new(1, 64, 64).await;
     f.nodes(&[("long-rate", "rate")]).await;
