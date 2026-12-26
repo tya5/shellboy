@@ -1998,6 +1998,11 @@ async fn migrated_old_revert_finishes_without_agreement() {
                 "cursor": 0, "max_abs": 0.0, "started_at": "now", "error": null,
             }),
         )?;
+        // The numbered file writes its own ledger row when it runs.
+        tx.execute(
+            "DELETE FROM schema_migration WHERE name GLOB '*_index_revert_agreement'",
+            [],
+        )?;
         tx.execute_batch(include_str!(
             "../../migrations/next_index_revert_agreement.sql"
         ))?;
