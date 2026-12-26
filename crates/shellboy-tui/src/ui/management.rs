@@ -1257,7 +1257,7 @@ mod preview_notice_tests {
     }
 
     #[test]
-    fn index_confirmation_preserves_preview_and_cost_warning() {
+    fn ready_index_confirmation_passes_through_the_preview() {
         let mut popup = ManagementPopup::default();
         popup.set_language(UiLanguage::En);
         let args = IndexArgs {
@@ -1280,9 +1280,7 @@ mod preview_notice_tests {
         };
         assert!(matches!(*command, Command::IndexBackfill(_)));
         assert_eq!(attempt, 9);
-        assert!(detail.contains("PREVIEW-OPAQUE-0123"));
-        assert!(detail.contains("external embedding API") && detail.contains("costs"));
-        assert!(detail.contains("monetary cost is not estimated"));
+        assert_eq!(detail, "PREVIEW-OPAQUE-0123");
     }
 
     #[test]
