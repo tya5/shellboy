@@ -1668,7 +1668,7 @@ impl DbWorker {
         Ok(reply)
     }
 
-    /// Test fixtures only: attempt foreground admission without waiting.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(any(test, feature = "quiet-test-support"))]
     #[doc(hidden)]
     pub fn try_call<T, F>(&self, operation: F) -> Result<DbReply<T>, mpsc::error::TrySendError<()>>
