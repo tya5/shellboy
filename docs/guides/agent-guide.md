@@ -92,7 +92,7 @@ If a new native agent session receives a handoff line, open the earlier Thread H
 
 Renew your own native session only when the person asks for it, not on your own judgment; your agent compacts its own context. To renew it and keep this Thread, first write a short handoff note in your reply (what you are doing, what is left, where the relevant files and decisions are), then run `shellboy thread set --agent-session-reset` in the same Turn. It applies from the next Turn; the current one finishes in this session. The next session receives the handoff line above and reads the end of History first. Nothing that lives only in your session carries over: your context and its summaries, the files you read, your todo state, and background work of your process.
 
-In an external agent Thread, a message sent while your Turn is open stays held (`delivery_status: held`, `held_by: response_generation`) and becomes your next prompt, in a new Turn, after you finish. When your connection can steer a running prompt, the message instead reaches you during the Turn and joins it, between your steps. Otherwise a message sent with `--deliver next` to such a Thread never changes the prompt you are answering.
+During an external agent Turn, ordinary input waits for the next Turn unless the connection can steer the current prompt between steps.
 
 In an external agent Thread, your process keeps the Shellboy identity it was launched with for as long as it runs, across Turns and Runs. During a Turn, `shellboy` commands act in that Turn. Between Turns, after you end your reply, only read commands work (for example `history`, `thread get`, `message get`, `message list`, `shell get`); a write such as `message send`, `ask`, `reply` or `wait` is refused with `invalid_state` and `details.reason: between_turns`. Make the write in a Turn: your next prompt, or the cycle you start yourself when your own background work ends. Other refusals name their cause in `details.reason`: `revoked` (your process, its handler or the Thread's connection ended), `other_instance` (the owner restarted), `other_thread`. Report them; do not retry under another identity.
 
@@ -108,7 +108,7 @@ Zero search hits or reading only one page is not proof of absence; check the com
 
 `docs` provides procedures, `status` provides current saved state, `history` provides conversation evidence, and `rag` retrieves documents from explicitly selected scopes. For full text or precise state, continue to the returned target instead of stopping at an excerpt or acceptance result.
 
-IDs have distinct roles even within the same task. `operation_id` identifies an operation receipt, `message_id` a request, `thread_id` a conversation, `run_id` execution ownership, `turn_id` a Turn interval, `end_message_node_id` the Turn's end message (its last saved assistant message), `reply.node_id` the requested reply, and `execution_id` one shell process. The shell ID that ran `message send` is not the recipient shell's ID. Store a launched command's returned ID as `WORK_EXECUTION_ID`, and recipient IDs separately as `CHILD_THREAD_ID` / `CHILD_MESSAGE_ID` / `CHILD_TURN_ID`. Do not assume local variables are automatically shared between shell tool calls.
+IDs have distinct roles even within the same task. `operation_id` identifies an operation receipt, `message_id` a request, `thread_id` a conversation, `run_id` execution ownership, `turn_id` a Turn interval, `end_message_node_id` the Turn's saved end node, when returned, `reply.node_id` the requested reply, and `execution_id` one shell process. The shell ID that ran `message send` is not the recipient shell's ID. Store a launched command's returned ID as `WORK_EXECUTION_ID`, and recipient IDs separately as `CHILD_THREAD_ID` / `CHILD_MESSAGE_ID` / `CHILD_TURN_ID`. Do not assume local variables are automatically shared between shell tool calls.
 
 The terminal is not the owner. A person closing the TUI does not stop your
 Run or schedules. If owner access fails, verify the intended data directory
@@ -1610,7 +1610,7 @@ Follow [acceptance and completion](#distinguish-acceptance-from-completion) for
 lost results. Repeating `compact` with the same ID returns the original queued
 acceptance even after downstream completion. Replaying `attachment add` returns
 its original result before mutable preflight, while preserving authentication and
-request-equality checks.
+request-equality checks. On a changed attachment selection, reread the target and attachments before retrying.
 
 `run get`, `turn get`, `message get`, and `history read` always include `context`; Thread context can be absent for a fork. `history list` requires `provenance`, `context`, and `selection` on each item; `history read` requires `provenance` and `context`. Context contains saved times, states, reasons, and ownership. `parent_thread_id` means Thread lineage; `owner_run_id` exists for shell ownership only; Runs do not have parent owners. Unknown `started_at` and an unfinished `lifetime_ms` are omitted. `lifetime_ms` spans creation to termination, including preparation and waiting. Read `recovery_reason` as a JSON value; recovery wait or uncertainty after restart do not necessarily mean failure. Distinguish history origin from selection destinations.
 
@@ -1663,7 +1663,7 @@ The measured history, raw output and managed attachment counts distinguish
 bytes shared with another live Thread. They are informational, not deletion
 savings; use the operation's own preview to qualify any destructive change.
 
-Within an authorized deletion task, use `shellboy thread delete-preview --thread THREAD_ID` (add `--descendants` to include descendants) to inspect blocking Runs, targeted descendants, and direct sharing, source, and attachment references. This is neither deletion authorization nor a guarantee of GC capacity; `reclaimable_bytes` is null. Actual delete rechecks current state and commits saved draft/view cleanup with the Thread deletion. If a refusal says the delete left schedules or services off, inspect those definitions and only re-enable the ones you want with `shellboy schedule enable` or `shellboy service start`. `save_failed` means it rolled back; do not report that the Thread was removed. See [Recovery and storage](recovery-and-storage.md) and [CLI reference](cli-reference.md).
+Within an authorized deletion task, use `shellboy thread delete-preview --thread THREAD_ID` (add `--descendants` to include descendants) to inspect blocking Runs, targeted descendants, and direct sharing, source, and attachment references. This is neither deletion authorization nor a guarantee of GC capacity; `reclaimable_bytes` is null. Actual delete rechecks current state and commits saved draft/view cleanup with the Thread deletion. After a refusal or uncertain receipt, check current schedules and services before recommending re-enabling any. `save_failed` means it rolled back; do not report that the Thread was removed. See [Recovery and storage](recovery-and-storage.md) and [CLI reference](cli-reference.md).
 
 ## Backfilling old embeddings and checking cost
 
@@ -1671,7 +1671,7 @@ Paid embeddings already saved are retained until explicitly removed. Ordinary RA
 
 Backfill/rebuild for old conversations incurs API cost separately from ordinary conversation searches. Backfill and rebuild take in only the configured `auto_kinds` (by default user messages and summaries) unless you add `--kind tool_result` (or `assistant_response`, `spill`, `event`, `all`); preview with the same `--kind` to see exactly what would be embedded, and ask the user before adding kinds, since tool output is most of the volume. A full `rebuild --scope all` without `--kind` is refused when the active index holds other kinds, because the new space would drop them; `shellboy index preview --scope all` shows the count as `indexed_outside_selection`. Never accept that loss for the user: pass `--kind all` only with their consent to the cost, or ask them. `index shrink` (smaller stored precision) keeps every kind.
 
-Treat an index pause notice as a historical stop record. Inspect `shellboy index status` for current reason/time and spaces; conversation can continue and existing indexed search can remain available. Do not repeat the same explanation or start retry loops every Turn. After the cause is fixed, run `shellboy index preview` without a scope. If it says `paused`, retry clears the pause without retrying failures or recreating discarded work, including work from a revert. The preview counts held recovery work that may resume, not future charges; unsplit admissions have unknown size, and new messages are indexed again if enabled. Use a scoped `index preview` and `index backfill` to find and add discarded work. Outside a pause, the preview counts previously authorized retry-eligible work. Explain the applicable counts and any possible API charges; obtain explicit user consent before `shellboy index retry`. The CLI has no interactive consent gate. Do not initiate paid retry, backfill, rebuild or probe merely because a guide suggests it.
+Check `shellboy index status` for a current pause. After fixing its cause, run unscoped `shellboy index preview` and explain which work may resume and any possible charges. Get explicit consent before `shellboy index retry`; it clears a pause without retrying failures or restoring discarded work. Use scoped preview and authorized backfill for discarded work. Do not loop or start paid work without consent.
 
 To check whether particular history is indexed, read `shellboy index status --coverage --scope threads --thread THREAD_ID` (or `--source NODE_ID`). It is free and admits nothing. `coverage_window` covers one bounded window; when `scope_exhausted` is false, continue with `--coverage-cursor` set to `next_cursor` and the same selection. Report counts as lower bounds when `window_complete` is false, and never add windows into a total.
 
@@ -1779,9 +1779,7 @@ A hybrid search with `ok:true` and `degraded:true` used only keyword search for 
 `previous_instance_interrupted` identify conversations whose latest Run stopped
 at an application lifecycle boundary; `explicit_stop` and normal completion do
 not. The thread browser marks these rows `[exit]`. A new Run clears the marker.
-A Run waiting in `recovery_wait` is not stopped by an exit and has no such
-reason; resume it with `shellboy run retry --run RUN_ID` after resolving its cause.
-The retry may repeat an external action the last attempt already did.
+If the Run still waits after restart, inspect its saved cause and reset before recommending `shellboy run retry --run RUN_ID`. Retry can repeat an external action.
 
 When the user asks you to resume several conversations, inspect their saved
 interruption records and send the requested instructions with

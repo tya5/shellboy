@@ -290,7 +290,7 @@ Type into the composer and press Enter to send by default. Ctrl+J always inserts
 
 The first send persists the Thread and request. “Accepted” means DB persistence, separately from completion of an answer, shell, or Run. A saved request remains even if preparation or communication fails after acceptance. Address the reported failure and explicitly retry; see [Recovery and storage](recovery-and-storage.md).
 
-Until acceptance completes, the submitted text and attachments remain visible. Edits during that interval do not change the submission snapshot, and a late acceptance response does not erase a subsequently edited draft. If the queue is full or persistence fails, check the text before trying again. Pasting a long passage does not send it automatically; inspect its [collapsed display](tui.md#pasting-long-text).
+Until acceptance completes, the submitted text and attachments remain visible. Edits during that interval do not change the submission snapshot, and a late acceptance response does not erase a subsequently edited draft. If sending is refused, check the retained draft and, if attachment inputs changed, review the attachments before sending again. Pasting a long passage does not send it automatically; inspect its [collapsed display](tui.md#pasting-long-text).
 
 ## 3. Switch conversations
 
@@ -809,31 +809,20 @@ Thread, draft text and attachments, and reading position or follow mode.
 If the connection to Core drops, the TUI stays open and reports the reason.
 `/reconnect` checks the original Core instance; it does not replay writes or
 attach to a replacement process. If Core has exited, quit and relaunch.
-Use `shellboy shutdown --data-dir DIR` only to stop Core.
+To stop a Core started with `serve`, use `shellboy shutdown --data-dir DIR`.
 See [recovery](recovery-and-storage.md#terminal-closure-and-operating-system-exit).
 
 Next, explore [Attachments](attachments.md), [History and search](history-and-search.md), and the [CLI reference](cli-reference.md).
 
 To shrink history without deleting the Thread, [preview and release compacted originals](recovery-and-storage.md#releasing-originals-of-summaries-and-spills). Read or extract useful knowledge from the previewed nodes before you confirm.
 
-Before deleting, use F8's “会話 | 削除影響” (deletion impact) to inspect live Runs, descendants, sharing, provenance, and attachment references. Preview does not delete anything or estimate reclaimed capacity. Actual deletion clears saved drafts and views together with the Thread; if saving fails, none of those changes is applied. If you lose an acceptance or compaction result, query its operation using F8's “操作 | 受付結果” (operation receipt), then check downstream state. See [Recovery and storage](recovery-and-storage.md).
+Before deleting, use F8's deletion preview to inspect live Runs, descendants, sharing, provenance and attachment references. It does not estimate reclaimed space. Thread deletion removes saved drafts and views together, but a refusal can still leave schedules or services disabled. Inspect the current definitions before re-enabling any. For lost acceptance or compaction results, check the operation receipt and downstream state.
 
 ### Recovery without token guesses
 
-For a saved `usage_limit_reached` reset, Core retries once at the reset,
-or when it next starts if the reset passed while it was offline. Core does not
-automatically resend early. If the provider lifts the limit ahead of schedule,
-use `shellboy run retry`, Studio Retry, or TUI `/retry`. The explicit human
-retry can reach the provider despite the local block. A new limit answer
-replaces the saved limit; success clears the block for the connection.
-If more than 128 held messages need admission, the scheduled retry
-still leaves the Run parked for another manual retry. To keep recovery manual,
-set `auto_retry_usage_limit = false` under `[recovery]` and restart Core.
-The setting covers both sources of the saved reset: a model connection's
-provider answer and an agent Thread's own limit. An agent Turn stopped by its
-plan limit resumes once at the reset the agent reported; with no reported reset,
-or one that has already passed, it stays in recovery and you retry it yourself (a
-retry can work at once).
+A live Run in recovery wait survives a Core stop or crash with its accepted input, unless interruption was requested. Fix the cause before retrying that Run; retry may repeat an external action.
+
+An eligible saved usage-limit reset allows one automatic retry at reset, or at startup if the reset passed offline. An agent reset already past when reported, or not reported at all, needs manual retry. Set `[recovery] auto_retry_usage_limit = false` and restart Core for manual recovery only. If the provider lifts an HTTP limit early, use `shellboy run retry --run RUN_ID` or `/retry` as the human operator. A new limit replaces the saved one; success clears the connection block. More than 128 held inputs can leave the Run waiting for another retry.
 
 For an attachment rejected during recovery, inspect `/attachments`, use `/detach ATTACHMENT_ID`, then `/retry`. Exclusion does not delete the file. See [Recovery and storage](recovery-and-storage.md) for the CLI and file-move alternative.
 
@@ -873,7 +862,7 @@ Managed files live under `<data_dir>/managed/clipboard/`; their absolute `path` 
 
 While Core runs, GC starts automatically and repeats about one minute after each pass;
 raw/history DB work uses batches of up to 128 records, not a 128-per-minute quota.
-SQLite pages freed by collection are reused; no automatic VACUUM shrinks the DB file. To shrink it, quit Shellboy, check `shellboy storage vacuum --dry-run` (reclaimable bytes and the free space needed), then run `shellboy storage vacuum`; it only runs when you ask.
+SQLite pages freed by collection are reused; no automatic VACUUM shrinks the DB file. To shrink it, stop Core for that data directory (closing the TUI is not enough), check `shellboy storage vacuum --dry-run` (reclaimable bytes and the free space needed), then run `shellboy storage vacuum`; it only runs when you ask.
 To reduce logical storage, inspect `shellboy storage status`, run `shellboy storage collect`,
 then preview unwanted conversations with `shellboy thread delete-preview --thread THREAD_ID`
 before `shellboy thread delete --thread THREAD_ID`. Collection respects protection and sharing;
