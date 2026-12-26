@@ -125,6 +125,24 @@ pub(super) fn bind_query_profile(
     }
 }
 
+pub(super) fn retry_pause_keys(profiles: &[String], family: Option<&str>) -> Vec<String> {
+    profiles
+        .iter()
+        .map(String::as_str)
+        .chain(family)
+        .map(|key| IndexKeys::new(key).pause())
+        .collect()
+}
+
+pub(super) fn retry_paused(db: &Connection, keys: &[String]) -> Result<bool, StorageError> {
+    for key in keys {
+        if meta(db, key)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl IndexService {
     pub(super) fn identity_keys(&self) -> Vec<String> {
         self.profile_key.iter().cloned().collect()
@@ -176,18 +194,8 @@ impl IndexService {
             .database
             .call(move |db| {
                 let tx = db.transaction()?;
-                let mut pause_keys = compatible_keys
-                    .iter()
-                    .map(|key| IndexKeys::new(key).pause())
-                    .collect::<Vec<_>>();
-                if let Some(family) = &family {
-                    pause_keys.push(IndexKeys::new(family).pause());
-                }
-                let mut paused = false;
-                for key in &pause_keys {
-                    paused |= meta(&tx, key)?.is_some();
-                }
-                if paused {
+                let pause_keys = retry_pause_keys(&compatible_keys, family.as_deref());
+                if retry_paused(&tx, &pause_keys)? {
                     for key in pause_keys {
                         tx.execute("DELETE FROM app_meta WHERE key=?1", [key])?;
                     }

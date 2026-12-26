@@ -112,15 +112,99 @@ pub(super) fn enrich(
 }
 
 impl IndexService {
-    /// Preview only already-authorized failed work; never authorize old history.
+    /// Preview the current retry mode without authorizing work.
     pub(super) async fn retry_preview(&self, args: IndexArgs) -> Result<FeePreview, ApiError> {
         let keys = self.identity_keys();
         let current = self.profile_key.clone();
+        let pause_keys = identity::retry_pause_keys(&keys, self.failure_key());
+        let auto_history = self.config.indexing.auto_history;
         self.database
-            .call(move |db| retry_preview_tx(db, args, keys, current))
+            .call(move |db| {
+                if identity::retry_paused(db, &pause_keys)? {
+                    paused_retry_preview(db, current.as_deref(), auto_history)
+                } else {
+                    retry_preview_tx(db, args, keys, current)
+                }
+            })
             .await
             .map_err(db_error)
     }
+}
+
+fn paused_retry_preview(
+    db: &Connection,
+    profile: Option<&str>,
+    auto_history: bool,
+) -> Result<FeePreview, StorageError> {
+    let mut result = FeePreview::default();
+    let mut admissions = 0;
+    let mut prepared_jobs = 0;
+    let mut sources = HashSet::new();
+    if let Some(profile) = profile {
+        let keys = IndexKeys::new(profile);
+        let mut query = db.prepare("SELECT m.value FROM index_space s JOIN embedding_job j ON j.space_id=s.id JOIN app_meta m ON m.key='index.input.'||j.id WHERE s.splitter_version=?1 AND s.state IN ('active','candidate') AND j.state='pending' AND COALESCE(CASE WHEN json_valid(j.authorized_watermark) THEN json_extract(j.authorized_watermark,'$.recovery') END,0)=1")?;
+        for row in query.query_map([keys.splitter()], |row| row.get::<_, String>(0))? {
+            let work: Work = decode_json(&row?)?;
+            if count_held_segment(db, keys, work, auto_history, &mut result, &mut sources)? {
+                prepared_jobs += 1;
+            }
+        }
+        let mut query = db.prepare("SELECT value FROM app_meta WHERE key>=?1 AND key<?2 AND json_extract(value,'$.state')='pending' AND json_extract(value,'$.recovery')=1")?;
+        for row in query.query_map(keys.bootstrap_range(), |row| row.get::<_, String>(0))? {
+            let work: Work = decode_json(&row?)?;
+            count_held_segment(db, keys, work, auto_history, &mut result, &mut sources)?;
+        }
+        for row in query.query_map(keys.auto_range(), |row| row.get::<_, String>(0))? {
+            let admission: AutoAdmission = decode_json(&row?)?;
+            let (Some(authorization), Some(group), Some(_), Some(_)) = (
+                admission.recovery_authorization,
+                admission.recovery_group,
+                admission.recovery_witness,
+                admission.recovery_body_kind,
+            ) else {
+                continue;
+            };
+            if (auto_history
+                || matches!(
+                    authorization.as_str(),
+                    "explicit-backfill" | "explicit-rebuild" | "explicit-retry"
+                ))
+                && group_current(db, keys, &group)?
+                && !dimensions::candidate_stopped(db, keys, &group)?
+            {
+                sources.insert(admission.node_id);
+                admissions += 1;
+            }
+        }
+    }
+    result.sources = sources.len() as u64;
+    result.paused_retry = Some(PausedRetryPreview {
+        paused: true,
+        admissions,
+        prepared_jobs,
+        effects: "Retry clears the pause and retries no failed work. This snapshot counts held recovery work that may resume, not future charges. Unsplit admissions have unknown segment and character counts. Automatic indexing of new messages resumes if enabled. A pause discards ordinary queued work, including revert work; use index preview and index backfill to see and add missing work.".into(),
+    });
+    Ok(result)
+}
+
+fn count_held_segment(
+    db: &Connection,
+    keys: IndexKeys<'_>,
+    work: Work,
+    auto_history: bool,
+    result: &mut FeePreview,
+    sources: &mut HashSet<String>,
+) -> Result<bool, StorageError> {
+    if (!auto_history && work.authorization.starts_with("new-finalized"))
+        || !group_current(db, keys, &work.group)?
+        || dimensions::candidate_stopped(db, keys, &work.group)?
+    {
+        return Ok(false);
+    }
+    sources.insert(work.witness.node_id);
+    result.segments += 1;
+    result.characters += work.segment.text.chars().count() as u64;
+    Ok(true)
 }
 
 /// Match retry_tx's saved target selection without loading source files or

@@ -803,6 +803,32 @@ pub(super) fn index_preview_text(value: &Value) -> String {
     index_preview_text_in(UiLanguage::Ja, value)
 }
 fn index_preview_text_in(language: UiLanguage, value: &Value) -> String {
+    if value.get("paused").and_then(Value::as_bool) == Some(true) {
+        let count = |key| value.get(key).and_then(Value::as_u64).unwrap_or_default();
+        return format!(
+            "{}\n{}: {} · {}: {} · {}: {}\n{}: {} · {}: {}\n{}",
+            i18n::local!(
+                language,
+                "一時停止を解除します。失敗した処理は再試行しません。",
+                "Clear the pause without retrying failed work."
+            ),
+            i18n::local!(language, "再開できる資料", "Sources that may resume"),
+            count("sources"),
+            i18n::local!(language, "分割前（サイズ不明）", "Unsplit (size unknown)"),
+            count("admissions"),
+            i18n::local!(language, "準備済み処理", "Prepared jobs"),
+            count("prepared_jobs"),
+            i18n::local!(language, "保存済み区間", "Saved segments"),
+            count("segments"),
+            i18n::local!(language, "保存済み文字数", "Saved characters"),
+            count("characters"),
+            i18n::local!(
+                language,
+                "現在の件数であり、将来の費用は未見積です。有効な場合は新着の自動索引作成が再開します。一時停止で破棄した処理（索引を戻した際の処理を含む）は、index preview と index backfill で確認して追加してください。",
+                "This snapshot is not a cost estimate. Automatic indexing of new messages resumes if enabled. Use index preview and index backfill to find and add work discarded during the pause, including revert work."
+            ),
+        );
+    }
     let mut lines = Vec::new();
     for (key, label) in [
         ("sources", i18n::local!(language, "資料数", "Sources")),

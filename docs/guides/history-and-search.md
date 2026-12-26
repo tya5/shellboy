@@ -232,7 +232,7 @@ shellboy index retry --scope threads --thread THREAD_ID
 shellboy index rebuild --scope all --kind all
 ```
 
-Select targets with `--scope all`, `--scope threads --thread ID`, `--source NODE_ID`, and `--space SPACE_ID`. A space alone does not substitute for historical scope selection in backfill/rebuild. CLI `index retry` also accepts omitted targets, resuming failed jobs and similar work in that connection's active/candidate spaces. To limit targets, explicitly provide Thread/source as above. Omitting the scope on CLI `index preview` previews that retry-eligible work without sending an API request. The TUI performs this read before its retry confirmation. See [CLI reference](cli-reference.md) for detailed conditions.
+Select targets with `--scope all`, `--scope threads --thread ID`, `--source NODE_ID`, and `--space SPACE_ID`. A space alone does not substitute for historical scope selection in backfill/rebuild. CLI `index retry` also accepts omitted targets, resuming failed jobs and similar work in that connection's active/candidate spaces. To limit targets, explicitly provide Thread/source as above. Omitting the scope on CLI `index preview` previews that retry-eligible work without sending an API request. While paused it instead shows a snapshot of held recovery work; unsplit admissions have unknown size. Retry clears the pause without retrying failures or restoring work the pause discarded, including revert work. New messages are indexed again if automatic indexing is enabled. Use a scoped `index preview` and `index backfill` to add missing work. The TUI performs this read before its retry confirmation. See [CLI reference](cli-reference.md) for detailed conditions.
 
 ### Coverage windows
 

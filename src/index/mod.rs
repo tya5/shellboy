@@ -97,6 +97,8 @@ fn serde_error() -> StorageError {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FeePreview {
+    #[serde(flatten)]
+    pub paused_retry: Option<PausedRetryPreview>,
     pub sources: u64,
     pub segments: u64,
     pub characters: u64,
@@ -111,6 +113,13 @@ pub struct FeePreview {
     /// holds vectors for but this selection leaves out. A rebuild into a new
     /// space would not carry them over (kind -> sources).
     pub indexed_outside_selection: std::collections::BTreeMap<String, u64>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PausedRetryPreview {
+    pub paused: bool,
+    pub admissions: u64,
+    pub prepared_jobs: u64,
+    pub effects: String,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SourceSpan {
