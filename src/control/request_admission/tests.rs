@@ -1,4 +1,5 @@
 use super::*;
+use crate::protocol::ErrorCode;
 use std::{
     future::Future,
     sync::{Mutex, mpsc},

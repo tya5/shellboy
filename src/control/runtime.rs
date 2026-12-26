@@ -644,10 +644,7 @@ impl Control {
             return self.memory_snapshot(disconnected).await;
         }
         if self.stop.is_cancelled() && !request.command.runtime_allowed_while_stopping() {
-            return Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "Owner is shutting down",
-            ));
+            return Err(ApiError::owner_shutting_down());
         }
         if matches!(
             &request.command,

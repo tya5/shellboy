@@ -732,10 +732,7 @@ impl Control {
 
     pub async fn start(self: &Arc<Self>) -> Result<(), ApiError> {
         if self.stop.is_cancelled() {
-            return Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "Owner is shutting down",
-            ));
+            return Err(ApiError::owner_shutting_down());
         }
         self.index_workers
             .get_or_try_init(|| async { Ok::<_, ApiError>(Mutex::new(Some(self.index.start()?))) })
@@ -1015,10 +1012,7 @@ impl Control {
         text: String,
     ) -> Result<Value, ApiError> {
         if self.stop.is_cancelled() {
-            return Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "Owner is shutting down",
-            ));
+            return Err(ApiError::owner_shutting_down());
         }
         match self.store.send_new_thread(operation_id, args, text).await {
             Ok(effects) => {
@@ -1277,10 +1271,7 @@ impl Control {
         mut options: db::DraftSendOptions,
     ) -> Result<DraftSendPreparation, ApiError> {
         if self.stop.is_cancelled() {
-            return Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "Owner is shutting down",
-            ));
+            return Err(ApiError::owner_shutting_down());
         }
         let fingerprint =
             db::draft_send_fingerprint(&args, thread_id.as_deref(), &content, &files, &options)?;
@@ -1581,10 +1572,7 @@ impl Control {
             request.validate()?;
             if let Command::OwnerShutdown(args) = &request.command {
                 if self.owner_shutdown.get().is_none() {
-                    return Err(ApiError::new(
-                        ErrorCode::InvalidState,
-                        "shutdown is only available for serve owners",
-                    ));
+                    return Err(ApiError::shutdown_without_serve_owner());
                 }
                 if args.instance_id != self.store.instance_id {
                     return Err(ApiError::new(
@@ -1600,10 +1588,7 @@ impl Control {
                 self.start().await?;
             }
             if self.stop.is_cancelled() {
-                return Err(ApiError::new(
-                    ErrorCode::InvalidState,
-                    "Owner is shutting down",
-                ));
+                return Err(ApiError::owner_shutting_down());
             }
             let disconnected = if receipt_free
                 && read_only
