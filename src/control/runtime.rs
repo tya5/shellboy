@@ -276,7 +276,7 @@ impl Control {
         // The outer admitted request owns this bounded observation. Existing
         // readers retain their pin/file-worker cleanup when the future drops.
         tokio::select! { biased;
-            _ = self.stop.cancelled() => Err(ApiError::new(ErrorCode::InvalidState,
+            _ = self.stop.cancelled() => Err(ApiError::stopped_owner(
                 "Owner stopped this observation; no operation receipt was created")
                 .hint("Repeat the observation after the owner is available; a semantic search may incur another query embedding charge")),
             _ = cancelled.cancelled() => Err(ApiError::new(ErrorCode::InvalidState,
@@ -410,7 +410,7 @@ impl Control {
                                 observation.as_mut(),
                             );
                             let result = if cancellable {
-                                tokio::select! {biased;_=control.stop.cancelled()=>Err(ApiError::new(ErrorCode::InvalidState,"Owner stopped this operation; inspect saved jobs and retry explicitly")),result=action=>result}
+                                tokio::select! {biased;_=control.stop.cancelled()=>Err(ApiError::stopped_owner("Owner stopped this operation; inspect saved jobs and retry explicitly")),result=action=>result}
                             } else {
                                 action.await
                             };

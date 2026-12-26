@@ -474,7 +474,10 @@ impl IndexService {
     }
     fn stopped_search_error(&self) -> ApiError {
         self.storage_stop_error().map_or_else(
-            || err(ErrorCode::InvalidState, "Index owner stopped the search"),
+            || {
+                ApiError::stopped_owner("Index owner stopped the search")
+                    .hint("Inspect the selected history index with shellboy index status.")
+            },
             |error| {
                 error.hint(
                     "Repair storage and restart the owner before issuing another semantic search",
@@ -1828,6 +1831,30 @@ mod error_tests {
             .await
             .unwrap();
         assert_eq!(dimensions, [3]);
+        db.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_search_cut_by_the_stop_carries_the_owner_shutting_down_reason() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = DbWorker::open(temp.path().join("index-stop.sqlite"))
+            .await
+            .unwrap();
+        let service = IndexService::new(db.clone(), Arc::new(Config::default()));
+        service.cancel();
+        let refused = service
+            .search_filtered(&HistorySearchArgs {
+                query: "q".into(),
+                limit: 1,
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidState);
+        assert_eq!(
+            refused.details,
+            Some(json!({"reason": "owner_shutting_down"}))
+        );
         db.shutdown().await.unwrap();
     }
 }

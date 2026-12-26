@@ -6,8 +6,9 @@ Two refusals gain `details.reason`, an optional fact on an existing error; the c
 (`invalid_state`) and the message are unchanged and no error code is added.
 
 - `owner_shutting_down`: the owner refuses the operation because it is stopping. Core
-  makes it in one place (`ApiError::owner_shutting_down`), for admission, the request
-  entry and the operations that check the stop before they save.
+  makes it in one place (`ApiError::stopped_owner`), for admission, the request
+  entry, the operations that check the stop before they save, and an operation,
+  observation or search the stop cuts while it runs (each keeps its own message).
 - `not_a_serve_owner`: `owner.shutdown` reached an owner that has no serve loop to stop.
 
 An operation's own `invalid_state` carries neither. A client treats a reason it does
