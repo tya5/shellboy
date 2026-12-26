@@ -138,6 +138,13 @@ P3照合修正: ShellReadArgs.encodingをOptionへ変更し、省略時にexecut
 
 2026-10-25の添付契約是正により、AttachmentDetailsへ必須 `source_node_id` と `delivery_status` を追加した。`attachment.add`はAttachmentDetails、`attachment.list`は`Page<AttachmentDetails>`を返す。添付listは既定50・最大200で、Threadと発行時の添付順序の上限に束縛したopaque cursorで`selected_order,id`順に進む。履歴の追記・圧縮・巻き戻しではcursorを失効させない。filesystem path observationは返却ページのみで行う。受付済みと反映済みを混同せず、CLI添付追加の出典IDを人間のmessage_idとして表現しない。所属と状態の扱いは [添付の所属](attachment-provenance.md)。
 
+For `attachment.add` and `draft.submit` without `expected_thread_revision`, a
+changed cwd or newly unmeasured protected attachment at commit returns
+`operation_conflict` with `details.reason: "expected_attachment_selection_changed"`
+and `details.request_may_have_been_applied: false`. Neither input is saved; Core
+does not repeat it. Explicit revision checks keep their existing contract.
+
+
 ## 検索filter・出典・直接関係の追加契約
 
 ユーザー採用の拡張であり、この追加時点では保存原文の32操作にmodel.listとhistory.relationsを加えて34操作となった。現行数は末尾の削除影響追加節を参照。詳細は [検索・関係設計](search-and-relations.md)。

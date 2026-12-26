@@ -204,6 +204,12 @@ pub struct AddPlan {
     pub files: Vec<PlannedAttachment>,
 }
 #[derive(Clone, Debug)]
+pub struct ExplicitAddPlan {
+    pub(crate) registration: AddPlan,
+    pub(crate) basis: RegistrationBasis,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct RegistrationBasis {
     cwd: String,
     protected_paths: std::collections::BTreeMap<String, String>,
@@ -234,9 +240,9 @@ impl RegistrationBasis {
         )))
     }
 
-    pub(crate) fn validate(&self, tx: &Transaction<'_>, thread: &str) -> Result<(), ApiError> {
+    pub(crate) fn validate(&self, tx: &Transaction<'_>, thread: &str) -> Result<i64, ApiError> {
         let current = Self::read(tx, thread).map_err(sql_error)?;
-        let Some((current, _)) = current else {
+        let Some((current, revision)) = current else {
             return Err(ApiError::new(
                 ErrorCode::ThreadNotFound,
                 "Attachment target Thread was not found or was deleted",
@@ -253,10 +259,10 @@ impl RegistrationBasis {
             return Err(ApiError::precondition_changed(
                 "attachment_selection",
                 None,
-                "External message was not sent because its attachment inputs changed",
+                "Attachment inputs changed before acceptance",
             ));
         }
-        Ok(())
+        Ok(revision)
     }
 }
 #[derive(Debug)]
@@ -539,15 +545,18 @@ impl AttachmentService {
             .await
     }
 
-    pub(crate) async fn plan_explicit_add(
+    pub async fn plan_explicit_add(
         &self,
         thread_id: &str,
         files: Vec<AttachmentInput>,
         cancel: CancellationToken,
-    ) -> Result<AddPlan, ApiError> {
+    ) -> Result<ExplicitAddPlan, ApiError> {
         self.plan_registration(thread_id, files, cancel, true)
             .await
-            .map(|(plan, _)| plan)
+            .map(|(registration, basis)| ExplicitAddPlan {
+                registration,
+                basis,
+            })
     }
 
     async fn plan_registration(

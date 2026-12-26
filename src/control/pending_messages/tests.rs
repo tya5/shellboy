@@ -468,7 +468,7 @@ async fn human_question_reply_cancel_and_attachment_frontier_preserve_fifo() {
         "fixture".into(),
     );
     let plan = attachments
-        .plan_add(
+        .plan_explicit_add(
             "t",
             vec![crate::attachments::AttachmentInput {
                 path: attachment_path.clone(),
@@ -676,7 +676,7 @@ async fn held_frontier_defers_the_replied_question_and_later_attachment() {
         "fixture".into(),
     );
     let plan = attachments
-        .plan_add(
+        .plan_explicit_add(
             "t",
             vec![crate::attachments::AttachmentInput {
                 path: path.clone(),

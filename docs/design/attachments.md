@@ -4,7 +4,7 @@
 
 `AttachmentService` は共用DbWorker、固定Config、data-dir、instance ID、有限attachment workerと制御file workerを持つ。UIから直接呼ばず、Control/driverのasync側から使う。通常ファイルの実体をディスクへコピーしない。保存するのは絶対パス、入力種別、選択、元node、送信時hash/属性/状態。
 
-`plan_add` はThread cwdに対して相対パスを解決し、現在の保護対象と追加分の送信可能rawサイズをworkerで確認する。同一パスを複数追加した場合も別要素として合計する。単一上限超過や読取り不能は後の準備で通知して会話継続するため、その実体を合計要求へ含めない。追加保護分だけで要求上限を超える場合は不採用。Controlは `add_tx` をoperation receiptのtransaction内で使い、planのselection revisionを再検査する。`list_tx` と `remove_tx` も同じ共通操作へ接続する。removeは選択をexcludedへ変えるだけで外部ファイルを削除しない。`AttachmentService::add` は最終source payloadに宣言済みのIDを登録する補助APIで、本文へ後付けしない。単体transactionを行い、CLI重複受付保証はControlのreceipt層が担う。最終本文のINSERTと登録の順序は[添付provenanceのM12境界](attachment-provenance.md)に従う。
+`plan_add` はThread cwdに対して相対パスを解決し、現在の保護対象と追加分の送信可能rawサイズをworkerで確認する。同一パスを複数追加した場合も別要素として合計する。単一上限超過や読取り不能は後の準備で通知して会話継続するため、その実体を合計要求へ含めない。追加保護分だけで要求上限を超える場合は不採用。Control registers with the transaction-local revision after the [registration check](#registration-check-600-776).`list_tx` と `remove_tx` も同じ共通操作へ接続する。removeは選択をexcludedへ変えるだけで外部ファイルを削除しない。`AttachmentService::add` は最終source payloadに宣言済みのIDを登録する補助APIで、本文へ後付けしない。単体transactionを行い、CLI重複受付保証はControlのreceipt層が担う。最終本文のINSERTと登録の順序は[添付provenanceのM12境界](attachment-provenance.md)に従う。
 
 `prepare(thread, cancel, force_reload)` は選択とrevisionをDBでsnapshot化する。Managed files are pinned once per distinct path immediately before file work, in a separate writer transaction that checks the selection revision and the managed row’s ready state. The inspection snapshot does not pin files. Leaseの最後のcloneがDropすると生存登録を外してmaintenanceを起こし、maintenanceが生存leaseを持たないpinを削除する。clipboard保存の呼出し側が去った場合も、writer完了でleaseが終わった後に同じpassが `creating` のままの行を `failed` にする（#450、[GC](gc.md#runtime-pin-release-and-crash-temporaries-450)）。読取りは有限workerの枠を得てから開始し、timeoutは枠待ちを含む。開始済みOS I/Oがtimeout/取消し後も残る場合、実closureがpermitとpinを持ち続ける。timeoutで見かけ上worker数を増やしたり、late結果を送信へ採用したりしない。
 
@@ -196,13 +196,18 @@ shared fact is `reason: spilled`, `ref: original_node_id`, no recorded
 The `read` action is `shellboy history read --node ORIGINAL_NODE_ID`. This is a
 documentation mapping, not a change to serialization or a migration.
 
-## External draft send planning fence (#600)
+## Registration check (#600, #776)
 
-An external attachment submission without a caller revision validates the
-inputs that determined its file plan in the owner write transaction: the
-live Thread's cwd and the identities and paths of still-protected attachments.
-Protection falling away after consumption only reduces the budget already
-measured; a new or changed protected input invalidates the plan. Appending a
-Run result to the selected history alone does not invalidate the file plan.
+`attachment.add` and a `draft.submit` without a caller revision validate the
+inputs of their file plan in the owner write transaction: the Thread must still
+be live, its cwd unchanged, and each still-protected attachment's identity and
+path must have been measured. Protection falling away only reduces the measured
+budget. Managed files must still be ready at registration. A changed cwd or
+unmeasured protected input refuses without saving the addition or submission;
+Core does not retry it.
+
+A Turn's history append, compaction, budget exclusion, or model change does not
+by itself invalidate registration. If an idle Thread was rewound or edited in
+between, accepted input goes to the new end under the ordinary delivery rules.
 Explicit draft revisions, atomic sender/attachment registration, and receipt
-replay keep their existing rules. No CLI or IPC shape changes.
+replay keep their existing rules.

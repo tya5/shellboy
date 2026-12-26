@@ -904,7 +904,7 @@ impl Store {
         &self,
         request: Request,
         caller: Option<Origin>,
-        plan: crate::attachments::AddPlan,
+        plan: crate::attachments::ExplicitAddPlan,
     ) -> Result<MutationResult> {
         request.validate()?;
         let request = Arc::new(request);
@@ -936,15 +936,17 @@ impl Store {
                             },
                             caller.as_ref(),
                         )?;
-                        if target_id != plan.thread_id {
+                        if target_id != plan.registration.thread_id {
                             return Err(error(
                                 ErrorCode::InvalidArgument,
                                 "Attachment target changed",
                             ));
                         }
-                        let current:Option<i64>=history::selection_revision(tx, &target_id, history::ThreadScope::Live).optional().map_err(sql_error)?;
-                        if current.is_none(){return Err(error(ErrorCode::ThreadNotFound,"Attachment target was deleted before acceptance"));}
-                        if current!=Some(plan.selection_revision){return Err(error(ErrorCode::InvalidState,"Attachment selection changed; retry from current Thread state"));}
+                        let selection_revision = plan.basis.validate(tx, &target_id)?;
+                        let registration = crate::attachments::AddPlan {
+                            selection_revision,
+                            ..plan.registration.clone()
+                        };
                         if let Some(origin)=caller.as_ref() {
                             let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution s JOIN tool_call c ON c.operation_id=s.id JOIN tool_group g ON g.id=c.group_id WHERE s.id=?1 AND s.owner_run_id=?2 AND s.turn_id=?3)",params![origin.execution_id,origin.run_id,origin.turn_id],|r|r.get(0)).map_err(sql_error)?;
                             if !valid { return Err(error(ErrorCode::InvalidState,"Attachment origin has no durable shell tool group")); }
@@ -953,13 +955,13 @@ impl Store {
                         let origin=caller.as_ref().map(|origin|json!({"kind":"shell","thread_id":origin.thread_id,"run_id":origin.run_id,"turn_id":origin.turn_id,"execution_id":origin.execution_id})).unwrap_or_else(||json!({"kind":"external_cli"}));
                         let target_run:Option<String>=tx.query_row("SELECT id FROM run WHERE thread_id=?1 AND state IN ('live','stopping')",[&target_id],|r|r.get(0)).optional().map_err(sql_error)?;
                         let held:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM run r LEFT JOIN turn u ON u.run_id=r.id WHERE r.thread_id=?1 AND (r.state='stopping' OR (r.state='live' AND u.state='recovery_wait')))",[&target_id],|r|r.get(0)).map_err(sql_error)?;
-                        let content=crate::attachments::DraftContent::appended(format!("Shellboy attachment addition v1: {}. This is a Shellboy auxiliary attachment operation, not a new human utterance.",origin),plan.files.len()).new_source_elements(&plan.files)?;
+                        let content=crate::attachments::DraftContent::appended(format!("Shellboy attachment addition v1: {}. This is a Shellboy auxiliary attachment operation, not a new human utterance.",origin),registration.files.len()).new_source_elements(&registration.files)?;
                         let payload=json!({"role":"user","content":content,"attachment_operation":{"operation_id":request.operation_id,"origin":origin}});
                         let body=payload.to_string();
                         tx.execute("INSERT INTO node(id,kind,created_at,payload_json,payload_bytes,body_hash)VALUES(?1,'event',?2,?3,?4,?5)",params![source,now,body,body.len() as i64,hash(body.as_bytes())]).map_err(sql_error)?;
                         tx.execute("INSERT INTO attachment_delivery(node_id,thread_id,status,operation_id,origin_json,created_at,target_run_id)VALUES(?1,?2,?3,?4,?5,?6,?7)",params![source,target_id,if held {"held"} else {"accepted"},request.operation_id,origin.to_string(),now,target_run]).map_err(sql_error)?;
                         let mut outputs = super::outputs::Batch::default();
-                        let mut attached = crate::attachments::add_tx(tx,&plan,Some(&source))?;
+                        let mut attached = crate::attachments::add_tx(tx,&registration,Some(&source))?;
                         bump_roots(tx)?;
                         store.index.authorize_new_tx(tx,std::slice::from_ref(&source))?;
                         let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[&target_id],|r|r.get(0)).map_err(sql_error)?;
