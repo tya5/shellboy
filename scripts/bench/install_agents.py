@@ -1,38 +1,50 @@
 #!/usr/bin/env python3
-"""Install the pinned #116 comparison agents into a new directory (Linux x86_64).
-
-No login, credentials or global install: npm packages go to PREFIX/npm with a
-private npm cache and HOME, and jcode's release tarball is checked against the
-release's SHA256SUMS. Writes PREFIX/provenance.json and PREFIX/agents.args
-(the `--agent NAME=PATH` arguments for compare.py, one per line).
-"""
+"""Fetch digest-pinned native Linux x64 executables without running installers."""
 import argparse
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tarfile
 from urllib.request import urlopen
 
-NPM = {
-    'claude-code': ('@anthropic-ai/claude-code', '2.1.316', 'https://github.com/anthropics/claude-code'),
-    'codex': ('@openai/codex', '0.166.0', 'https://github.com/openai/codex'),
-    'opencode': ('opencode-ai', '1.19.5', 'https://github.com/sst/opencode'),
+# Stable releases resolved 2026-12-26 UTC. npm values are registry SRI digests;
+# GitHub values are published release asset SHA-256 digests.
+PINS = {
+    'shellboy': ('0.31.0', 'https://github.com/tya5/shellboy/releases/download/v0.31.0/shellboy-v0.31.0-x86_64-unknown-linux-gnu.tar.gz',
+                 'sha256', 'd7917d99561ab6e5764c6be915dc652ff42a920b9294aedcfc03a8e2fc13c139', 'shellboy'),
+    'claude-code': ('2.1.358', 'https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz',
+                    'sha512', 'hJzq7K+oWwLZAe6VlpCAvk2WE3ZQKybzSveBE3a+9VD5ICQHkoc+J5wu1aiabJuTafMImHES9i9CQYI6LfF1KA==', 'claude'),
+    'codex': ('0.180.0', 'https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz',
+              'sha512', 'J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==', 'codex'),
+    'opencode': ('1.19.6', 'https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-1.19.6.tgz',
+                 'sha512', 'SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A==', 'opencode'),
+    'jcode': ('1.11.7', 'https://github.com/1jehuang/jcode/releases/download/v1.11.7/jcode-linux-x86_64.tar.gz',
+              'sha256', 'b8188deb7f65b1297570bfff213e8e891538895ecf7719018e89810132c7372f', 'jcode'),
 }
-JCODE = ('v0.99.1', 'https://github.com/1jehuang/jcode/releases/download/{tag}/{name}')
-JCODE_ASSET = 'jcode-linux-x86_64.tar.gz'
 
 
-def sha256(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+def verify(archive, algorithm, expected):
+    with archive.open('rb') as handle:
+        digest = hashlib.file_digest(handle, algorithm)
+    actual = digest.hexdigest() if algorithm == 'sha256' else base64.b64encode(digest.digest()).decode('ascii')
+    if actual != expected:
+        raise ValueError(f'{algorithm} digest mismatch')
 
 
-def fetch(url):
-    with urlopen(url, timeout=120) as response:
-        return response.read()
+def extract_binary(archive, filename, target):
+    with tarfile.open(archive, 'r:gz') as tar:
+        members = [member for member in tar if member.isfile() and Path(member.name).name == filename]
+        if len(members) != 1:
+            raise ValueError(f'expected one regular archive member named {filename}, found {len(members)}')
+        with tar.extractfile(members[0]) as source, target.open('xb') as output:
+            shutil.copyfileobj(source, output)
+    target.chmod(0o755)
+    with target.open('rb') as handle:
+        return hashlib.file_digest(handle, 'sha256').hexdigest()
 
 
 def main():
@@ -43,60 +55,25 @@ def main():
         parser.error('Pinned artifacts are Linux x86_64 only')
     prefix = args.prefix.resolve()
     prefix.mkdir(parents=True, exist_ok=False)
-    npm_dir, scratch = prefix / 'npm', prefix / 'install-home'
-    scratch.mkdir()
-    env = {key: os.environ[key] for key in ('PATH', 'LANG') if key in os.environ}
-    env.update(HOME=str(scratch), npm_config_cache=str(scratch / 'npm-cache'),
-               npm_config_update_notifier='false', XDG_CONFIG_HOME=str(scratch / 'config'),
-               XDG_DATA_HOME=str(scratch / 'data'), XDG_STATE_HOME=str(scratch / 'state'),
-               XDG_CACHE_HOME=str(scratch / 'cache'))
-    specs = [f'{package}@{version}' for package, version, _ in NPM.values()]
-    subprocess.run(['npm', 'install', '--prefix', str(npm_dir), '--no-audit', '--no-fund',
-                    '--no-save', *specs], env=env, check=True)
-    npm_version = subprocess.run(['npm', '--version'], env=env, capture_output=True, text=True).stdout.strip()
-    node_version = subprocess.run(['node', '--version'], env=env, capture_output=True, text=True).stdout.strip()
-    modules = npm_dir / 'node_modules'
-    paths = {
-        'claude-code': (modules / '.bin/claude').resolve(strict=True),
-        # The npm `codex` command is a Node launcher for this native binary;
-        # measure the agent itself, as for the other native binaries.
-        'codex': next((modules / '@openai').glob('codex-linux-x64/vendor/*/bin/codex')).resolve(strict=True),
-        'opencode': (modules / '.bin/opencode').resolve(strict=True),
-    }
-    provenance = {'node': node_version, 'npm': npm_version, 'agents': {}}
-    for name, (package, version, repo) in NPM.items():
-        installed = json.loads((modules / package / 'package.json').read_text())['version']
-        if installed != version:
-            raise SystemExit(f'{package} installed {installed}, pinned {version}')
-        view = subprocess.run(['npm', 'view', f'{package}@{version}', 'dist', '--json'], env=env,
-                              capture_output=True, text=True, check=True)
-        dist = json.loads(view.stdout)
-        provenance['agents'][name] = {
-            'method': f'npm install {package}@{version} (private prefix)', 'source': repo,
-            'package_tarball': dist.get('tarball'), 'package_integrity': dist.get('integrity'),
-            'executable': str(paths[name]), 'executable_sha256': sha256(paths[name])}
-    tag = JCODE[0]
-    sums = fetch(JCODE[1].format(tag=tag, name='SHA256SUMS')).decode()
-    expected = next(line.split()[0] for line in sums.splitlines() if line.endswith(JCODE_ASSET))
-    url = JCODE[1].format(tag=tag, name=JCODE_ASSET)
-    archive = fetch(url)
-    if hashlib.sha256(archive).hexdigest() != expected:
-        raise SystemExit('jcode archive does not match release SHA256SUMS')
-    jcode_dir = prefix / 'jcode'
-    jcode_dir.mkdir()
-    (jcode_dir / JCODE_ASSET).write_bytes(archive)
-    with tarfile.open(jcode_dir / JCODE_ASSET) as tar:
-        tar.extractall(jcode_dir, filter='data')
-    binary = next(path for path in jcode_dir.rglob('jcode*') if path.is_file()
-                  and os.access(path, os.X_OK) and not path.name.endswith('.tar.gz'))
-    paths['jcode'] = binary.resolve()
-    provenance['agents']['jcode'] = {
-        'method': f'GitHub release {tag} {JCODE_ASSET}, verified against SHA256SUMS',
-        'source': 'https://github.com/1jehuang/jcode', 'archive_url': url, 'archive_sha256': expected,
-        'executable': str(paths['jcode']), 'executable_sha256': sha256(paths['jcode'])}
-    shutil.rmtree(scratch)
-    (prefix / 'provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
-    (prefix / 'agents.args').write_text(''.join(f'--agent\n{name}={path}\n' for name, path in paths.items()))
+    provenance, arguments = {}, []
+    for name, (version, url, algorithm, digest, filename) in PINS.items():
+        path = prefix / name
+        entry = {'version': version, 'archive_url': url, 'integrity_algorithm': algorithm,
+                 'archive_integrity': digest}
+        provenance[name] = entry
+        archive = prefix / 'download.tgz'
+        try:
+            with urlopen(url, timeout=120) as response, archive.open('xb') as output:
+                shutil.copyfileobj(response, output)
+            verify(archive, algorithm, digest)
+            entry['executable_sha256'] = extract_binary(archive, filename, path)
+            arguments.extend(['--agent', f'{name}={path}'])
+        except (OSError, ValueError, tarfile.TarError) as error:
+            entry['error'] = f'{type(error).__name__}: {error}'
+        finally:
+            archive.unlink(missing_ok=True)
+    (prefix / 'provenance.json').write_text(json.dumps({'agents': provenance}, indent=2) + '\n')
+    (prefix / 'agents.args').write_text(''.join(f'{line}\n' for line in arguments))
     print(json.dumps(provenance, indent=2))
 
 

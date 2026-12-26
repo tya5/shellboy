@@ -22,6 +22,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from bench.peak import PeakSampler  # noqa: E402
 from dev.pty_capture import Frames, ServeEvents  # noqa: E402
 
 PROMPTS = (
@@ -287,7 +288,7 @@ def measure_case(binary, sessions, observe_io=False):
                 model.allowed_threads.add(thread['thread_id'])
                 model.traffic_threads[thread['thread_id']] = index
             result = {'n': sessions, 'baseline': sample_pss(owner.pid), 'rounds': []}
-            with ThreadPoolExecutor(max_workers=sessions) as pool:
+            with PeakSampler(lambda: sample_pss(owner.pid)) as peak, ThreadPoolExecutor(max_workers=sessions) as pool:
                 for index, prompt in enumerate(PROMPTS):
                     barrier = threading.Barrier(sessions)
 
@@ -310,6 +311,7 @@ def measure_case(binary, sessions, observe_io=False):
                 result['traffic'] = traffic.result()
                 result['storage'] = storage([Path(env['HOME']), root / 'data'])
             cli(binary, root, env, 'shutdown')
+            result['in_flight_pss'] = peak.result()
             stopped = events.wait_for('stopped', TIMEOUT)
             owner.wait(timeout=TIMEOUT)
             if owner.returncode or stopped.get('ok') is not True:

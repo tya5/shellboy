@@ -88,19 +88,12 @@ uses a different metric and must not be directly compared to these PSS values.
 
 ## Manual CI
 
-In Actions, select **Rust checks**, Run workflow, choose the desired ref and enable
-`footprint`. Or:
-
-```sh
-gh workflow run ci.yml --ref YOUR_BRANCH -f footprint=true
-```
-
-The opt-in `footprint` job uses Linux, builds a release binary, and uploads
-`shellboy-footprint-linux-<source SHA>/result.json`, including on measurement
-failure. It is not run on normal main pushes and is not a performance acceptance
-gate. Numbers have no pass/fail criteria; instrumentation/cleanup failures still
-fail the optional job and set JSON `status: error`, so broken observations cannot
-masquerade as valid samples. Standard correctness checks remain separate jobs.
+The existing `footprint` dispatch input runs only the cross-agent job on Ubuntu
+24.04. There is no scheduled job, native correctness qualification, or memory
+gate. It records three fresh cases per agent and N, including both Codex
+process shapes, with startup probes omitted. It writes the result and input
+provenance as the `agent-comparison-linux-<SHA>` artifact, including on failure.
+Stage 1 remains available using the Linux command above.
 
 Portable unit checks (including synthetic `/proc` fixtures):
 
@@ -145,36 +138,15 @@ these exact versions on this fake workload only, never real-model performance.
 
 ### Reproduce
 
-On Linux x86_64 with Python 3.11+, Node/npm (CI pins Node 22.23.4) and the
-Shellboy release binary from the stage-1 build:
-
-```sh
-python3 scripts/bench/install_agents.py /tmp/bench-agents      # pinned, no login
-mapfile -t agents < /tmp/bench-agents/agents.args
-python3 scripts/bench/compare.py --agent shellboy=target/release/shellboy "${agents[@]}" \
-  --provenance /tmp/bench-agents/provenance.json --out /tmp/compare.json
-```
-
-Or dispatch `ci.yml` with `footprint=true` (`gh workflow run ci.yml --ref BRANCH -f
-footprint=true`): the `compare` job uploads
-`agent-comparison-linux-<SHA>/result.json` next to the stage-1 artifact.
-`--sessions` and `--startup-runs` (default 1 5 10 20 and 5) shorten a run;
-`--smoke` checks the protocols on any OS without PSS (not a measurement; jcode
-is refused off Linux because its first macOS TUI start registered a launchd
-hotkey agent outside the temporary HOME).
-
-`install_agents.py` installs into a new directory with a private npm prefix,
-cache and HOME, verifies the jcode tarball against its release `SHA256SUMS`,
-and writes `provenance.json` (method, source, npm tarball/integrity, executable
-SHA-256). Pinned versions:
-
-| Agent | Version | Installed from | Executable measured |
-|---|---|---|---|
-| Shellboy | the checked-out commit | `cargo build --locked --release` | `target/release/shellboy` |
-| Claude Code | 2.1.316 | npm `@anthropic-ai/claude-code` | the package's native `claude` |
-| Codex CLI | 0.166.0 | npm `@openai/codex` | native `codex` from `@openai/codex-linux-x64` (the npm `codex` Node launcher is skipped) |
-| opencode | 1.19.5 | npm `opencode-ai` | the package's native `opencode` |
-| jcode | v0.99.1 | GitHub release `jcode-linux-x86_64.tar.gz` | the release binary |
+The workflow fetches digest-pinned native Linux x64 binaries via
+`install_agents.py` and runs the benchmark unprivileged in a network namespace
+with only loopback enabled. It uses the published Shellboy binary, not a build
+from the harness commit. The installer records verified archive digests and
+executable SHA-256 values. Failed install or workload cases are unavailable,
+not zero. The output includes three independent cases per N, after-round PSS,
+and periodic in-flight observations (100 ms target interval, not a true peak).
+Use the workflow's command and isolation settings to reproduce. The bench
+argument `--startup-runs 0` skips the optional historical PTY probe.
 
 ### Fake Model
 
@@ -209,6 +181,7 @@ descendants (stage-1 rules), and `processes` lists each `comm`.
 | Shellboy | one `serve` owner, N threads (stage-1 runner) | `config.toml` connection `base_url` | `response_max_retries=0`, OSC52 copy, no bell |
 | Claude Code | N `claude -p --input-format stream-json --output-format stream-json --verbose` | `ANTHROPIC_BASE_URL`, dummy `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`/`ANTHROPIC_SMALL_FAST_MODEL` | `--permission-mode bypassPermissions`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1` |
 | Codex CLI | N `codex app-server` (JSON-RPC), one thread each | `CODEX_HOME/config.toml` provider `bench` (`wire_api="responses"`, dummy `env_key`) | `approval_policy="never"`, `sandbox_mode="danger-full-access"`, retries 0 |
+| Codex CLI (shared) | one `codex app-server` (JSON-RPC), N threads | same as per-session | same as per-session |
 | opencode | one `opencode serve`, N sessions (`?directory=` per workspace) | `opencode.json` provider via `@ai-sdk/openai-compatible` `baseURL`, dummy key | `permission` allow, `autoupdate=false`, `share=disabled`, models/LSP download off |
 | jcode | one `jcode serve`, N sessions over its debug socket | `--provider openai-compatible`, `JCODE_OPENAI_COMPAT_API_BASE`, dummy `OPENAI_COMPAT_API_KEY` | `JCODE_MEMORY_ENABLED=0`, `JCODE_NO_TELEMETRY=1`, `--no-update --no-selfdev` |
 
@@ -264,7 +237,8 @@ two Shellboy startup numbers are not interchangeable.
 - Disabled features (jcode memory, permission/sandbox systems, telemetry) may
   change memory relative to a default install. opencode loads its provider
   package at runtime; any network fetch it makes is part of its startup.
-- One runner, sequential agents, shared CI hardware; repeat runs to see
-  variance. PSS is sampled after rounds, not a peak. Agents that keep
+- One runner, sequential agents, shared CI hardware; the repeated cases show
+  within-run variation. After-round PSS and periodic in-flight samples are not
+  true peaks. Agents that keep
   short-lived helpers get up to ten snapshots (`snapshot_attempts`) instead of
   stage 1's three; persistent process churn is still an error.
