@@ -707,10 +707,9 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
         &mut output,
         &[
             "索引処理の実行確認",
-            "失敗した許可済み索引作業",
-            "資料数: 0",
-            "対象文字数: 0",
-            "Yで実行",
+            "索引作成の一時停止を解除",
+            "再開できる資料: 0",
+            "Y 実行",
         ],
     )
     .await;
