@@ -23,7 +23,7 @@ PINS = {
     'opencode': ('1.19.6', 'https://registry.npmjs.org/opencode-linux-x64/-/opencode-linux-x64-1.19.6.tgz',
                  'sha512', 'SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A==', 'opencode'),
     'jcode': ('1.11.7', 'https://github.com/1jehuang/jcode/releases/download/v1.11.7/jcode-linux-x86_64.tar.gz',
-              'sha256', 'b8188deb7f65b1297570bfff213e8e891538895ecf7719018e89810132c7372f', 'jcode'),
+              'sha256', 'b8188deb7f65b1297570bfff213e8e891538895ecf7719018e89810132c7372f', 'jcode-linux-x86_64.bin'),
 }
 
 
