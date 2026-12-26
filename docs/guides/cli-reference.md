@@ -747,6 +747,9 @@ for snapshot states, pre-retry cursor tracking, unknown/expired epochs and held-
 
 `index status [--scope all | --thread ID... | --source NODE_ID...] [--space ID] [--coverage [--coverage-cursor CURSOR]]` reports job counts, spaces, pause and shrink state. The wire argument `inventory` (default true; the CLI always sends the default) can be set to false by a program that needs only the pause and the live work: `done`, `segments`, `vector_payload_bytes`, `retained_vector_payload_bytes` and `shrink` are then absent, never 0. `--coverage` adds `coverage_window` for one bounded window of the selection: `coverage` counts, `evaluated_sources`, `inspected_memberships`, `unverified_sources[{source_id,reason}]`, `window_complete`, `scope_exhausted`, `next_cursor`, `selection` and `read_at`. Continue with `--coverage-cursor` and the same selection; a cursor for another selection or embedding profile is `cursor_expired`. Windows are separate reads and are never summed. See [coverage windows](history-and-search.md#coverage-windows).
 
+`index status` exposes `shrink.requeue_agreed`: `true` records consent to
+automatic requeue, not actual queueing, charges, or completion.
+
 An unscoped `index preview` during a pause adds `paused`, `admissions`,
 `prepared_jobs`, and `effects`. Unsplit admissions contribute to the source count,
 not segment or character totals. These are held inputs, not a charge estimate.
@@ -805,11 +808,10 @@ with a live/stopping Run. If a refusal calls for a new preview, inspect the new
 result before confirming again. Success returns `result.accepted: true`.
 
 A refused `thread delete` or `thread delete-set` may have disabled definitions.
-If it did, `error.details.disabled_schedules` gives exact `total` and up to
-100 `items` in schedule ID order (`thread_id`, `schedule_id`, `kind`: `time` or
-`service`). This reports changes, not current state. If the report is truncated
-or the receipt is uncertain, inspect `schedule list` and `service list`. A drain
-storage failure can return the report without saving it for replay.
+When present, `error.details.disabled_schedules` reports changes, not current
+state: exact `total` and up to 100 `items` in schedule ID order (`thread_id`,
+`schedule_id`, `kind`: `time` or `service`). If the report is absent or truncated,
+or the outcome is uncertain, inspect `schedule list` and `service list`.
 
 
 ## Read a wait outcome
@@ -1051,9 +1053,11 @@ not commands to execute or permission to retry.
 | `model_request_rejected` | Provider rejected the request (not a rate, timeout or context limit). Inspect the selected connection and model with `shellboy config get`. |
 | `model_request_failed` | Other saved model failures. Inspect `shellboy turn get --turn ID` before retrying, or follow the more specific hint when present. |
 
-Attachment registration can fail with `operation_conflict` and
-`details.reason: expected_attachment_selection_changed` if its measured inputs
-changed; refresh the Thread and attachment selection before trying again.
+Attachment registration can refuse changed inputs (`expected_attachment_selection_changed`);
+native draft submission can also refuse a changed Thread revision
+(`expected_thread_revision_changed`). Both are `operation_conflict` reasons with
+`request_may_have_been_applied: false`. Refresh the target and attachments;
+for a refused send, submit from the retained draft with a fresh plan.
 
 For continuation refusals, use one error per recovery action: restart without an unusable cursor (`cursor_expired`), restore the requested encoding (`cursor_encoding_mismatch`), or read the retained range after output loss (`output_expired`). An invalid initial selector is `invalid_argument`; size limits keep their own refusals. `events wait` still returns a successful `resync_required` with a fresh cursor when the owner changes.
 
@@ -1077,7 +1081,9 @@ Argument-free `compact` follows spill then summary. `--spill` / `--summary` / `-
 
 For a Thread on an agent connection, `thread get` returns `agent_context` `{used, size}` (tokens, as the agent reported them at the end of its last Turn; absent when the agent reported none or its session was replaced) and no `effective_auto_compact_at`, `effective_auto_compact_target_percent` or `effective_summary_max_chars`. `agent_context` is not billed usage and Core never estimates it. During a long Turn it shows the value after the previous Turn. `thread get` `context_usage` returns current estimates, connection guidance, and latest successful measured usage. Edit results include `before_tokens` / `after_tokens` / `target_tokens` / `cache_invalidated_tokens`, `omitted_nodes`, `marker_node_id`, and `warnings`. Automatic maximum reduction returns `target_tokens: null`; explicit manual edits retain their target. These are not exact tokenizer values or cache-hit guarantees. See [input size and range editing](history-and-search.md#input-size-and-range-editing).
 
-`thread get` also exposes optional `last_reported_selection` (`model`,
+### Last reported model selection
+
+`thread get` exposes optional `last_reported_selection` (`model`,
 `model_name`, `effort`) from the newest ended conversation attempt, distinct from
 configured selection. If that attempt reported none, the field is absent; a running
 attempt or a summary does not replace it. `status` still reports per attempt.

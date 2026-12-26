@@ -465,6 +465,8 @@ limit on provider input or charges.
 
 ## 4. Change connection or model
 
+The configured model can differ from the [selection reported by the latest ended attempt](cli-reference.md#last-reported-model-selection).
+
 `/model` alone shows the current selection. `/models` retrieves the current connection's model list. Type to filter, select with Up/Down, and press Enter to change the current conversation's model. Esc only closes the list. Use `/models CONNECTION` for another connection. To set values directly:
 
 ```text
@@ -805,7 +807,8 @@ Ctrl+Q or `/quit` closes only the terminal client and drains pending client
 saves on a normal exit. Losing just the TUI terminal also leaves Core,
 Runs, and schedules running; a forced exit can lose edits not yet saved.
 Relaunch with the same configuration and data directory to restore the saved
-Thread, draft text and attachments, and reading position or follow mode.
+Thread, draft text and attachments, and reading position or follow mode. If the saved position is no longer on the selected path, the
+TUI adjusts where the view opens.
 If the connection to Core drops, the TUI stays open and reports the reason.
 `/reconnect` checks the original Core instance; it does not replay writes or
 attach to a replacement process. If Core has exited, quit and relaunch.
