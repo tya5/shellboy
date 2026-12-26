@@ -1663,7 +1663,7 @@ The measured history, raw output and managed attachment counts distinguish
 bytes shared with another live Thread. They are informational, not deletion
 savings; use the operation's own preview to qualify any destructive change.
 
-Within an authorized deletion task, use `shellboy thread delete-preview --thread THREAD_ID` (add `--descendants` to include descendants) to inspect blocking Runs, targeted descendants, and direct sharing, source, and attachment references. This is neither deletion authorization nor a guarantee of GC capacity; `reclaimable_bytes` is null. Actual delete rechecks current state and commits saved draft/view cleanup with the Thread deletion. `save_failed` means it rolled back; do not report that the Thread was removed. See [Recovery and storage](recovery-and-storage.md) and [CLI reference](cli-reference.md).
+Within an authorized deletion task, use `shellboy thread delete-preview --thread THREAD_ID` (add `--descendants` to include descendants) to inspect blocking Runs, targeted descendants, and direct sharing, source, and attachment references. This is neither deletion authorization nor a guarantee of GC capacity; `reclaimable_bytes` is null. Actual delete rechecks current state and commits saved draft/view cleanup with the Thread deletion. If a refusal says the delete left schedules or services off, inspect those definitions and only re-enable the ones you want with `shellboy schedule enable` or `shellboy service start`. `save_failed` means it rolled back; do not report that the Thread was removed. See [Recovery and storage](recovery-and-storage.md) and [CLI reference](cli-reference.md).
 
 ## Backfilling old embeddings and checking cost
 
