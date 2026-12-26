@@ -889,18 +889,87 @@ impl ServiceSettlement {
     }
 }
 
+#[derive(serde::Serialize)]
+struct DisabledDefinition {
+    thread_id: String,
+    schedule_id: String,
+    kind: String,
+}
+
+#[derive(Default, serde::Serialize)]
+struct DisabledDefinitions {
+    total: usize,
+    items: Vec<DisabledDefinition>,
+    #[serde(skip)]
+    services: usize,
+}
+
+impl DisabledDefinitions {
+    fn record(&mut self, definition: DisabledDefinition) {
+        const MAX_ITEMS: usize = 100;
+        self.total += 1;
+        self.services += usize::from(definition.kind == "service");
+        let index = self
+            .items
+            .partition_point(|item| item.schedule_id < definition.schedule_id);
+        if index < MAX_ITEMS {
+            if self.items.len() == MAX_ITEMS {
+                self.items.pop();
+            }
+            self.items.insert(index, definition);
+        }
+    }
+}
+
+fn with_disabled_definitions(mut error: ApiError, disabled: &DisabledDefinitions) -> ApiError {
+    use std::fmt::Write;
+
+    if disabled.total == 0 {
+        return error;
+    }
+    let services = disabled.services;
+    let schedules = disabled.total - services;
+    if !error.message.ends_with('.') {
+        error.message.push('.');
+    }
+    let schedule_word = if schedules == 1 {
+        "schedule"
+    } else {
+        "schedules"
+    };
+    let service_word = if services == 1 { "service" } else { "services" };
+    write!(error.message, " This delete turned off {schedules} {schedule_word} and {services} {service_word} and left them off; use `shellboy schedule enable` or `shellboy service start` for definitions that still exist.").expect("writing to a String");
+    error.details.get_or_insert_with(|| serde_json::json!({}))["disabled_schedules"] =
+        serde_json::json!(disabled);
+    error
+}
+
 fn disable_and_stop(
     tx: &Transaction<'_>,
     key: &str,
     by_thread: bool,
     removing: bool,
+    disabled: &mut DisabledDefinitions,
 ) -> Result<Vec<String>, StorageError> {
     let column = if by_thread { "thread_id" } else { "id" };
-    tx.execute(
-        &format!("UPDATE schedule SET enabled=0 WHERE kind='time' AND {column}=?1"),
-        [key],
-    )?;
-    disable_services(tx, key, by_thread)?;
+    if by_thread {
+        let mut update = tx.prepare("UPDATE schedule SET enabled=0,next_at=CASE WHEN kind='service' THEN NULL ELSE next_at END WHERE thread_id=?1 AND enabled=1 RETURNING id,kind")?;
+        for row in update.query_map([key], |row| {
+            Ok(DisabledDefinition {
+                thread_id: key.to_owned(),
+                schedule_id: row.get(0)?,
+                kind: row.get(1)?,
+            })
+        })? {
+            disabled.record(row?);
+        }
+    } else {
+        tx.execute(
+            "UPDATE schedule SET enabled=0 WHERE kind='time' AND id=?1",
+            [key],
+        )?;
+        disable_services(tx, key, false)?;
+    }
     let ids=tx.prepare(&format!("SELECT s.id FROM schedule q JOIN shell_execution s ON s.schedule_id=q.id WHERE q.{column}=?1 AND s.state IN ('starting','running','stopping')"))?.query_map([key],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let intent = if by_thread {
         ShellStopIntent::ThreadDeletion
@@ -958,7 +1027,7 @@ pub(super) async fn delete(
     let command = request.command;
     let prepare = command.clone();
     let prepared = async {
-        let (targets, executions) = control
+        let (targets, executions, disabled) = control
             .store
             .database
             .call(move |db| {
@@ -990,11 +1059,18 @@ pub(super) async fn delete(
                 };
                 targets.sort_unstable();
                 let mut executions = Vec::new();
+                let mut disabled = DisabledDefinitions::default();
                 for target in &targets {
-                    executions.extend(disable_and_stop(&tx, target, by_thread, removing)?);
+                    executions.extend(disable_and_stop(
+                        &tx,
+                        target,
+                        by_thread,
+                        removing,
+                        &mut disabled,
+                    )?);
                 }
                 tx.commit()?;
-                Ok((targets, executions))
+                Ok((targets, executions, disabled))
             })
             .await
             .map_err(super::storage_error)?;
@@ -1009,8 +1085,10 @@ pub(super) async fn delete(
                 let _ = committed.send(());
             }
         }
-        drain(control, &executions).await?;
-        Ok::<_, ApiError>((targets, executions))
+        drain(control, &executions)
+            .await
+            .map_err(|error| with_disabled_definitions(error, &disabled))?;
+        Ok::<_, ApiError>((targets, executions, disabled))
     }
     .await;
     if prepared.as_ref().is_err_and(ApiError::is_storage_failure) {
@@ -1019,8 +1097,8 @@ pub(super) async fn delete(
     let effects = control
         .store
         .finalize_deletion(request.operation_id, move |tx| {
-            let (targets, executions) = prepared?;
-            match command {
+            let (targets, executions, disabled) = prepared?;
+            let finish = || match command {
                 Command::ThreadDelete(args) => {
                     let mut current = super::db::delete_targets(tx, &args)?;
                     current.sort_unstable();
@@ -1059,7 +1137,8 @@ pub(super) async fn delete(
                     result.changed_threads.push(thread);
                     Ok(result)
                 }
-            }
+            };
+            finish().map_err(|error| with_disabled_definitions(error, &disabled))
         })
         .await?;
     let signals = control.store.database.signals();
@@ -1292,6 +1371,157 @@ mod tests {
         );
     }
 
+    #[test]
+    fn thread_delete_refusal_report_is_bounded_in_id_order() {
+        let mut disabled = DisabledDefinitions::default();
+        for index in (0..103).rev() {
+            disabled.record(DisabledDefinition {
+                thread_id: "target".into(),
+                schedule_id: format!("{index:03}"),
+                kind: if index == 102 { "service" } else { "time" }.into(),
+            });
+        }
+        let error = with_disabled_definitions(
+            ApiError::new(crate::protocol::ErrorCode::InvalidState, "Refused"),
+            &disabled,
+        );
+        assert!(error.message.contains("102 schedules and 1 service"));
+        let details = error.details.unwrap();
+        assert_eq!(details["disabled_schedules"]["total"], 103);
+        let items = details["disabled_schedules"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 100);
+        for (index, item) in items.iter().enumerate() {
+            assert_eq!(item["schedule_id"], format!("{index:03}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn thread_delete_refusal_attributes_disabling_once() {
+        deletion_refusal(false).await;
+    }
+
+    #[tokio::test]
+    async fn thread_delete_set_refusal_attributes_disabling_once() {
+        deletion_refusal(true).await;
+    }
+
+    async fn deletion_refusal(exact_set: bool) {
+        use crate::protocol::{ErrorCode, ThreadDeleteArgs, ThreadDeleteSetCommitArgs};
+
+        let root = tempfile::tempdir().unwrap();
+        let owner =
+            crate::app::DataOwner::start(None, Some(root.path().join("data")), root.path().into())
+                .await
+                .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        owner.db.call(move |db| {
+            db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('target','.','','p','m','now'),('selected','.','','p','m','now');
+                INSERT INTO schedule(id,thread_id,kind,once_at,enabled,cwd,command) VALUES
+                ('z-timer','target','time',1,1,'.','true'),('off','target','time',1,0,'.','true');
+                INSERT INTO shell_execution(id,schedule_id,operation_id,state,cwd,shell_json,input_encoding,output_encoding,stdin_state,started_at) VALUES('held','z-timer','held','starting','.','{}','utf-8','utf-8','closed','now');")?;
+            db.execute("INSERT INTO schedule(id,thread_id,kind,enabled,cwd,command) VALUES('a-service',?1,'service',1,'.','true')", [if exact_set {"selected"} else {"target"}])?;
+            Ok(())
+        }).await.unwrap();
+        let command = if exact_set {
+            let thread_ids: Vec<String> = vec!["target".into(), "selected".into()];
+            let preview_marker = crate::deletion::target_marker(["selected", "target"]);
+            Command::ThreadDeleteSet(ThreadDeleteSetCommitArgs {
+                thread_ids,
+                preview_marker,
+            })
+        } else {
+            Command::ThreadDelete(ThreadDeleteArgs {
+                thread_id: "target".into(),
+                descendants: false,
+                preview_marker: None,
+            })
+        };
+        let request = |id| {
+            Request::new(
+                format!("{}:{id}", owner.operation_epoch.current()),
+                command.clone(),
+            )
+        };
+        let first = request("first");
+        let second = request("second");
+        let start_delete = |request: Request| {
+            let (committed, receipt) = tokio::sync::oneshot::channel();
+            assert!(
+                control
+                    .schedule_stop_committed
+                    .lock()
+                    .unwrap()
+                    .replace(("target".into(), committed))
+                    .is_none()
+            );
+            let worker = control.clone();
+            (
+                receipt,
+                tokio::spawn(async move { worker.request(request).await }),
+            )
+        };
+        crate::test_watchdog::watchdog("thread delete refusal after prepare", async {
+            let (committed, first_call) = start_delete(first.clone());
+            committed.await.unwrap();
+            let (committed, second_call) = start_delete(second.clone());
+            committed.await.unwrap();
+            owner
+                .db
+                .call(|db| {
+                    let tx = db.transaction()?;
+                    super::super::db::start_run_tx(&tx, "target", json!(null), "now", None, None)?;
+                    tx.commit()?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let early = control.request(request("early")).await.error.unwrap();
+            assert_eq!(early.code, ErrorCode::InvalidState);
+            assert!(early.details.is_none());
+            assert!(control.shell_start_intent("held", false).await.unwrap().0);
+            let first_error = first_call.await.unwrap().error.unwrap();
+            let second_error = second_call.await.unwrap().error.unwrap();
+            assert_eq!(first_error.code, ErrorCode::InvalidState);
+            let service_thread = if exact_set { "selected" } else { "target" };
+            assert_eq!(
+                first_error.details,
+                Some(json!({"disabled_schedules": {"total": 2, "items": [
+                    {"thread_id": service_thread, "schedule_id": "a-service", "kind": "service"},
+                    {"thread_id": "target", "schedule_id": "z-timer", "kind": "time"}
+                ]}}))
+            );
+            assert!(first_error.message.contains("1 schedule and 1 service"));
+            assert_eq!(second_error, early);
+            assert_eq!(control.request(first).await.error.unwrap(), first_error);
+            owner
+                .db
+                .call(|db| {
+                    assert_eq!(
+                        db.query_row("SELECT count(*) FROM schedule WHERE enabled=1", [], |r| r
+                            .get::<_, i64>(
+                            0
+                        ))?,
+                        0
+                    );
+                    assert_eq!(
+                        db.query_row(
+                            "SELECT count(*) FROM thread WHERE deleted_at IS NOT NULL",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )?,
+                        0
+                    );
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        })
+        .await
+        .unwrap();
+        control.shutdown().await.unwrap();
+        owner.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn deletion_reopen_observes_only_committed_boundaries() {
         use crate::protocol::{ErrorCode, ThreadDeleteArgs};
@@ -1338,7 +1568,16 @@ mod tests {
                     .database
                     .call(|db| {
                         let tx = db.transaction()?;
-                        assert_eq!(disable_and_stop(&tx, "target", true, true)?, ["x"]);
+                        assert_eq!(
+                            disable_and_stop(
+                                &tx,
+                                "target",
+                                true,
+                                true,
+                                &mut DisabledDefinitions::default()
+                            )?,
+                            ["x"]
+                        );
                         tx.commit()?;
                         Ok(())
                     })
@@ -1442,7 +1681,13 @@ mod tests {
             .db
             .call(|db| {
                 let tx = db.transaction()?;
-                let mut ids = disable_and_stop(&tx, "target", true, true)?;
+                let mut ids = disable_and_stop(
+                    &tx,
+                    "target",
+                    true,
+                    true,
+                    &mut DisabledDefinitions::default(),
+                )?;
                 ids.sort();
                 tx.commit()?;
                 Ok(ids)
