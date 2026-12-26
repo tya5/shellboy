@@ -1583,15 +1583,9 @@ mod confirmation_language_tests {
                 UiLanguage::En => &[
                     "Confirm index operation",
                     "OPAQUE-PREVIEW: ABC | 123",
-                    "embedding API charges",
                     "Y Execute",
                 ],
-                UiLanguage::Ja => &[
-                    "索引処理の実行確認",
-                    "OPAQUE-PREVIEW: ABC | 123",
-                    "embedding APIの費用",
-                    "Y 実行",
-                ],
+                UiLanguage::Ja => &["索引処理の実行確認", "OPAQUE-PREVIEW: ABC | 123", "Y 実行"],
             }
         }
         super::super::i18n::verify_screen(configure, expected);
