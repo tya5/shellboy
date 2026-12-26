@@ -4146,7 +4146,7 @@ fn index_management_shows_preview_states_and_global_retry_requires_confirmation(
     let shown = screen_text(&terminal);
     assert!(shown.contains("資料数: 2"), "{shown}");
     assert!(shown.contains("文字数: 400"));
-    assert!(shown.contains("費用"));
+    assert!(shown.contains("API未送信 · 金額は未見積"), "{shown}");
     ui.event(key(KeyCode::Char('n')));
     terminal.draw(|frame| draw(frame, &mut ui)).unwrap();
     assert!(screen_text(&terminal).contains("再試行preview | 取得済み"));
