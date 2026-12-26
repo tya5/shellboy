@@ -8119,6 +8119,7 @@ mod tool_refresh_tests {
             context: None,
             context_usage: None,
             agent_context: None,
+            last_reported_selection: None,
         }
     }
     fn frame(

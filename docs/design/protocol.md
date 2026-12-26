@@ -1752,6 +1752,18 @@ activity. A client rereads `thread.get` after existing Thread change hints and
 uses only `summarizing` for the current indicator. This is not a progress estimate
 and adds no list field, event or polling path.
 
+## Last reported selection (#763)
+
+`thread.get` (both forms) returns `last_reported_selection` beside `agent_context`,
+from the same read: the `reported_selection` (`model`, `model_name`, `effort`) of the
+Thread's newest ended conversation attempt (completed, failed, incomplete or
+cancelled). It is absent when that attempt reported none; an older report is never
+shown behind it. A running attempt has not reported yet and does not count, and
+summary attempts do not count. A saved report that does not decode fails the read.
+Every commit that ends a conversation attempt is an ordinary Thread change, so a
+client rereads `thread.get` after the existing Thread change hints. It adds no
+event field, execution-image field or saved state.
+
 ## Bounded history window and body reads (#381)
 
 `history.window` selects metadata before materializing a payload. Both modes admit at most 1 MiB of stored UTF-8 source JSON per node; the excerpt-only mode never reads it when `excerpt_chars` is zero. `payload_chars` can be null when the source was not loaded. A large source omitted from a non-item excerpt gets a source-budget placeholder rather than looking like an empty body. The item projection retains its existing typed source and response budget states.
@@ -2030,12 +2042,8 @@ Capability `events.thread_execution` enables an exact opt-in for current Run,
 Turn and saved recovery state. Set `thread.get.include_execution` to receive
 `{ execution, change_cursor }` from the same owner writer
 cut. The image gives `thread_id`, current `run_id` (including a stopping Run),
-open `turn_id`, `recovering`, the saved public `recovery_reason` when
-present, and `last_reported_selection` (#763): the `reported_selection` of the
-Thread's newest ended conversation attempt, absent when that attempt reported
-none. A running attempt has not reported yet and does not count; an older
-report is never shown behind a newer ended attempt. Every commit that ends a
-conversation attempt publishes the Thread's execution. Ordinary `thread.get` instead returns `detail_revision` from the same
+open `turn_id`, `recovering`, and the saved public `recovery_reason` when
+present. Ordinary `thread.get` instead returns `detail_revision` from the same
 read snapshot as the returned saved settings. The derived held receipt count
 is not execution state. Null IDs in a
 successful image mean absence; a missing, deleted or oversized image cannot
@@ -2051,6 +2059,5 @@ Thread. A missing extension is not an idle image. Repair a gap, ordinary
 resync or owner change with one fresh exact opt-in `thread.get`. The owner
 retains bounded marks, not replayable bodies; image bytes are offered to the
 already armed reader from the committed writer cut. Limits: one selected
-Thread, 9856-byte encoded execution image (8 KiB plus the largest reported
-selection), 16 KiB reserved in the existing event
+Thread, 8 KiB encoded execution image, 16 KiB reserved in the existing event
 frame. Startup reconciles prior work before the new owner serves a baseline.

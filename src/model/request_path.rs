@@ -96,7 +96,6 @@ pub(crate) async fn persist_received_attempt(
     _: AttemptKind,
     cancelled: bool,
     outcome: &RequestOutcome,
-    reply: Option<(std::sync::Arc<crate::control::ChangeClock>, String)>,
 ) -> Result<StandardUsage, StorageError> {
     let (facts, state, facts_json) = match outcome {
         Ok(response) => (
@@ -113,7 +112,7 @@ pub(crate) async fn persist_received_attempt(
         facts_json,
         facts,
         0,
-        (&CancellationToken::new(), reply),
+        (&CancellationToken::new(), None),
     )
     .await
 }
@@ -174,17 +173,16 @@ async fn persist_outcome(
             } else {
                 tx.commit()?;
             }
-            // An attempt that cannot be adopted ends here and publishes the
-            // execution image (#763). One that can still be adopted publishes
-            // nothing yet: the commit that adopts or rejects it does, so no
-            // waiter wakes before its answer is saved.
+            // An attempt that cannot be adopted ends here, so the Thread's
+            // watchers are told (#763). One that can still be adopted is told
+            // by the commit that adopts or rejects it.
             match (terminal, kept) {
                 (Some((clock, thread)), Some(kept)) => clock.publish_terminal(
                     db,
                     [thread.as_str()],
                     None,
                     None,
-                    vec![thread.as_str()],
+                    vec![],
                     None,
                     &[kept],
                     None,
@@ -192,7 +190,7 @@ async fn persist_outcome(
                     &[],
                 ),
                 (Some((clock, thread)), None) => {
-                    clock.record_lifecycle_commit(db, [], [thread.as_str()], None)
+                    clock.record_lifecycle_commit(db, [thread.as_str()], [], None)
                 }
                 (None, _) => {}
             }
@@ -974,6 +972,35 @@ pub(crate) const REPORTED_SELECTION_OF_A: &str = "CASE WHEN json_valid(a.input_m
     CASE WHEN json_type(a.input_manifest_json,'$.reported_selection')='object' \
     THEN json_extract(a.input_manifest_json,'$.reported_selection') END END";
 
+/// The newest ended conversation attempt: one reverse seek, which passes over a
+/// running attempt because it has not reported yet.
+fn last_reported_sql() -> String {
+    format!(
+        "SELECT {REPORTED_SELECTION_OF_A} FROM model_attempt a INDEXED BY attempts_by_thread_kind
+         WHERE a.thread_id=?1 AND a.kind='conversation' AND a.state NOT IN ('preparing','inflight')
+         ORDER BY a.started_at DESC,a.rowid DESC LIMIT 1"
+    )
+}
+
+/// The Thread's last reported selection (#763): the report of its newest ended
+/// conversation attempt, `None` when that attempt reported none. A saved report
+/// that does not decode is an error of the read, never absence.
+pub(crate) fn last_reported_selection(
+    db: &SqlConnection,
+    thread: &str,
+) -> Result<Option<shellboy_protocol::agent::ReportedSelection>, StorageError> {
+    use rusqlite::OptionalExtension;
+    let saved: Option<String> = db
+        .query_row(&last_reported_sql(), [thread], |row| row.get(0))
+        .optional()?
+        .flatten();
+    saved
+        .map(|saved| {
+            serde_json::from_str(&saved).map_err(|error| StorageError::Schema(error.to_string()))
+        })
+        .transpose()
+}
+
 /// Use the existing bounded attempt manifest's terminal observations so the
 /// fact shares settlement, accounting, and retention with the exact attempt.
 pub(crate) fn save_reported_selection(
@@ -1224,5 +1251,73 @@ mod ownership_tests {
     #[tokio::test]
     async fn cancellation_after_admission_before_dispatch_does_not_charge_a_post() {
         verify_no_second_post(AttemptKind::Summary, Some("cancelled")).await;
+    }
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod last_reported_tests {
+    use super::{last_reported_selection, last_reported_sql};
+
+    /// #763: the newest ended conversation attempt decides, with no fallback to an
+    /// older report; a running attempt or a summary attempt does not count, and a
+    /// report that does not decode fails the read.
+    #[test]
+    fn the_last_reported_selection_is_the_newest_ended_attempts_report() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','/','p','m','0');
+             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','stopped','0');
+             INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','stopped','0');",
+        )
+        .unwrap();
+        let attempt = |id: &str,
+                       kind: &str,
+                       state: &str,
+                       at: &str,
+                       model: Option<serde_json::Value>| {
+            let manifest = model.map_or(
+                serde_json::json!({}),
+                |model| serde_json::json!({"reported_selection": {"model": model}}),
+            );
+            db.execute(
+                "INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at) VALUES(?1,'t',?2,'u',0,0,'p','m',0,?3,?4,?5)",
+                rusqlite::params![kind, id, state, manifest.to_string(), at],
+            )
+            .unwrap();
+        };
+        let last = || {
+            last_reported_selection(&db, "t")
+                .unwrap()
+                .and_then(|selection| selection.model)
+        };
+        assert_eq!(last(), None);
+        attempt("x", "conversation", "completed", "1", Some("X".into()));
+        attempt("y", "conversation", "failed", "2", Some("Y".into()));
+        assert_eq!(last().as_deref(), Some("Y"));
+        attempt("running", "conversation", "inflight", "3", None);
+        attempt("summary", "summary", "completed", "4", None);
+        assert_eq!(last().as_deref(), Some("Y"));
+        db.execute(
+            "UPDATE model_attempt SET state='cancelled' WHERE id='running'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(last(), None);
+        attempt("broken", "conversation", "completed", "5", Some(5.into()));
+        assert!(last_reported_selection(&db, "t").is_err());
+        // The seek is one index probe, never a sort of the Thread's attempts.
+        let plan = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", last_reported_sql()))
+            .unwrap()
+            .query_map(["t"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert!(
+            plan.iter().all(|step| !step.contains("TEMP B-TREE")),
+            "{plan:?}"
+        );
     }
 }
