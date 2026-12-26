@@ -436,7 +436,12 @@ async fn page_read_marks_the_selected_range_from_real_forks() {
 // points. The page read returns the marks for that page only (#669).
 #[tokio::test]
 async fn page_read_on_a_month_scale_path_marks_the_visible_page() {
-    let f = Fixture::new([conversation(4000), n_path(4000)].concat()).await;
+    let f = Fixture::new(format!(
+        "BEGIN;{}{}COMMIT;",
+        conversation(4000),
+        n_path(4000)
+    ))
+    .await;
     f.fork("T", "n3950").await;
     f.fork("T", "n3950").await;
     f.fork("T", "n3990").await;
@@ -469,10 +474,11 @@ async fn branch_modes_hold_over_ipc() {
     owner
         .db
         .call(|db| {
-            db.execute_batch(
+            let tx = db.transaction()?;
+            tx.execute_batch(
                 "INSERT INTO thread(id,title,cwd,agents_path,profile_id,model_id,updated_at)VALUES('T','Keep me','/','','fixture','mock','now');",
             )?;
-            db.execute_batch(BASE)?;
+            tx.execute_batch(BASE)?;
             let nodes: String = (1..=16_386).map(|i| {
                 let (kind, payload) = if (2..=16_385).contains(&i) {
                     ("tool", r#"{"role":"tool","content":"hidden result"}"#)
@@ -481,7 +487,8 @@ async fn branch_modes_hold_over_ipc() {
                 };
                 node(&format!("n{i}"), kind, i, payload)
             }).collect();
-            db.execute_batch(&[nodes, n_path(16_386)].concat())?;
+            tx.execute_batch(&[nodes, n_path(16_386)].concat())?;
+            tx.commit()?;
             Ok(())
         })
         .await
