@@ -1366,7 +1366,7 @@ pub enum IndexCommand {
     Probe(IndexProbeOptions),
     /// Shrink the active index to a quarter of its vector bytes without any API call.
     #[command(
-        after_help = "Explicit only; nothing converts automatically. Preview first, then run:\n  shellboy index shrink --dry-run\n  shellboy index shrink\n  shellboy index status   # progress in `shrink`, result in `spaces`\n\nConverts the stored vectors of the active index to 8-bit values (int8) with a scale taken from those vectors. No embedding API is called and no history is read. Search keeps using the old index until the new one is complete; a failure or `--cancel` leaves the old one in place, and running `index shrink` again resumes. Afterwards rank order changes slightly, `distance` has a different scale, and new embeddings and search queries use the same fixed scale (larger values saturate).\n\nShrink only converts and never deletes: the old index stays, counts as logical data, and frees no disk until you remove it with `index remove`. `--revert [--dry-run]` switches back to it and re-queues segments indexed since through normal indexing. Unlike `index rebuild`, it costs nothing and keeps the dimension. Guide: shellboy docs get --id shellboy/history-and-search"
+        after_help = "Explicit only; nothing converts automatically. Preview first, then run:\n  shellboy index shrink --dry-run\n  shellboy index shrink\n  shellboy index status   # progress in `shrink`, result in `spaces`\n\nConverts the stored vectors of the active index to 8-bit values (int8) with a scale taken from those vectors. No embedding API is called and no history is read. Search keeps using the old index until the new one is complete; a failure or `--cancel` leaves the old one in place, and running `index shrink` again resumes. Afterwards rank order changes slightly, `distance` has a different scale, and new embeddings and search queries use the same fixed scale (larger values saturate).\n\nShrink only converts and never deletes: the old index stays, counts as logical data, and frees no disk until you remove it with `index remove`. Preview the switch back with `--revert --dry-run`, then pass the reviewed value with `--revert --requeue VALUE`. Only `automatic` can queue missing sources and incur charges. A pause, a rebuild in progress, or a different active space stops further pages. Sources already queued follow ordinary automatic indexing, including any later space selection or rebuild. A pause can discard them; use `index preview` and `index backfill` to find and add missing work. Guide: shellboy docs get --id shellboy/history-and-search"
     )]
     Shrink(IndexShrinkOptions),
     /// Delete one inactive index for good; recreating it means paid embedding.
@@ -2292,6 +2292,10 @@ pub struct IndexRebuildOptions {
     #[arg(long)]
     pub dimensions: Option<usize>,
 }
+fn index_requeue_parser() -> impl clap::builder::TypedValueParser<Value = wire::IndexRequeue> {
+    use wire::IndexRequeue as T;
+    wire_values(T::VALUES, T::as_str)
+}
 #[derive(Debug, Clone, Args)]
 pub struct IndexShrinkOptions {
     /// Report the effect and sizes without changing anything.
@@ -2303,6 +2307,10 @@ pub struct IndexShrinkOptions {
     /// Switch back to the retained float32 index this one was converted from.
     #[arg(long, conflicts_with = "cancel")]
     pub revert: bool,
+    /// Start a revert with the requeue policy shown by --revert --dry-run.
+    /// Only automatic agrees to potentially billable indexing of missing sources.
+    #[arg(long, requires = "revert", conflicts_with_all = ["dry_run", "cancel"], value_parser = index_requeue_parser())]
+    pub requeue: Option<wire::IndexRequeue>,
 }
 #[derive(Debug, Clone, Args)]
 pub struct IndexRemoveOptions {
@@ -3391,6 +3399,7 @@ impl Cli {
                     dry_run: a.dry_run,
                     cancel: a.cancel,
                     revert: a.revert,
+                    requeue: a.requeue,
                 }),
                 IndexCommand::Remove(a) => C::IndexRemove(wire::IndexRemoveArgs {
                     space_id: a.space_id,

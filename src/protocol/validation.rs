@@ -1711,6 +1711,17 @@ impl Validate for Command {
                         "index shrink --cancel conflicts with --dry-run and --revert",
                     ));
                 }
+                match (a.revert && !a.dry_run, a.requeue) {
+                    (true, None) => {
+                        return Err(invalid(
+                            "Run index shrink --revert --dry-run, review the result, and supply its requeue value",
+                        ));
+                    }
+                    (false, Some(_)) => {
+                        return Err(invalid("requeue is only accepted when starting a revert"));
+                    }
+                    _ => {}
+                }
                 Ok(())
             }
             Self::IndexRemove(a) => nonempty(&a.space_id, "space_id"),

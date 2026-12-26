@@ -790,6 +790,7 @@ fn operation_meaning_for(
 fn field_label_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> &'static str {
     match id {
         FieldId::ShrinkRevert => local!(language, "元の索引へ戻す", "Switch back to the old index"),
+        FieldId::ShrinkRequeue => local!(language, "確認した再登録方針", "Reviewed requeue policy"),
         FieldId::ShrinkCancel => local!(
             language,
             "実行中の変換をやめる",
@@ -1009,8 +1010,13 @@ fn field_help_for(id: FieldId, language: crate::shared::startup::UiLanguage) -> 
     match id {
         FieldId::ShrinkRevert => local!(
             language,
-            "残してある変換前の索引へ切り替えます。変換後に増えた分は通常の索引作成へ戻します。",
-            "Switch to the retained index from before the conversion. Segments indexed since go back through normal indexing."
+            "残してある変換前の索引へ切り替えます。再登録方針は事前確認で表示します。",
+            "Switch to the retained index from before the conversion. Preview the requeue policy before switching."
+        ),
+        FieldId::ShrinkRequeue => local!(
+            language,
+            "実行対象の確認で表示された値を指定します。automatic は追加の索引作成に費用がかかることがあります。",
+            "Use the value shown by the revert preview. Automatic may incur indexing charges."
         ),
         FieldId::ShrinkCancel => local!(
             language,

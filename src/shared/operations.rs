@@ -343,6 +343,7 @@ pub(crate) enum FieldId {
     Dimensions,
     ShrinkCancel,
     ShrinkRevert,
+    ShrinkRequeue,
     Category,
     Schema,
     MaxRepairs,
@@ -1544,8 +1545,16 @@ pub(crate) const FIELD_SPECS: &[FieldSpec] = &[
         id: FieldId::ShrinkRevert,
         default_origin: DefaultOrigin::Literal,
         label: "元の索引へ戻す",
-        help: "残してある変換前の索引へ切り替えます。変換後に増えた分は通常の索引作成へ戻します。",
+        help: "残してある変換前の索引へ切り替えます。再登録方針は事前確認で表示します。",
         kind: FieldType::Boolean,
+        discovery: Discovery::None,
+    },
+    FieldSpec {
+        id: FieldId::ShrinkRequeue,
+        default_origin: DefaultOrigin::None,
+        label: "確認した再登録方針",
+        help: "実行対象の確認で表示された値を指定します。automatic は追加の索引作成に費用がかかることがあります。",
+        kind: FieldType::Choice,
         discovery: Discovery::None,
     },
     FieldSpec {
@@ -2722,6 +2731,7 @@ pub(crate) const SPECS: &[OperationSpec] = &[
             FieldId::DryRun,
             FieldId::ShrinkCancel,
             FieldId::ShrinkRevert,
+            FieldId::ShrinkRequeue,
         ],
     },
     OperationSpec {
