@@ -183,7 +183,11 @@ fn operation_label_for(
             "Index · Backfill history"
         ),
         OperationId::IndexRetry => {
-            local!(language, "索引 · 失敗分を再試行", "Index · Retry failures")
+            local!(
+                language,
+                "索引 · 一時停止の解除または再試行",
+                "Index · Resume or retry"
+            )
         }
         OperationId::IndexRebuild => local!(language, "索引 · 作り直す", "Index · Rebuild"),
         OperationId::IndexProbe => local!(
@@ -681,8 +685,8 @@ fn operation_meaning_for(
         ),
         OperationId::IndexRetry => local!(
             language,
-            "対象の失敗済み索引処理を、現在の設定で再試行します。API費用が発生する場合があります。",
-            "Retry failed indexing work under current settings. API costs may apply."
+            "索引作成が一時停止中なら解除し、失敗分は再試行しません。それ以外では許可済みの失敗分を再試行します。処理にAPI費用が発生する場合があります。",
+            "Clear an indexing pause without retrying failures, or retry previously authorized failed work when not paused. API costs may apply to indexing work."
         ),
         OperationId::IndexRebuild => local!(
             language,

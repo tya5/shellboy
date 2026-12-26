@@ -40,6 +40,7 @@ use crate::update_delivery::BufferedUpdates;
 use history_reader::{HistoryReader, Reply, WindowReply, WindowRequest};
 mod management;
 use crate::management_state;
+pub(crate) use management::{explicit_index_targets, index_scope_label};
 mod refresh;
 pub use refresh::{SelectedPage, SelectedPageRead, apply_event_page as apply_selected_event_page};
 mod selection;
@@ -1680,7 +1681,8 @@ where
                             let captured_at = chrono::Utc::now();
                             let result = match result {
                                 Ok(value) => {
-                                    H::projection_work(move || management::index_preview_captured_text_in(language,&value, captured_at)).await
+                                    let preview_args = args.clone();
+                                    H::projection_work(move || management::index_preview_confirmation_in(language, &preview_args, &value, captured_at)).await
                                 }
                                 Err(error) => Err(error),
                             };

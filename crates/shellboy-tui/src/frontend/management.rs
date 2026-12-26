@@ -906,6 +906,80 @@ pub(super) fn index_preview_captured_text_in(
         ),
     }
 }
+pub(crate) fn index_scope_label(language: UiLanguage, scope: Option<&IndexArgs>) -> String {
+    let space = scope
+        .and_then(|args| args.space_id.as_deref())
+        .unwrap_or("active");
+    match (language, scope) {
+        (UiLanguage::En, Some(args)) if args.scope == Some(IndexScope::All) => {
+            format!("space={space} / All conversations and retained sources (all)")
+        }
+        (UiLanguage::En, Some(args)) if !args.thread_ids.is_empty() => {
+            let ids = args.thread_ids.join(", ");
+            format!("space={space} / Thread IDs: {ids}")
+        }
+        (UiLanguage::En, _) => {
+            format!("space={space} / No target selected. Use /index all or /index threads ID...")
+        }
+        (UiLanguage::Ja, Some(args)) if args.scope == Some(IndexScope::All) => {
+            format!("space={space} / 全会話 / 保持された出典（all）")
+        }
+        (UiLanguage::Ja, Some(args)) if !args.thread_ids.is_empty() => {
+            let ids = args.thread_ids.join(", ");
+            format!("space={space} / 会話ID: {ids}")
+        }
+        (UiLanguage::Ja, _) => {
+            format!("space={space} / 対象未選択。/index all または /index threads ID...")
+        }
+    }
+}
+pub(crate) fn explicit_index_targets(args: &IndexArgs) -> bool {
+    args.scope.is_some() || !args.thread_ids.is_empty() || !args.source_ids.is_empty()
+}
+
+pub(super) fn index_preview_confirmation_in(
+    language: UiLanguage,
+    args: &IndexArgs,
+    value: &Value,
+    captured_at: chrono::DateTime<chrono::Utc>,
+) -> String {
+    let (heading, charges) = if value.get("paused").and_then(Value::as_bool) == Some(true) {
+        (
+            i18n::local!(
+                language,
+                "索引作成の一時停止を解除",
+                "Clear the indexing pause"
+            )
+            .into(),
+            i18n::local!(
+                language,
+                "処理が再開すると、外部embedding APIの費用が発生する場合があります。",
+                "External embedding API charges may follow if work resumes."
+            ),
+        )
+    } else {
+        let heading = if explicit_index_targets(args) {
+            index_scope_label(language, Some(args))
+        } else {
+            i18n::local!(
+                language,
+                "失敗した許可済み索引作業（全体）",
+                "Failed authorized index jobs (all)"
+            )
+            .into()
+        };
+        (
+            heading,
+            i18n::local!(
+                language,
+                "外部embedding APIの費用が発生する場合があります。",
+                "External embedding API charges may apply."
+            ),
+        )
+    };
+    let preview = index_preview_captured_text_in(language, value, captured_at);
+    format!("{heading}\n{preview}\n{charges}")
+}
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 fn preview_text(value: &Value) -> String {

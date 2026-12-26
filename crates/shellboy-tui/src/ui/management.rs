@@ -549,34 +549,8 @@ impl ManagementPopup {
             area.height.saturating_sub(height),
         )
     }
-    pub(super) fn index_label(&self) -> String {
-        let space = self
-            .scope
-            .as_ref()
-            .and_then(|args| args.space_id.as_deref())
-            .unwrap_or("active");
-        match (self.language, &self.scope) {
-            (UiLanguage::En, Some(args)) if args.scope == Some(IndexScope::All) => {
-                format!("space={space} / All conversations and retained sources (all)")
-            }
-            (UiLanguage::En, Some(args)) if !args.thread_ids.is_empty() => {
-                let ids = args.thread_ids.join(", ");
-                format!("space={space} / Thread IDs: {ids}")
-            }
-            (UiLanguage::En, _) => format!(
-                "space={space} / No target selected. Use /index all or /index threads ID..."
-            ),
-            (UiLanguage::Ja, Some(args)) if args.scope == Some(IndexScope::All) => {
-                format!("space={space} / 全会話 / 保持された出典（all）")
-            }
-            (UiLanguage::Ja, Some(args)) if !args.thread_ids.is_empty() => {
-                let ids = args.thread_ids.join(", ");
-                format!("space={space} / 会話ID: {ids}")
-            }
-            (UiLanguage::Ja, _) => {
-                format!("space={space} / 対象未選択。/index all または /index threads ID...")
-            }
-        }
+    fn index_label(&self) -> String {
+        crate::frontend::index_scope_label(self.language, self.scope.as_ref())
     }
     fn has_next_coverage_window(&self) -> bool {
         self.mode == ManagementMode::Index
@@ -752,28 +726,10 @@ impl ManagementPopup {
                 't' => Command::IndexRetry(args.clone()),
                 _ => Command::IndexRebuild(args.clone()),
             };
-            let target = if action == 't' && !explicit_index_targets(&args) {
-                local!(
-                    self.language,
-                    "失敗した許可済み索引作業（全体）",
-                    "Failed authorized index work (all)"
-                )
-                .to_owned()
-            } else {
-                self.index_label()
-            };
-            let detail = match self.language {
-                UiLanguage::En => format!(
-                    "Cost target: {target}\n{preview}\nThis sends data to an external embedding API and incurs costs. Counts reflect the capture; monetary cost is not estimated."
-                ),
-                UiLanguage::Ja => format!(
-                    "費用対象: {target}\n{preview}\n外部embedding APIへ送信し費用が発生します。見積りは取得時点の対象数で、金額未見積です。"
-                ),
-            };
             Outcome::Confirm {
                 command: Box::new(command),
                 attempt,
-                detail,
+                detail: preview,
             }
         } else {
             Outcome::Actions(self.navigate(key, page, thread_id))
@@ -972,7 +928,7 @@ impl ManagementPopup {
             KeyCode::Char('p') => {
                 let Some(args) = self.scope.clone().filter(explicit_index_targets) else {
                     self.pending = None;
-                    self.preview = IndexPreviewState::Hint(local!(self.language, "対象を明示してください。Esc後 /index all または /index thread。失敗分の再試行はTで確認できます。", "Specify a target. After Esc, use /index all or /index thread. Press T to review retrying failed work.").into());
+                    self.preview = IndexPreviewState::Hint(local!(self.language, "対象を明示してください。Esc後 /index all または /index thread。一時停止の解除や失敗分の再試行はTで確認できます。", "Specify a target. After Esc, use /index all or /index thread. Press T to review clearing a pause or retrying failed work.").into());
                     return vec![];
                 };
                 let attempt = self.begin_preview(args.clone());
@@ -1192,9 +1148,7 @@ fn mark_truncated_preview(lines: &mut Vec<Line<'static>>, height: u16, language:
     }
 }
 
-pub(super) fn explicit_index_targets(args: &IndexArgs) -> bool {
-    args.scope.is_some() || !args.thread_ids.is_empty() || !args.source_ids.is_empty()
-}
+pub(super) use crate::frontend::explicit_index_targets;
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]

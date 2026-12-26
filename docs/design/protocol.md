@@ -501,7 +501,7 @@ HistoryListのsinceは原契約のoffset付きRFC3339をprotocolの事前検証�
 
 ## 索引の候補preview（G3）
 
-`index.preview` / `shellboy index preview` は既存IndexArgsとFeePreviewを公開する追加のread-only操作。An omitted scope/Thread/source previews currently failed authorized work for global retry; explicit selections retain source preview semantics. A space alone restricts retry preview rather than authorizing backfill/rebuild.既存runtime routeへ通し、ファイル読取りを含むためshutdown取消可、changes_context=falseとする。既存一時pinは維持し、receiptを作らず、embedding API/job投入/candidate作成/過去分許可は行わない。previewは同IDでも最新候補を再観測する。確認tokenや長期snapshotを発行せず、backfill/rebuildの公開構文と非対話受付を維持する。
+`index.preview` / `shellboy index preview` は既存IndexArgsとFeePreviewを公開する追加のread-only操作。An omitted scope/Thread/source previews global retry: held recovery work that may resume after clearing a pause, or previously authorized failed work when not paused; explicit selections retain source preview semantics. A space alone restricts retry preview rather than authorizing backfill/rebuild.既存runtime routeへ通し、ファイル読取りを含むためshutdown取消可、changes_context=falseとする。既存一時pinは維持し、receiptを作らず、embedding API/job投入/candidate作成/過去分許可は行わない。previewは同IDでも最新候補を再観測する。確認tokenや長期snapshotを発行せず、backfill/rebuildの公開構文と非対話受付を維持する。
 
 ## 観測の再照会と結果失効（Issue #3）
 

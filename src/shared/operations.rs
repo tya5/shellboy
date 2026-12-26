@@ -2683,8 +2683,8 @@ pub(crate) const SPECS: &[OperationSpec] = &[
     },
     OperationSpec {
         id: OperationId::IndexRetry,
-        label: "索引 · 失敗分を再試行",
-        meaning: "対象の失敗済み索引処理を、現在の設定で再試行します。API費用が発生する場合があります。",
+        label: "索引 · 一時停止の解除または再試行",
+        meaning: "索引作成が一時停止中なら解除し、失敗分は再試行しません。それ以外では許可済みの失敗分を再試行します。処理にAPI費用が発生する場合があります。",
         effect: Effect::RuntimeControl,
         confirmation: Confirmation::IndexCostPreview,
         route: Route::Owner,

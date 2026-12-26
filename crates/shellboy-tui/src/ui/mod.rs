@@ -2633,24 +2633,10 @@ impl<H: Host> UiState<H> {
                 if self.management.accept_preview(attempt, args, text.clone())
                     && let Some(command) = self.management.pending.take()
                 {
-                    let label = if matches!(&command, Command::IndexRetry(args) if !management::explicit_index_targets(args))
-                    {
-                        i18n::local!(
-                            H::language(&self.config),
-                            "失敗した許可済み索引作業（全体）",
-                            "Failed authorized index jobs (all)"
-                        )
-                        .into()
-                    } else {
-                        self.management.index_label()
-                    };
                     self.set_confirmation(Confirmation::Index {
                         command,
                         attempt,
-                        detail: match H::language(&self.config) {
-                            shellboy_protocol::startup::UiLanguage::En => format!("{label}\n{text}\nExternal embedding API charges apply. Y to execute / N to cancel"),
-                            shellboy_protocol::startup::UiLanguage::Ja => format!("{label}\n{text}\n外部embedding APIの費用が発生します。Yで実行 / Nで取消"),
-                        },
+                        detail: text,
                     });
                 }
             }
@@ -4479,8 +4465,8 @@ cursor: None,
         self.management.open_text(ManagementView {
             title: i18n::local!(H::language(&self.config), "Index管理", "Index management").into(),
             text: i18n::local!(H::language(&self.config),
-                "現在の索引状態を取得中。停止理由は過去の記録で、待機中の要求を示しません。\nTで失敗分を再試行（previewと確認）。B/Rは明示対象が必要です。\n/search QUERYで検索。会話は続けられます。外部APIの利用で費用が発生する場合があります。",
-                "Loading the current index status. A stop reason is a past record, not a waiting request.\nT retries failures after preview and confirmation. B/R require explicit targets.\nUse /search QUERY to search. You can continue the conversation. External API use may incur charges."
+                "現在の索引状態を取得中。停止理由は過去の記録で、待機中の要求を示しません。\nTで一時停止を解除、または失敗分を再試行（previewと確認）。B/Rは明示対象が必要です。\n/search QUERYで検索。会話は続けられます。外部APIの利用で費用が発生する場合があります。",
+                "Loading the current index status. A stop reason is a past record, not a waiting request.\nT clears a pause or retries failures after preview and confirmation. B/R require explicit targets.\nUse /search QUERY to search. You can continue the conversation. External API use may incur charges."
             ).into(),
             scroll: 0,
         });

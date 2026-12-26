@@ -120,8 +120,8 @@ are removed without aliases. See [Revisit](revisit.md).
 
 ## Explicit index operations (#42/#55)
 
-`shellboy index preview` without a selection previews failed authorized work
-for global `index retry`. Backfill and rebuild still require an explicit source
+`shellboy index preview` without a selection previews global `index retry`: held recovery work that may
+resume when clearing a pause, or previously authorized failed work when not paused. Backfill and rebuild still require an explicit source
 selection. `shellboy index rebuild --scope all --dimensions N` creates an
 explicit-dimension candidate and validates its first real input once before
 continuing. It never falls back to a different N and preserves the old active
