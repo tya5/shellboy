@@ -55,6 +55,13 @@ args!(IndexRemoveArgs {
     #[serde(default)]
     dry_run: bool
 });
+states!(IndexRequeue {
+    Automatic => "automatic",
+    Paused => "paused",
+    AutoHistoryOff => "auto_history_off",
+    OtherConfiguration => "other_configuration",
+    RebuildInProgress => "rebuild_in_progress",
+});
 args!(
     #[derive(Default)]
     IndexShrinkArgs {
@@ -63,7 +70,9 @@ args!(
         #[serde(default)]
         cancel: bool,
         #[serde(default)]
-        revert: bool
+        revert: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        requeue: Option<IndexRequeue>
     }
 );
 
