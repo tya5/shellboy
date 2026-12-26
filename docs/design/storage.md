@@ -294,9 +294,8 @@ helper.
 
 ### Call-site classification (origin/main e124aed)
 
-There are 180 non-test `call`/`try_call` sites. Background sites are listed
-individually. Everything not listed as background is foreground. Kind names are
-the `db_job_slow` names.
+Background sites are listed individually. Other calls are foreground. Kind names
+are the `db_job_slow` names.
 
 - **Background, budgeted:** `control.db.Store.collect_receipts`; the
   `gc.GcService.collect` loops and the `raw_batch`, `begin_raw`, `raw_step`,
@@ -319,7 +318,7 @@ the `db_job_slow` names.
 ### Implementation notes
 
 - **Requester API.** `storage::BackgroundRequester::unit(limit, op)` is the only
-  background entry; `DbWorker::call`/`try_call` stay foreground. Requesters:
+  background entry; `DbWorker::call` stays foreground. Requesters:
   receipts (`Store`), GC (`GcService`, also held by tests that step history GC
   by hand via `GcService::hold`), managed images (`AttachmentService`), and the
   index worker (`IndexService`, one requester shared by its workers, so at most
@@ -526,7 +525,7 @@ Before 1.0.0, release-specific backward-compatibility paths are not part of the 
 - run所有辺は挿入・更新双方で循環を拒否する。会話edgeも挿入・更新双方で到達性を検査する。生存owner・Turn割当・選択経路・同期wait辺との複合循環などはControlの同transaction検査を要する。
 - 候補の不足index（Thread一覧更新順、原文保持時刻、managed/receipt回収）を補う。動的vec0表はIndexSpace登録時に固定sqlite-vec版で作り、33表に数えない。vecの外部キーcascadeは仮定しない。
 
-`DbWorker::open` は専用OS threadで接続を作る。SQLite呼出し、migration、checkpoint、接続closeはそのthreadだけで行う。Tokio bounded mpscでclosureを順次配送し、oneshotで型付き結果を返す。`call` のキュー空き待ちはasyncなのでUI threadに置かずControl/taskから使う。`try_call` は即時受付または満杯を返す。個々のclosureは短いDB作業だけに限定し、ネットワーク・ファイル読取り・子待機を入れない。
+`DbWorker::open` は専用OS threadで接続を作る。SQLite呼出し、migration、checkpoint、接続closeはそのthreadだけで行う。Tokio bounded mpscでclosureを順次配送し、oneshotで型付き結果を返す。`call` のキュー空き待ちはasyncなのでUI threadに置かずControl/taskから使う。個々のclosureは短いDB作業だけに限定し、ネットワーク・ファイル読取り・子待機を入れない。
 
 接続前に固定sqlite-vec 0.1.9をauto extensionへ一度登録し、毎接続で実版を照合する。版確認は書込みPRAGMAより先に行い、未知DBをWALへ変換しない。許可DBにはWAL/FULL/FKを設定して実効値を読み戻す。新DB作成以外はmigration・版確認失敗でファイルを消さない。
 
