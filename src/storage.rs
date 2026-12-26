@@ -3451,7 +3451,7 @@ mod slow_job_tests {
         .await
     }
 
-    fn gc_collect(db: &DbWorker) -> Result<DbReply<()>, StorageError> {
+    fn gc_collect(db: &DbWorker) -> Result<DbReply<()>, mpsc::error::TrySendError<()>> {
         db.try_call(|_| Ok(()))
     }
 
