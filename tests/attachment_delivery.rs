@@ -2,7 +2,7 @@
 use rusqlite::params;
 use serde_json::{Value, json};
 use shellboy::{
-    attachments::{AddPlan, PlannedAttachment},
+    attachments::{AttachmentInput, AttachmentService, ExplicitAddPlan},
     config::Config,
     control::{
         attachment_delivery::{apply_pending_tx, has_pending_tx, hold_run_tx},
@@ -23,37 +23,42 @@ async fn fixture() -> (tempfile::TempDir, Store) {
     let store = Store::new(db, Arc::new(config), root.path().into(), "instance".into());
     (root, store)
 }
-fn attachment_path() -> std::path::PathBuf {
-    std::env::temp_dir()
-        .join("shellboy-attachment-delivery")
-        .join("a.txt")
+async fn plan(store: &Store) -> (std::path::PathBuf, ExplicitAddPlan) {
+    let path = store.startup_cwd.join("a.txt");
+    std::fs::write(&path, b"a").unwrap();
+    let service = AttachmentService::new(
+        store.database.clone(),
+        &store.config,
+        store.startup_cwd.clone(),
+        store.instance_id.clone(),
+    );
+    let plan = service
+        .plan_explicit_add(
+            "thread",
+            vec![AttachmentInput {
+                path: path.clone(),
+                kind: AttachmentKind::File,
+            }],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    (path, plan)
 }
-fn files() -> Vec<PlannedAttachment> {
-    vec![PlannedAttachment {
-        path: attachment_path(),
-        kind: AttachmentKind::File,
-        observed_bytes: Some(1),
-        content_hash: None,
-        managed_id: None,
-    }]
-}
-async fn accept(store: &Store, op: &str, revision: i64) -> Value {
+async fn accept(store: &Store, op: &str) -> Value {
+    let (path, plan) = plan(store).await;
     store
         .execute_with_plan(
             Request::new(
                 format!("instance.0:{op}"),
                 Command::AttachmentAdd(AttachmentAddArgs {
                     thread_id: Some("thread".into()),
-                    paths: vec![attachment_path().to_str().unwrap().into()],
+                    paths: vec![path.to_str().unwrap().into()],
                     kind: AttachmentKind::File,
                 }),
             ),
             None,
-            AddPlan {
-                thread_id: "thread".into(),
-                selection_revision: revision,
-                files: files(),
-            },
+            plan,
         )
         .await
         .unwrap()
@@ -75,7 +80,7 @@ async fn apply(store: &Store) -> usize {
 async fn pending_attachment_waits_for_complete_tool_group_and_never_creates_human_receipt() {
     let (_root, store) = fixture().await;
     store.database.call(|db|{db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('run','thread','live','now');INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('turn','thread','run','running','now');INSERT INTO model_attempt(kind,thread_id,id,turn_id,generation,selection_revision,profile_id,model_id,reasoning_epoch,state,input_manifest_json,started_at)VALUES('conversation',(SELECT thread_id FROM turn WHERE id='turn'),'attempt','turn',0,0,'p','m',0,'completed','{}','now');INSERT INTO tool_group(id,attempt_id,turn_id,state,created_at) VALUES('group','attempt','turn','running','now');")?;Ok(())}).await.unwrap();
-    let result = accept(&store, "pending", 0).await;
+    let result = accept(&store, "pending").await;
     let source = result[0]["source_node_id"].as_str().unwrap().to_owned();
     assert_eq!(result[0]["delivery_status"], "accepted");
     assert_eq!(apply(&store).await, 0);
@@ -113,7 +118,7 @@ async fn pending_attachment_waits_for_complete_tool_group_and_never_creates_huma
         .unwrap();
     assert_eq!(apply(&store).await, 1);
     assert_eq!(apply(&store).await, 0);
-    let replay = accept(&store, "pending", 2).await;
+    let replay = accept(&store, "pending").await;
     assert_eq!(replay, result);
     store
         .database
@@ -138,7 +143,7 @@ async fn pending_attachment_waits_for_complete_tool_group_and_never_creates_huma
 async fn recovery_and_stopping_hold_and_fork_does_not_copy_unapplied_attachment() {
     let (_root, store) = fixture().await;
     store.database.call(|db|{db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('run','thread','live','now');INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('turn','thread','run','recovery_wait','now');")?;let tx=db.transaction()?;shellboy::history::append_node(&tx,"thread","base",None,"user",&json!({"role":"user","content":[{"type":"input_text","text":"base"}]}),"now")?;tx.commit()?;Ok(())}).await.unwrap();
-    let accepted = accept(&store, "held", 1).await;
+    let accepted = accept(&store, "held").await;
     assert_eq!(accepted[0]["delivery_status"], "held");
     assert_eq!(apply(&store).await, 0);
     store
@@ -216,7 +221,7 @@ async fn draft_source_exists_with_ordered_refs_in_same_acceptance_transaction() 
 async fn stopping_holds_existing_acceptance_and_thread_deletion_cancels_without_adopting() {
     let (_root, store) = fixture().await;
     store.database.call(|db|{db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('run','thread','live','now');INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('turn','thread','run','running','now');")?;Ok(())}).await.unwrap();
-    let accepted = accept(&store, "before-stop", 0).await;
+    let accepted = accept(&store, "before-stop").await;
     assert_eq!(accepted[0]["delivery_status"], "accepted");
     store
         .execute(
@@ -292,28 +297,25 @@ async fn foreign_shell_origin_waits_for_its_own_group_even_when_target_is_idle()
         execution_id: "origin-execution".into(),
         token: "fixture".into(),
     };
+    let (path, plan) = plan(&store).await;
     let accepted = store
         .execute_with_plan(
             Request::new(
                 "instance.0:cross",
                 Command::AttachmentAdd(AttachmentAddArgs {
                     thread_id: Some("thread".into()),
-                    paths: vec![attachment_path().to_str().unwrap().into()],
+                    paths: vec![path.to_str().unwrap().into()],
                     kind: AttachmentKind::File,
                 }),
             ),
             Some(origin),
-            AddPlan {
-                thread_id: "thread".into(),
-                selection_revision: 0,
-                files: files(),
-            },
+            plan,
         )
         .await
         .unwrap();
     assert_eq!(accepted.result[0]["delivery_status"], "accepted");
     assert_eq!(apply(&store).await, 0);
-    let later = accept(&store, "later-external", 1).await;
+    let later = accept(&store, "later-external").await;
     assert_eq!(later[0]["delivery_status"], "accepted");
     assert_eq!(
         apply(&store).await,
@@ -386,7 +388,7 @@ async fn earlier_human_receipt_precedes_cli_source_and_later_human_stays_pending
         .await
         .unwrap()
         .result;
-    let attachment = accept(&store, "middle", 0).await;
+    let attachment = accept(&store, "middle").await;
     let after = store
         .execute(
             Request::new(
@@ -458,7 +460,7 @@ async fn stopped_run_held_attachment_does_not_move_to_or_block_a_new_run() {
         .await
         .unwrap()
         .result;
-    let attachment = accept(&store, "old-run", 0).await;
+    let attachment = accept(&store, "old-run").await;
     let run = initial["run_id"].as_str().unwrap().to_owned();
     store
         .execute(
@@ -560,22 +562,19 @@ async fn terminated_foreign_origin_incomplete_group_does_not_block_live_target()
         execution_id: "origin-execution".into(),
         token: "fixture".into(),
     };
+    let (path, plan) = plan(&store).await;
     store
         .execute_with_plan(
             Request::new(
                 "instance.0:foreign-will-stop",
                 Command::AttachmentAdd(AttachmentAddArgs {
                     thread_id: Some("thread".into()),
-                    paths: vec![attachment_path().to_str().unwrap().into()],
+                    paths: vec![path.to_str().unwrap().into()],
                     kind: AttachmentKind::File,
                 }),
             ),
             Some(origin),
-            AddPlan {
-                thread_id: "thread".into(),
-                selection_revision: 0,
-                files: files(),
-            },
+            plan,
         )
         .await
         .unwrap();

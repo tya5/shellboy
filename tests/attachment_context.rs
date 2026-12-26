@@ -1,6 +1,6 @@
 use serde_json::json;
 use shellboy::{
-    attachments::{AddPlan, AttachmentInput, AttachmentService},
+    attachments::{AttachmentInput, AttachmentService, ExplicitAddPlan},
     config::Config,
     control::db::Store,
     history,
@@ -29,7 +29,7 @@ fn request(op: &str, path: &std::path::Path) -> Request {
         }),
     )
 }
-async fn prepare(store: &Store, name: &str) -> (std::path::PathBuf, AddPlan) {
+async fn prepare(store: &Store, name: &str) -> (std::path::PathBuf, ExplicitAddPlan) {
     let path = store.startup_cwd.join(name);
     std::fs::write(&path, "synthetic attachment").unwrap();
     let service = AttachmentService::new(
@@ -39,7 +39,7 @@ async fn prepare(store: &Store, name: &str) -> (std::path::PathBuf, AddPlan) {
         store.instance_id.clone(),
     );
     let plan = service
-        .plan_add(
+        .plan_explicit_add(
             "thread",
             vec![AttachmentInput {
                 path: name.into(),
