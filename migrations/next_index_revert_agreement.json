@@ -1,4 +1,5 @@
 {
+  "foreign_keys": "index-only",
   "upgrade_reads": {
     "app_meta": "One primary-key range for the single durable index conversion record, bounded independently of history.",
     "quota_counter": "The app_meta update triggers use fixed quota keys; at most one conversion record is updated.",
