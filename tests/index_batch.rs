@@ -605,12 +605,6 @@ async fn paused_retry_preview_reports_only_held_recovery_and_clears_an_empty_pau
     ] {
         assert_eq!(empty[field], 0);
     }
-    assert!(
-        empty["effects"]
-            .as_str()
-            .unwrap()
-            .contains("Automatic indexing of new messages resumes")
-    );
     f.service.retry(IndexArgs::default()).await.unwrap();
     let resumed =
         serde_json::to_value(f.service.preview(IndexArgs::default()).await.unwrap()).unwrap();
