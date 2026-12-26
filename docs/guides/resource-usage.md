@@ -132,6 +132,48 @@ The saved artifact does not record each probe write time or the composer-ready
 time, so neither the pure typing latency nor an exact breakdown of 65 ms can be
 inferred. The retry interval may affect the observation.
 
+## December 26, 2026: repeated Ubuntu comparison (#784)
+
+[Workflow run 52025122374](https://github.com/tya5/shellboy/actions/runs/52025122374)
+used harness commit `52f0d6269feb9cbc074f5d444dc9f80cad863baf` on one GitHub
+Ubuntu 24.04.5 x86-64 runner (Intel Xeon Platinum 8573C, four CPUs). It used
+published, digest-pinned Linux executables, including Shellboy 0.31.0, not a
+Core build from the harness commit. The [raw JSON](../validation/bench/2026-12-26-ubuntu-agent-comparison.json)
+contains archive digests, executable hashes, process trees, observations, and
+failure evidence. The run is marked failed because it did not produce all six
+configurations; four independently completed all twelve cases each.
+
+The five fixed rounds use a deterministic fake model over loopback. Three fresh
+cases per N report **min / median / max** of the observed in-flight process-tree
+PSS maxima in **KiB** (target sampling interval: 100 ms). These are not true
+peaks or a ranking. Features differ: Shellboy has no sandbox, approvals and
+sandboxing were not part of this fixture, and no provider credentials or real
+inference were used. This measures Linux and short sessions only. Long real
+histories, ordinary defaults and startup were not measured in this run.
+
+| Agent / topology | Version | N=1 | N=5 | N=10 | N=20 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Shellboy | 0.31.0 | Not measured | Not measured | Not measured | Not measured |
+| Claude Code | 2.1.358 | 149410 / 153061 / 153354 | 279127 / 279240 / 281240 | 417892 / 418464 / 423146 | 690886 / 696875 / 698123 |
+| Codex CLI, per session | 0.180.0 | 185588 / 186484 / 186840 | 301736 / 302557 / 303151 | 450381 / 450989 / 452032 | 741138 / 741833 / 745373 |
+| Codex CLI, shared | 0.180.0 | 186600 / 186840 / 188620 | 208220 / 208720 / 208752 | 224868 / 226396 / 226424 | 250132 / 250884 / 251288 |
+| OpenCode | 1.19.6 | 593651 / 593680 / 596175 | 861183 / 905711 / 920863 | 1266087 / 1267779 / 1273935 | 1686490 / 1736291 / 1843746 |
+| jcode | 1.11.7 | Not measured | Not measured | Not measured | Not measured |
+
+Shellboy's first case failed the exact saved-answer check; the run did not
+establish whether the answer was absent or the read/check was wrong. jcode's
+pinned archive matched its release digest but the installer did not find a
+regular member named `jcode`, so jcode did not start. Neither row uses a partial,
+zero, or old measurement.
+
+For context, the November run below used the same fixed prompts and repeat
+summary but different executables and an AMD runner. At N=20 the observed
+medians (KiB) changed from 2,113,556 to 696,875 for Claude Code, 805,362 to
+741,833 for per-session Codex, 246,248 to 250,884 for shared Codex, and
+1,866,010 to 1,736,291 for OpenCode. These are differences between runs, not
+isolated effects of releases or a Shellboy trend. Compare memory figures only
+within a run; the missing Shellboy row cannot support a fresh README claim.
+
 ## Repeated in-flight observations (#151)
 
 [Workflow run 41405053536](https://github.com/tya5/shellboy/actions/runs/41405053536)
@@ -307,10 +349,13 @@ default-install behavior and OS-wide resource use are outside these results.
 
 ## Reproduce
 
+For the December comparison, see the [pinned installer and loopback-only workflow](../../scripts/bench/README.md).
+
+For the historical installation and commands below, use a checkout of the specific historical run (not current main).
 From a source checkout on Linux x86_64, in Bash, using the pinned Rust toolchain, Python 3.11+,
 Node/npm (recorded run: Node 22.23.4, npm 10.9.9) and ordinary Unix tools.
 Use a fresh checkout of the measured source SHA above to recreate that setup;
-use your chosen current commit for a new observation and record that commit:
+record the run and source separately if making another observation:
 
 ```bash
 cargo build --locked --release --bin shellboy
