@@ -134,45 +134,36 @@ inferred. The retry interval may affect the observation.
 
 ## December 26, 2026: repeated Ubuntu comparison (#784)
 
-[Workflow run 52025122374](https://github.com/tya5/shellboy/actions/runs/52025122374)
-used harness commit `52f0d6269feb9cbc074f5d444dc9f80cad863baf` on one GitHub
-Ubuntu 24.04.5 x86-64 runner (Intel Xeon Platinum 8573C, four CPUs). It used
-published, digest-pinned Linux executables, including Shellboy 0.31.0, not a
-Core build from the harness commit. The [raw JSON](../validation/bench/2026-12-26-ubuntu-agent-comparison.json)
-contains archive digests, executable hashes, process trees, observations, and
-failure evidence. The run is marked failed because it did not produce all six
-configurations; four independently completed all twelve cases each.
+[Workflow run 52026488285](https://github.com/tya5/shellboy/actions/runs/52026488285)
+used harness commit `8e22388b69abd0adfdfa893e219a8c8fd01785a8` on one GitHub
+Ubuntu 24.04.5 x86-64 runner (Intel Xeon Platinum 8573C, four CPUs). All six
+configurations completed all twelve cases using published, digest-pinned Linux
+executables, including Shellboy 0.31.0. The [compact evidence JSON](../validation/bench/2026-12-26-ubuntu-agent-comparison.json)
+keeps provenance, all case results and the process rows from each case's first
+maximum sample, not the full sample series. The Actions artifact contains the
+full series.
 
 The five fixed rounds use a deterministic fake model over loopback. Three fresh
 cases per N report **min / median / max** of the observed in-flight process-tree
 PSS maxima in **KiB** (target sampling interval: 100 ms). These are not true
-peaks or a ranking. Features differ: Shellboy has no sandbox, approvals and
-sandboxing were not part of this fixture, and no provider credentials or real
+peaks or a ranking. Features differ: Shellboy has no sandbox, and approvals and
+sandboxing were not part of this fixture. No provider credentials or real
 inference were used. This measures Linux and short sessions only. Long real
 histories, ordinary defaults and startup were not measured in this run.
 
 | Agent / topology | Version | N=1 | N=5 | N=10 | N=20 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Shellboy | 0.31.0 | Not measured | Not measured | Not measured | Not measured |
-| Claude Code | 2.1.358 | 149410 / 153061 / 153354 | 279127 / 279240 / 281240 | 417892 / 418464 / 423146 | 690886 / 696875 / 698123 |
-| Codex CLI, per session | 0.180.0 | 185588 / 186484 / 186840 | 301736 / 302557 / 303151 | 450381 / 450989 / 452032 | 741138 / 741833 / 745373 |
-| Codex CLI, shared | 0.180.0 | 186600 / 186840 / 188620 | 208220 / 208720 / 208752 | 224868 / 226396 / 226424 | 250132 / 250884 / 251288 |
-| OpenCode | 1.19.6 | 593651 / 593680 / 596175 | 861183 / 905711 / 920863 | 1266087 / 1267779 / 1273935 | 1686490 / 1736291 / 1843746 |
-| jcode | 1.11.7 | Not measured | Not measured | Not measured | Not measured |
+| Shellboy | 0.31.0 | 62349 / 62550 / 65119 | 67846 / 74864 / 77009 | 75023 / 78005 / 78762 | 78957 / 79857 / 79993 |
+| Claude Code | 2.1.358 | 149380 / 153427 / 155170 | 276323 / 280837 / 281057 | 425770 / 426088 / 431655 | 679428 / 681477 / 685965 |
+| Codex CLI, per session | 0.180.0 | 186600 / 186912 / 187380 | 300691 / 301817 / 302271 | 443151 / 445396 / 448100 | 743136 / 743511 / 744135 |
+| Codex CLI, shared | 0.180.0 | 186552 / 186904 / 186972 | 206468 / 207448 / 208904 | 224340 / 224968 / 225688 | 248768 / 249604 / 250248 |
+| OpenCode | 1.19.6 | 589606 / 593299 / 596154 | 856386 / 883800 / 918510 | 1277988 / 1279618 / 1472154 | 1671837 / 1730988 / 1877478 |
+| jcode | 1.11.7 | 56958 / 62000 / 62418 | 67313 / 67421 / 67995 | 72993 / 73358 / 75228 | 85731 / 86051 / 87067 |
 
-Shellboy's first case failed the exact saved-answer check; the run did not
-establish whether the answer was absent or the read/check was wrong. jcode's
-pinned archive matched its release digest but the installer did not find a
-regular member named `jcode`, so jcode did not start. Neither row uses a partial,
-zero, or old measurement.
-
-For context, the November run below used the same fixed prompts and repeat
-summary but different executables and an AMD runner. At N=20 the observed
-medians (KiB) changed from 2,113,556 to 696,875 for Claude Code, 805,362 to
-741,833 for per-session Codex, 246,248 to 250,884 for shared Codex, and
-1,866,010 to 1,736,291 for OpenCode. These are differences between runs, not
-isolated effects of releases or a Shellboy trend. Compare memory figures only
-within a run; the missing Shellboy row cannot support a fresh README claim.
+The November run used the same five fixed prompts and repeat summary but
+older versions and an AMD runner. Its N=20 Shellboy median was 33,523 KiB;
+this run's was 79,857 KiB. The two runs do not isolate the cause of that
+increase. Compare agents only within each run.
 
 ## Repeated in-flight observations (#151)
 
