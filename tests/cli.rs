@@ -214,6 +214,10 @@ async fn all_public_cli_operations_map_to_shared_typed_contracts() {
             "index.shrink",
         ),
         (
+            &["index", "shrink", "--revert", "--requeue", "paused"],
+            "index.shrink",
+        ),
+        (
             &["index", "remove", "--space", "s", "--dry-run"],
             "index.remove",
         ),

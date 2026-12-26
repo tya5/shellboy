@@ -8,7 +8,7 @@
 //! The existing index workers drive it through the background lane.
 use super::*;
 use crate::protocol::Validate;
-use crate::protocol::{IndexShrinkArgs, IndexShrinkStatus};
+use crate::protocol::{IndexRequeue, IndexShrinkArgs, IndexShrinkStatus};
 
 /// Vectors read or converted per background unit. Measured on 3,072 dimensions;
 /// see docs/design/search-and-relations.md.
@@ -40,6 +40,7 @@ pub(super) fn quantize(vector: &[f32], scale: f64) -> Vec<i8> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Record {
     source: String,
+    requeue_agreed: bool,
     target: Option<String>,
     phase: String,
     /// Last `vec_row_id` handled by the current phase.
@@ -90,6 +91,7 @@ pub(super) fn status(db: &Connection) -> Result<Option<IndexShrinkStatus>, Stora
         source_space: record.source,
         target_space: record.target,
         phase: record.phase,
+        requeue_agreed: record.requeue_agreed,
         started_at: record.started_at,
         error: record.error,
     }))
@@ -163,7 +165,13 @@ impl IndexService {
                 let value = if args.cancel {
                     cancel(&tx)?
                 } else if args.revert {
-                    start_revert(&tx, &config, profile.as_deref(), family.as_deref())?
+                    start_revert(
+                        &tx,
+                        &config,
+                        profile.as_deref(),
+                        family.as_deref(),
+                        args.requeue.ok_or_else(serde_error)?,
+                    )?
                 } else {
                     start(&tx, &config)?
                 };
@@ -266,7 +274,13 @@ fn step(
         return sweep_page(tx, record, limit);
     }
     if record.phase == REQUEUE {
-        return requeue_page(tx, record, limit);
+        let target = record.target.as_deref().ok_or_else(serde_error)?;
+        if may_requeue(tx, config, profile, family, &record, target)? {
+            return requeue_page(tx, record, limit);
+        }
+        record.phase = SWEEP.into();
+        record.cursor = 0;
+        return Ok(Step::Progress(record));
     }
     let source = active_source(tx, &record)?.ok_or_else(serde_error)?;
     if record.phase == REVERT {
@@ -276,8 +290,7 @@ fn step(
         }
         switch(tx, &source, target)?;
         // Pending admissions would block a later rebuild and spend later on their own.
-        let automatic = requeue_policy(tx, config.indexing.auto_history, profile, family, target)?
-            == "automatic";
+        let automatic = may_requeue(tx, config, profile, family, &record, target)?;
         record.phase = if automatic { REQUEUE } else { SWEEP }.into();
         record.cursor = 0;
         return Ok(Step::Progress(record));
@@ -393,6 +406,20 @@ fn switch(tx: &Transaction<'_>, source: &Space, target: &str) -> Result<(), Stor
     set_meta(tx, IndexKeys::ACTIVE_SPACE, target)
 }
 
+fn may_requeue(
+    db: &Connection,
+    config: &Config,
+    profile: Option<&str>,
+    family: Option<&str>,
+    record: &Record,
+    target: &str,
+) -> Result<bool, StorageError> {
+    Ok(record.requeue_agreed
+        && meta(db, IndexKeys::ACTIVE_SPACE)?.as_deref() == Some(target)
+        && requeue_policy(db, config.indexing.auto_history, profile, family, target)?
+            == IndexRequeue::Automatic)
+}
+
 /// Whether a revert may hand missing sources to automatic admission now.
 fn requeue_policy(
     db: &Connection,
@@ -400,20 +427,23 @@ fn requeue_policy(
     profile: Option<&str>,
     family: Option<&str>,
     target: &str,
-) -> Result<&'static str, StorageError> {
+) -> Result<IndexRequeue, StorageError> {
     if !auto_history {
-        return Ok("auto_history_off");
+        return Ok(IndexRequeue::AutoHistoryOff);
     }
     let splitter = load_space(db, target)?.ok_or_else(serde_error)?.splitter;
     let Some(key) = profile.filter(|key| splitter == IndexKeys::new(key).splitter()) else {
-        return Ok("other_configuration");
+        return Ok(IndexRequeue::OtherConfiguration);
     };
     for scope in std::iter::once(key).chain(family) {
         if meta(db, &IndexKeys::new(scope).pause())?.is_some() {
-            return Ok("paused");
+            return Ok(IndexRequeue::Paused);
         }
     }
-    Ok("automatic")
+    if meta(db, &IndexKeys::new(key).rebuild())?.is_some() {
+        return Ok(IndexRequeue::RebuildInProgress);
+    }
+    Ok(IndexRequeue::Automatic)
 }
 
 /// After a revert: sources indexed only in the int8 space go through the existing
@@ -782,7 +812,7 @@ fn revert_preview(
         )?;
     }
     let requeue = match target.as_ref().and_then(|t| t["space_id"].as_str()) {
-        Some(id) => requeue_policy(db, config.indexing.auto_history, profile, family, id)?,
+        Some(id) => requeue_policy(db, config.indexing.auto_history, profile, family, id)?.as_str(),
         None => "none",
     };
     let value = json!({
@@ -795,7 +825,7 @@ fn revert_preview(
         "missing_segments":missing_segments,
         "missing_sources":missing_sources,
         "embedding_requests":0,
-        "effects":"Switches search back to the retained float32 index. Segments indexed since the conversion are not in it. With `requeue` = automatic, their sources go back through normal automatic indexing, which charges for them, and only kinds in `indexing.auto_kinds` are taken. Otherwise (automatic indexing off, paused, or another configuration) nothing is queued: find them with `index preview` and add them with `index backfill`, which charges for them. The int8 index stays, inactive, until a person removes it.",
+        "effects":"Switches search back to the retained float32 index. Segments indexed since the conversion are not in it. With `requeue` = automatic, their sources go back through normal automatic indexing, which charges for them, and only kinds in `indexing.auto_kinds` are taken. Otherwise (automatic indexing off, paused, another configuration, or a rebuild in progress) nothing is queued: find them with `index preview` and add them with `index backfill`, which charges for them. The int8 index stays, inactive, until a person removes it.",
     });
     Ok((value, state))
 }
@@ -805,6 +835,7 @@ fn start_revert(
     config: &Config,
     profile: Option<&str>,
     family: Option<&str>,
+    reviewed: IndexRequeue,
 ) -> Result<Value, StorageError> {
     let (preview, state) = revert_preview(tx, config, profile, family)?;
     let invalid = |message: &str| Err(StorageError::from(err(ErrorCode::InvalidState, message)));
@@ -814,6 +845,14 @@ fn start_revert(
             let target = preview["target"]["space_id"]
                 .as_str()
                 .ok_or_else(serde_error)?;
+            if preview["requeue"] != reviewed.as_str() {
+                return Err(ApiError::precondition_changed(
+                    "requeue",
+                    Some(preview["requeue"].clone()),
+                    "The revert requeue policy changed before acceptance",
+                )
+                .into());
+            }
             set_json_meta(
                 tx,
                 &IndexKeys::shrink(source),
@@ -821,6 +860,7 @@ fn start_revert(
                     source: source.to_owned(),
                     target: Some(target.to_owned()),
                     phase: REVERT.into(),
+                    requeue_agreed: reviewed == IndexRequeue::Automatic,
                     cursor: 0,
                     max_abs: 0.0,
                     started_at: now(),
@@ -844,6 +884,12 @@ fn start_revert(
 fn start(tx: &Transaction<'_>, config: &Config) -> Result<Value, StorageError> {
     let (preview, state) = preview(tx, config)?;
     let invalid = |message: &str| Err(StorageError::from(err(ErrorCode::InvalidState, message)));
+    if let Some(record) = read_record(tx)?
+        && record.error.is_none()
+        && load_space(tx, &record.source)?.is_some_and(|space| space.int8_scale.is_some())
+    {
+        return invalid("A revert is running; let it finish or cancel it before the switch");
+    }
     match state {
         "ready" => {
             let source = preview["space_id"].as_str().ok_or_else(serde_error)?;
@@ -854,6 +900,7 @@ fn start(tx: &Transaction<'_>, config: &Config) -> Result<Value, StorageError> {
                     source: source.to_owned(),
                     target: None,
                     phase: SCALE.into(),
+                    requeue_agreed: false,
                     cursor: 0,
                     max_abs: 0.0,
                     started_at: now(),

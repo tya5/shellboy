@@ -882,6 +882,7 @@ const MEANINGS: &[Meaning] = &[
             ("dry_run", FieldId::DryRun),
             ("cancel", FieldId::ShrinkCancel),
             ("revert", FieldId::ShrinkRevert),
+            ("requeue", FieldId::ShrinkRequeue),
         ],
         None,
     ),

@@ -1,7 +1,7 @@
 //! Int8 conversion on temporary databases. Providers are local fixtures that
 //! count requests; nothing here reaches a real API.
 use super::*;
-use crate::protocol::IndexRemoveArgs;
+use crate::protocol::{IndexRemoveArgs, IndexRequeue};
 use crate::storage::DbWorker;
 use std::sync::atomic::AtomicUsize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -100,8 +100,12 @@ fn seed_rows(tx: &Transaction<'_>, space: &Space, start: usize, vectors: &[Vec<f
         tx.execute("INSERT INTO embedding_job(id,space_id,source_node_id,source_revision,body_kind,source_hash,span_start,span_end,state,authorized_watermark)VALUES(?1,?2,?3,0,'canonical','body',0,4,'done',?4)", params![job, space.id, node, watermark]).unwrap();
         let row = i as i64 + 1;
         tx.execute(
-            &format!("INSERT INTO {}(rowid,embedding)VALUES(?1,?2)", space.table),
-            params![row, serde_json::to_string(vector).unwrap()],
+            &format!(
+                "INSERT INTO {}(rowid,embedding)VALUES(?1,{})",
+                space.table,
+                space.vector_sql("?2")
+            ),
+            params![row, space.encode_vector(vector).unwrap()],
         )
         .unwrap();
         tx.execute("INSERT INTO embedding_chunk(id,job_id,space_id,source_node_id,source_revision,span_start,span_end,content_hash,vec_row_id)VALUES(?1,?1,?2,?3,0,0,4,'body',?4)", params![job, space.id, node, row]).unwrap();
@@ -1426,6 +1430,7 @@ async fn shrink_never_removes_a_space_and_remove_does_only_what_it_previews() {
     // Without its source there is nothing to go back to.
     let revert = IndexShrinkArgs {
         revert: true,
+        requeue: Some(IndexRequeue::Automatic),
         ..Default::default()
     };
     assert!(f.service.shrink(revert).await.is_err());
@@ -1525,6 +1530,7 @@ async fn revert_switches_back_requeues_what_is_missing_and_removes_nothing() {
     .unwrap();
     let revert = IndexShrinkArgs {
         revert: true,
+        requeue: Some(IndexRequeue::Automatic),
         ..Default::default()
     };
     let dry = IndexShrinkArgs {
@@ -1793,6 +1799,7 @@ async fn revert_queues_nothing_when_automatic_indexing_is_off_or_paused() {
         let started = service
             .shrink(IndexShrinkArgs {
                 revert: true,
+                requeue: IndexRequeue::parse(expected),
                 ..Default::default()
             })
             .await
@@ -1814,6 +1821,269 @@ async fn revert_queues_nothing_when_automatic_indexing_is_off_or_paused() {
         assert_eq!(f.requests.load(Ordering::SeqCst), 0);
         f.db.shutdown().await.unwrap();
     }
+}
+
+fn revert_with(requeue: Option<IndexRequeue>) -> IndexShrinkArgs {
+    IndexShrinkArgs {
+        revert: true,
+        requeue,
+        ..Default::default()
+    }
+}
+
+async fn set_revert_paused(db: &DbWorker, config: &Config, paused: bool) {
+    let key = IndexKeys::new(&identity::profile_key(config).unwrap()).pause();
+    db.call(move |db| {
+        if paused {
+            db.execute("INSERT INTO app_meta(key,value) VALUES(?1,'{}')", [key])?;
+        } else {
+            db.execute("DELETE FROM app_meta WHERE key=?1", [key])?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+}
+
+async fn requeued_sources(db: &DbWorker, config: &Config) -> i64 {
+    let range = IndexKeys::new(&identity::profile_key(config).unwrap()).auto_range();
+    db.call(move |db| {
+        Ok(db.query_row(
+            "SELECT count(*) FROM app_meta WHERE key>=?1 AND key<?2",
+            range,
+            |r| r.get(0),
+        )?)
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn revert_requires_review_of_current_policy_before_recording_it() {
+    let f = fixture(clustered(4, 4), vec![1.0; 4]).await;
+    f.start().await;
+    f.drain().await;
+    let error = f.service.shrink(revert_with(None)).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidArgument);
+    assert!(f.record().await.is_none());
+    let error = f
+        .service
+        .shrink(revert_with(Some(IndexRequeue::Paused)))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::OperationConflict);
+    let details = error.details.unwrap();
+    assert_eq!(details["current"], "automatic");
+    assert_eq!(details["request_may_have_been_applied"], false);
+    assert!(f.record().await.is_none());
+    f.db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn revert_retains_its_agreement_across_restart_and_honors_pause_before_switch() {
+    for (reviewed, paused_at_switch, queued) in [
+        (IndexRequeue::Paused, false, 0),
+        (IndexRequeue::Automatic, true, 0),
+        (IndexRequeue::Automatic, false, 1),
+    ] {
+        let f = fixture(clustered(4, 4), vec![1.0; 4]).await;
+        f.start().await;
+        f.drain().await;
+        let int8 = f.active().await;
+        f.db.call(move |db| {
+            let tx = db.transaction()?;
+            seed_rows(&tx, &int8, 4, &[vec![0.5; 4]]);
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let starts_paused = reviewed == IndexRequeue::Paused;
+        if starts_paused {
+            set_revert_paused(&f.db, &f.config, true).await;
+        }
+        let preview = f
+            .service
+            .shrink(IndexShrinkArgs {
+                revert: true,
+                dry_run: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(preview["requeue"], reviewed.as_str());
+        f.service.shrink(revert_with(Some(reviewed))).await.unwrap();
+        assert_eq!(f.record().await.unwrap().phase, REVERT);
+        f.db.shutdown().await.unwrap();
+        let db = DbWorker::open(f.temp.path().join("shrink.sqlite"))
+            .await
+            .unwrap();
+        let service = IndexService::new(db.clone(), f.config.clone());
+        let status = service
+            .status(Default::default())
+            .await
+            .unwrap()
+            .shrink
+            .unwrap();
+        assert_eq!(status.requeue_agreed, !starts_paused);
+        if starts_paused != paused_at_switch {
+            set_revert_paused(&db, &f.config, paused_at_switch).await;
+        }
+        while service.shrink_unit().await.unwrap() {}
+        assert_eq!(requeued_sources(&db, &f.config).await, queued);
+        db.call(move |db| {
+            assert_eq!(
+                meta(db, IndexKeys::ACTIVE_SPACE)?.as_deref(),
+                Some(f.source.id.as_str())
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+        db.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_pause_or_space_change_between_revert_pages_stops_new_admissions() {
+    for pause in [true, false] {
+        let f = fixture(clustered(4, 4), vec![1.0; 4]).await;
+        f.start().await;
+        f.drain().await;
+        let int8 = f.active().await;
+        let int8_id = int8.id.clone();
+        f.db.call(move |db| {
+            let tx = db.transaction()?;
+            seed_rows(&tx, &int8, 4, &vec![vec![0.5; 4]; 64]);
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        f.service
+            .shrink(revert_with(Some(IndexRequeue::Automatic)))
+            .await
+            .unwrap();
+        assert!(f.service.shrink_unit().await.unwrap()); // switch
+        assert!(f.service.shrink_unit().await.unwrap()); // first page
+        let queued = requeued_sources(&f.db, &f.config).await;
+        assert!(queued > 0 && queued < 64);
+        if pause {
+            set_revert_paused(&f.db, &f.config, true).await;
+        } else {
+            f.service.select_space(&int8_id).await.unwrap();
+        }
+        f.drain().await;
+        assert_eq!(requeued_sources(&f.db, &f.config).await, queued);
+        f.db.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn migrated_old_revert_finishes_without_agreement() {
+    let f = fixture(clustered(4, 4), vec![1.0; 4]).await;
+    f.start().await;
+    f.drain().await;
+    let int8 = f.active().await;
+    f.db.call(move |db| {
+        let tx = db.transaction()?;
+        seed_rows(&tx, &int8, 4, &[vec![0.5; 4]]);
+        let key = IndexKeys::shrink(&int8.id);
+        set_json_meta(
+            &tx,
+            &key,
+            &json!({
+                "source": int8.id, "target": f.source.id, "phase": REVERT,
+                "cursor": 0, "max_abs": 0.0, "started_at": "now", "error": null,
+            }),
+        )?;
+        tx.execute_batch(include_str!(
+            "../../migrations/next_index_revert_agreement.sql"
+        ))?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(!f.record().await.unwrap().requeue_agreed);
+    f.drain().await;
+    assert_eq!(requeued_sources(&f.db, &f.config).await, 0);
+    f.db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_rebuild_started_after_revert_agreement_suppresses_requeue() {
+    let f = fixture(clustered(4, 4), vec![1.0; 4]).await;
+    f.start().await;
+    f.drain().await;
+    let int8 = f.active().await;
+    f.db.call(move |db| {
+        let tx = db.transaction()?;
+        seed_rows(&tx, &int8, 4, &[vec![0.5; 4]]);
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    f.service
+        .shrink(revert_with(Some(IndexRequeue::Automatic)))
+        .await
+        .unwrap();
+    let key = IndexKeys::new(&identity::profile_key(&f.config).unwrap()).rebuild();
+    f.db.call(move |db| {
+        let tx = db.transaction()?;
+        set_meta(&tx, &key, "rebuild-in-flight")?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let preview = f
+        .service
+        .shrink(IndexShrinkArgs {
+            revert: true,
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(preview["requeue"], "rebuild_in_progress");
+    f.drain().await;
+    assert_eq!(f.active().await.id, f.source.id);
+    assert_eq!(requeued_sources(&f.db, &f.config).await, 0);
+    f.db.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shrink_refuses_a_running_revert_but_resumes_a_failed_one() {
+    let f = fixture(clustered(4, 4), vec![1.0; 4]).await;
+    f.start().await;
+    f.drain().await;
+    f.service
+        .shrink(revert_with(Some(IndexRequeue::Automatic)))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.service.shrink(Default::default()).await.unwrap_err().code,
+        ErrorCode::InvalidState
+    );
+    f.db.call(|db| {
+        let tx = db.transaction()?;
+        let mut record = read_record(&tx)?.unwrap();
+        record.error = Some(json!({"code":"invalid_state"}));
+        set_json_meta(&tx, &IndexKeys::shrink(&record.source), &record)?;
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        f.service.shrink(Default::default()).await.unwrap()["state"],
+        "resumed"
+    );
+    f.drain().await;
+    assert_eq!(f.active().await.id, f.source.id);
+    f.db.shutdown().await.unwrap();
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

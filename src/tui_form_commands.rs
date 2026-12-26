@@ -184,6 +184,7 @@ pub(crate) fn metadata_id(operation: OpKind, name: &str) -> Option<FieldId> {
         "dry_run" => FieldId::DryRun,
         "cancel" => FieldId::ShrinkCancel,
         "revert" => FieldId::ShrinkRevert,
+        "requeue" => FieldId::ShrinkRequeue,
         "exclude_node" => FieldId::ExcludeNode,
         "search_mode" => FieldId::SearchMode,
         "ingest_kind" => FieldId::IngestKind,
@@ -1373,12 +1374,29 @@ pub(super) fn definition(operation: OpKind, c: &Context) -> (Vec<FieldSeed>, For
                 f("dry_run", "実行対象だけを確認", "true".into(), Boolean),
                 f("cancel", "実行中の変換をやめる", "false".into(), Boolean),
                 f("revert", "元の索引へ戻す", "false".into(), Boolean),
+                f(
+                    "requeue",
+                    "確認した再登録方針",
+                    String::new(),
+                    Choice(&[
+                        "",
+                        "automatic",
+                        "paused",
+                        "auto_history_off",
+                        "other_configuration",
+                        "rebuild_in_progress",
+                    ]),
+                ),
             ],
             |form, _| {
                 Ok(Command::IndexShrink(IndexShrinkArgs {
                     dry_run: form.boolean("dry_run")?,
                     cancel: form.boolean("cancel")?,
                     revert: form.boolean("revert")?,
+                    requeue: form
+                        .optional("requeue")?
+                        .as_deref()
+                        .and_then(IndexRequeue::parse),
                 }))
             },
         ),

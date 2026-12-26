@@ -9485,6 +9485,16 @@
       ],
       "type": "object"
     },
+    "IndexRequeue": {
+      "enum": [
+        "automatic",
+        "paused",
+        "auto_history_off",
+        "other_configuration",
+        "rebuild_in_progress"
+      ],
+      "type": "string"
+    },
     "IndexScope": {
       "enum": [
         "threads",
@@ -9503,6 +9513,16 @@
           "default": false,
           "type": "boolean"
         },
+        "requeue": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/IndexRequeue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "revert": {
           "default": false,
           "type": "boolean"
@@ -9516,6 +9536,9 @@
         "error": true,
         "phase": {
           "type": "string"
+        },
+        "requeue_agreed": {
+          "type": "boolean"
         },
         "source_segments": {
           "format": "uint64",
@@ -9541,6 +9564,7 @@
         }
       },
       "required": [
+        "requeue_agreed",
         "source_space",
         "phase",
         "source_segments",
@@ -24825,6 +24849,9 @@
         "phase": {
           "type": "string"
         },
+        "requeue_agreed": {
+          "type": "boolean"
+        },
         "source_segments": {
           "format": "uint64",
           "minimum": 0,
@@ -24849,6 +24876,7 @@
         }
       },
       "required": [
+        "requeue_agreed",
         "source_space",
         "phase",
         "source_segments",

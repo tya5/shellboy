@@ -1,0 +1,1 @@
+{"upgrade_reads":{"app_meta":"One primary-key range for the single durable index conversion record, bounded independently of history."}}
