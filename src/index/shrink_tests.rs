@@ -2004,7 +2004,7 @@ async fn migrated_old_revert_finishes_without_agreement() {
             [],
         )?;
         tx.execute_batch(include_str!(
-            "../../migrations/next_index_revert_agreement.sql"
+            "../../migrations/0106_index_revert_agreement.sql"
         ))?;
         tx.commit()?;
         Ok(())

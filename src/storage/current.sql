@@ -637,7 +637,8 @@ INSERT INTO "schema_migration"("version","name") VALUES
 (102,'0102_thread_divergence_parent_ordinal'),
 (103,'0103_attachment_ref_path'),
 (104,'0104_attachment_order_watermark'),
-(105,'0105_recovery_dirty_units');
+(105,'0105_recovery_dirty_units'),
+(106,'0106_index_revert_agreement');
 
 INSERT INTO "recovery_dirty_unit"("kind","scope","bucket","prefix") VALUES
 ('bucket','schema_migration',0,'');
@@ -2026,4 +2027,4 @@ CREATE TRIGGER recovery_dirty_app_meta_replace BEFORE INSERT ON app_meta BEGIN
     ON CONFLICT(kind,scope,bucket,prefix) DO NOTHING;
 END;
 
-PRAGMA user_version=105;
+PRAGMA user_version=106;
