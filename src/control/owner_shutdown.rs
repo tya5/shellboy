@@ -64,7 +64,12 @@ mod tests {
             let (owner, control) = fixture(root.path()).await;
             let correct = request(&control, owner.instance_id.clone());
             let rejected = control.request(correct.clone()).await;
-            assert_eq!(rejected.error.unwrap().code, ErrorCode::InvalidState);
+            let rejected = rejected.error.unwrap();
+            assert_eq!(rejected.code, ErrorCode::InvalidState);
+            assert_eq!(
+                rejected.details,
+                Some(serde_json::json!({"reason": "not_a_serve_owner"}))
+            );
             assert_eq!(receipts(&control).await, 0);
             let stop = control.owner_shutdown_signal();
             let stale = control.request(request(&control, "old-owner".into())).await;
@@ -78,6 +83,35 @@ mod tests {
             assert_eq!(receipts(&control).await, 1);
             assert!(!stop.is_cancelled());
             control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stopping_owner_refuses_with_its_reason_not_only_its_words() {
+        crate::test_watchdog::watchdog("refusal while the owner stops", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control) = fixture(root.path()).await;
+            control.shutdown().await.unwrap();
+            let refused = control
+                .request(Request::new(
+                    format!(
+                        "{}:{}",
+                        control.store.operation_epoch.current(),
+                        uuid::Uuid::new_v4()
+                    ),
+                    Command::Status(StatusArgs::default()),
+                ))
+                .await
+                .error
+                .unwrap();
+            assert_eq!(refused.code, ErrorCode::InvalidState);
+            assert_eq!(
+                refused.details,
+                Some(serde_json::json!({"reason": "owner_shutting_down"}))
+            );
             owner.shutdown().await.unwrap();
         })
         .await

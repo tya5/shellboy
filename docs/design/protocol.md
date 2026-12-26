@@ -65,6 +65,15 @@ read the epoch at each handshake. See
 between the request that rolled the epoch and an unknown old ID, see
 [operation epoch refusals](protocol-versions/64.md#operation-epoch-refusals).
 
+Refusals that mean "the owner is stopping" or "this owner cannot stop" carry
+`details.reason` (#773), next to the unchanged code `invalid_state` and message:
+`owner_shutting_down` is every operation's refusal while the owner stops, and
+`not_a_serve_owner` is the refusal of `owner.shutdown` on an owner that has no serve
+loop to stop. An operation's own `invalid_state` ("already answered", "stop every
+selected Thread before deleting it") carries neither; no other refusal gets a reason
+for this. A client must treat a reason it does not know, or none, as none and keep
+showing the refusal by its code. See [the protocol note](protocol-versions/next-773.md).
+
 Core #294 adds `Welcome.owner_version` as optional metadata and does not bump
 protocol 7: existing Welcome decoders ignore additive fields, and older owners
 can omit it. This is the only public owner software-version source. The value

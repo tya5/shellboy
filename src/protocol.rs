@@ -169,6 +169,22 @@ impl ApiError {
             storage_cleanup_failed: false,
         }
     }
+    /// The owner refuses every operation while it stops. `details.reason` tells that
+    /// refusal from an operation's own `invalid_state`, whose message only the words differ.
+    pub(crate) fn owner_shutting_down() -> Self {
+        Self::new(ErrorCode::InvalidState, "Owner is shutting down")
+            .details(serde_json::json!({"reason": "owner_shutting_down"}))
+    }
+
+    /// `owner.shutdown` on an owner that has no serve loop to stop.
+    pub(crate) fn shutdown_without_serve_owner() -> Self {
+        Self::new(
+            ErrorCode::InvalidState,
+            "shutdown is only available for serve owners",
+        )
+        .details(serde_json::json!({"reason": "not_a_serve_owner"}))
+    }
+
     pub(crate) fn protocol_mismatch(client: u32, owner: u32, may_have_applied: bool) -> Self {
         let (older_side, older_label) = if client < owner {
             ("client", "The client")

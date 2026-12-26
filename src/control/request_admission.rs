@@ -1,4 +1,4 @@
-use crate::protocol::{ApiError, ErrorCode};
+use crate::protocol::ApiError;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -40,10 +40,7 @@ impl RequestAdmission {
         // counted before capture, or the second close check rejects admission.
         // Acquire/Release alone on the two atomics permits store buffering.
         if is_cancelled() || self.admission_closed.load(Ordering::SeqCst) {
-            return Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "Owner is shutting down",
-            ));
+            return Err(ApiError::owner_shutting_down());
         }
         self.active_requests.fetch_add(1, Ordering::AcqRel);
         if changes_context {
@@ -55,10 +52,7 @@ impl RequestAdmission {
         };
         if is_cancelled() || self.admission_closed.load(Ordering::SeqCst) {
             drop(guard);
-            return Err(ApiError::new(
-                ErrorCode::InvalidState,
-                "Owner is shutting down",
-            ));
+            return Err(ApiError::owner_shutting_down());
         }
         Ok(guard)
     }
