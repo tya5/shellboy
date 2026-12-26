@@ -148,6 +148,15 @@ the whole batch. No source node, unrelated bootstrap input or active/candidate
 space is deleted. Collection reports `inactive_index_spaces_collected`; freed
 SQLite pages may be reused, but physical database/WAL file shrink is not promised.
 
+While paused, the default retry preview reports `paused: true` and counts
+saved recovery work that may resume when retry clears the pause. It does not
+count failed or discardable work. `admissions` counts unsplit inputs of
+unknown size; `prepared_jobs` counts saved embedding jobs. `segments` and
+`characters` count only saved inputs (jobs and bootstrap). The snapshot makes
+no promise about later charges. Automatic indexing of new messages resumes if
+enabled; discarded work (including work from a revert) is not recreated. Use
+`index preview` and `index backfill` to find and add missing sources.
+
 Outside a pause, the default retry preview mirrors retry's saved target set: selected active,
 current rebuild and current-profile active-group spaces, not every historical
 failed space. Explicit space restricts known jobs; as in existing retry behavior,
