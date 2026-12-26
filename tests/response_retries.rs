@@ -2073,25 +2073,9 @@ impl Fixture {
                 .await
                 .unwrap();
         }
-        if let Some(reset) = expire_reset {
-            // Requests start maintenance on the old Control. Seed the overdue
-            // reset only after shutdown has joined it and before opening the replacement.
-            let turn = accepted.turn_id.clone().unwrap();
-            owner
-                .db
-                .call(move |db| {
-                    let path = "$.details.usage_limit.resets_at";
-                    let overdue = chrono::Utc::now().timestamp() - 3600;
-                    let updated = db.execute(
-                        "UPDATE turn SET recovery_reason_json=json_set(recovery_reason_json,?1,?2)
-                         WHERE id=?3 AND state='recovery_wait' AND json_extract(recovery_reason_json,?1)=?4",
-                        rusqlite::params![path, overdue, turn, reset.timestamp()],
-                    )?;
-                    assert_eq!(updated, 1, "shutdown must preserve the exact parked reset");
-                    Ok(())
-                })
-                .await
-                .unwrap();
+        if let (Stop::Clean, Some(reset)) = (stop, expire_reset) {
+            // Clean shutdown joined maintenance; startup must see an already-due reset.
+            Self::expire_parked_reset(&owner, &accepted, reset).await;
         }
         owner.shutdown().await.unwrap();
         let owner = DataOwner::start(
@@ -2101,6 +2085,10 @@ impl Fixture {
         )
         .await
         .unwrap();
+        if let (Stop::Crash, Some(reset)) = (stop, expire_reset) {
+            // Startup has settled the old work, and neither Control can admit a retry here.
+            Self::expire_parked_reset(&owner, &accepted, reset).await;
+        }
         let control = Control::new(&owner, _root.path().into());
         control.start().await.unwrap();
         Self {
@@ -2111,6 +2099,34 @@ impl Fixture {
             server,
             accepted,
         }
+    }
+
+    async fn expire_parked_reset(
+        owner: &DataOwner,
+        accepted: &Accepted,
+        reset: chrono::DateTime<chrono::Utc>,
+    ) {
+        let run = accepted.run_id.clone().unwrap();
+        let turn = accepted.turn_id.clone().unwrap();
+        owner
+            .db
+            .call(move |db| {
+                let path = "$.details.usage_limit.resets_at";
+                let overdue = chrono::Utc::now().timestamp() - 3600;
+                let updated = db.execute(
+                    "UPDATE turn SET recovery_reason_json=json_set(recovery_reason_json,?1,?2)
+                 WHERE id=?3 AND state='recovery_wait' AND json_extract(recovery_reason_json,?1)=?4
+                   AND run_id=(SELECT id FROM run WHERE id=?5 AND state='live')",
+                    rusqlite::params![path, overdue, turn, reset.timestamp(), run],
+                )?;
+                assert_eq!(
+                    updated, 1,
+                    "expected the original live Run and its exact parked reset"
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     async fn assert_usage_limit_admissions(&self, expected: i64) {
