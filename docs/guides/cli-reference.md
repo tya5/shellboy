@@ -733,7 +733,7 @@ for snapshot states, pre-retry cursor tracking, unknown/expired epochs and held-
 
 ### Index size
 
-`shellboy index shrink [--dry-run] [--cancel | --revert]` converts the active index to int8 from its saved vectors. No embedding API call, explicit only, and it never deletes. `shellboy index remove --space ID [--dry-run]` is the separate delete. See [Shrinking the index](history-and-search.md#shrinking-the-index-without-api-calls) and [Retained indexes](history-and-search.md#retained-indexes-and-deleting-them).
+`shellboy index shrink [--dry-run | --cancel]` converts the active index to int8 from its saved vectors. No embedding API call, explicit only, and it never deletes. Preview a revert with `shellboy index shrink --revert --dry-run`, then start it with `shellboy index shrink --revert --requeue VALUE`. `shellboy index remove --space ID [--dry-run]` is the separate delete. See [Shrinking the index](history-and-search.md#shrinking-the-index-without-api-calls) and [Retained indexes](history-and-search.md#retained-indexes-and-deleting-them).
 
 | Form | Main result and conditions |
 |---|---|

@@ -768,7 +768,7 @@ fn open_index_confirmation_is_independent_of_other_thread_changes_and_executes()
     assert!(ui.event(key(KeyCode::Char('b'))).is_empty());
     assert!(matches!(ui.confirmation, Some(Confirmation::Index { .. })));
     assert!(
-        matches!(&ui.confirmation, Some(Confirmation::Index { detail, .. }) if detail.contains("captured result at fixed time"))
+        matches!(&ui.confirmation, Some(Confirmation::Index { detail, .. }) if detail == "captured result at fixed time")
     );
     // No other-thread change can invalidate the open confirmation: Y runs it.
     let confirmed = ui.event(key(KeyCode::Char('y')));
