@@ -2098,7 +2098,7 @@ async fn a_revert_target_is_protected_and_a_switch_needs_its_target() {
         Ok(())
     }).await.unwrap();
     let source = f.source.id.clone();
-    let record = json!({"source":source,"target":"empty","phase":REVERT,"cursor":0,"max_abs":0.0,"started_at":"now","error":null}).to_string();
+    let record = json!({"source":source,"target":"empty","requeue_agreed":false,"phase":REVERT,"cursor":0,"max_abs":0.0,"started_at":"now","error":null}).to_string();
     let key = IndexKeys::shrink(&source);
     let (saved, value) = (key.clone(), record);
     f.db.call(move |db| {
