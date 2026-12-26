@@ -63,8 +63,9 @@ async fn pause_time_and_identity_survive_reads_service_restart_and_turn_observat
     assert_eq!(f.proxy.count(), 1, "observing a pause does not retry HTTP");
 
     let preview = restarted.preview(args()).await.unwrap();
-    assert_eq!(preview.sources, 1);
-    assert!(preview.characters > 0);
+    assert!(preview.paused_retry.as_ref().unwrap().paused);
+    assert_eq!(preview.sources, 0, "the failed input does not resume");
+    assert_eq!(preview.characters, 0);
     assert_eq!(f.proxy.count(), 1, "retry preview remains read-only");
     assert!(
         restarted
