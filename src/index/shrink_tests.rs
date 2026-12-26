@@ -1985,6 +1985,7 @@ async fn migrated_old_revert_finishes_without_agreement() {
     f.start().await;
     f.drain().await;
     let int8 = f.active().await;
+    let float_id = f.source.id.clone();
     f.db.call(move |db| {
         let tx = db.transaction()?;
         seed_rows(&tx, &int8, 4, &[vec![0.5; 4]]);
@@ -1993,7 +1994,7 @@ async fn migrated_old_revert_finishes_without_agreement() {
             &tx,
             &key,
             &json!({
-                "source": int8.id, "target": f.source.id, "phase": REVERT,
+                "source": int8.id, "target": float_id, "phase": REVERT,
                 "cursor": 0, "max_abs": 0.0, "started_at": "now", "error": null,
             }),
         )?;
