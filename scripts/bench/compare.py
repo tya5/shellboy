@@ -27,6 +27,7 @@ import re
 import select
 import shutil
 import signal
+import statistics
 import socket
 import struct
 import subprocess
@@ -40,6 +41,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import footprint  # noqa: E402
 from observations import storage  # noqa: E402
+from bench.peak import PeakSampler  # noqa: E402
 from fake_model import MODEL, FakeModel  # noqa: E402
 from dev.vt_screen import Screen  # noqa: E402  (footprint put scripts/ on sys.path)
 
@@ -213,7 +215,7 @@ class Agent:
 
     def version(self, env):
         result = subprocess.run([str(self.binary), '--version'], env=env, capture_output=True,
-                                text=True, timeout=60)
+                                text=True, timeout=60, check=True)
         return (result.stdout + result.stderr).strip()[:300]
 
     def tui_argv(self, root):
@@ -343,6 +345,141 @@ class CodexSession:
 
     def close(self):
         self.io.close()
+
+
+class CodexShared(Codex):
+    name = 'codex-shared'
+    shape = 'one `codex app-server` (JSON-RPC over stdio) hosting N threads'
+
+    def start(self, root, env, workspaces):
+        server = CodexSharedServer(self.binary, root, env)
+        try:
+            sessions = [server.start_thread(path) for path in workspaces]
+            sessions[0].pids = [server.io.proc.pid]
+            sessions[0].owns_server = True
+            return sessions
+        except BaseException:
+            server.close()
+            raise
+
+
+class CodexSharedServer:
+    """Demultiplex one JSON-RPC stream without mixing concurrent threads."""
+
+    def __init__(self, binary, root, env):
+        self.io = LineProc([str(binary), 'app-server'], root, env,
+                           (root / 'codex-shared.stderr').open('w'))
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.threads = {}
+        self.next_id = 1
+        self.failure = None
+        self.dispatcher = threading.Thread(target=self._dispatch, daemon=True)
+        self.dispatcher.start()
+        try:
+            self.request('initialize', {'clientInfo': {'name': 'shellboy-bench', 'version': '1'}})
+            with self.lock:
+                self.io.send({'jsonrpc': '2.0', 'method': 'initialized'})
+        except BaseException:
+            self.close()
+            raise
+
+    def _fail(self, message):
+        with self.lock:
+            self.failure = message
+            for dest in [*self.pending.values(), *self.threads.values()]:
+                dest.put({'_failure': message})
+
+    def _dispatch(self):
+        try:
+            for event in self.io.events(timeout=TURN_TIMEOUT * 10):
+                method = event.get('method')
+                with self.lock:
+                    if method and 'id' in event:
+                        raise RuntimeError(f'unexpected codex server request {method}')
+                    if not method and 'id' in event:
+                        dest = self.pending.get(event['id'])
+                    else:
+                        params = event.get('params') or {}
+                        dest = self.threads.get(params.get('threadId'))
+                        if method == 'error' and dest is None:
+                            raise RuntimeError(f'unattributed codex error: {str(params)[:300]}')
+                    if dest is not None:
+                        dest.put(event)
+        except Exception as error:
+            self._fail(f'{type(error).__name__}: {error}')
+
+    def request(self, method, params):
+        dest = queue.Queue()
+        with self.lock:
+            if self.failure:
+                raise RuntimeError(self.failure)
+            rid = self.next_id
+            self.next_id += 1
+            self.pending[rid] = dest
+            self.io.send({'jsonrpc': '2.0', 'id': rid, 'method': method, 'params': params})
+        try:
+            event = dest.get(timeout=TURN_TIMEOUT)
+        except queue.Empty:
+            raise TimeoutError(f'codex {method} watchdog') from None
+        finally:
+            with self.lock:
+                self.pending.pop(rid, None)
+        if '_failure' in event or 'error' in event:
+            raise RuntimeError(f'codex {method}: {event.get("_failure") or event.get("error")}')
+        return event.get('result') or {}
+
+    def start_thread(self, cwd):
+        result = self.request('thread/start', {'cwd': str(cwd), 'model': MODEL,
+                                               'approvalPolicy': 'never',
+                                               'sandbox': 'danger-full-access'})
+        tid = result['thread']['id']
+        dest = queue.Queue()
+        with self.lock:
+            if tid in self.threads:
+                raise RuntimeError('duplicate codex thread ID')
+            self.threads[tid] = dest
+        return CodexSharedSession(self, tid, dest)
+
+    def close(self):
+        self.io.close()
+        self.dispatcher.join(timeout=10)
+
+
+class CodexSharedSession:
+    def __init__(self, server, tid, events):
+        self.server, self.thread_id, self.events = server, tid, events
+        self.pids = []
+        self.owns_server = False
+
+    def turn(self, prompt):
+        result = self.server.request('turn/start', {'threadId': self.thread_id,
+                                    'input': [{'type': 'text', 'text': prompt}]})
+        turn_id = result['turn']['id']
+        deadline, text = time.monotonic() + TURN_TIMEOUT, ''
+        while True:
+            try:
+                event = self.events.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise TimeoutError('codex turn watchdog') from None
+            if '_failure' in event:
+                raise RuntimeError(event['_failure'])
+            method, params = event.get('method'), event.get('params') or {}
+            if params.get('turnId') not in (None, turn_id):
+                raise RuntimeError('cross-turn codex event')
+            if method == 'error':
+                raise RuntimeError(f'codex error: {str(params)[:300]}')
+            if method == 'item/completed' and (params.get('item') or {}).get('type') == 'agentMessage':
+                text = str(params['item'].get('text'))
+            if method == 'turn/completed':
+                turn = params.get('turn') or {}
+                if turn.get('id') != turn_id or turn.get('status') not in (None, 'completed'):
+                    raise RuntimeError(f'codex turn failed or mismatched: {str(turn)[:300]}')
+                return text
+
+    def close(self):
+        if self.owns_server:
+            self.server.close()
 
 
 class OpenCode(Agent):
@@ -512,7 +649,7 @@ class JCodeSession:
             kill_group(self.server.proc)
 
 
-ADAPTERS = {cls.name: cls for cls in (ClaudeCode, Codex, OpenCode, JCode)}
+ADAPTERS = {cls.name: cls for cls in (ClaudeCode, Codex, CodexShared, OpenCode, JCode)}
 
 
 # ---------------------------------------------------------------------------
@@ -536,7 +673,7 @@ def measure_case(agent, sessions, sampler):
                 # first turn; let every agent settle for the same 3 s (as jcode's script).
                 time.sleep(3)
                 result = {'n': sessions, 'baseline': sampler(roots), 'rounds': []}
-                with ThreadPoolExecutor(max_workers=sessions) as pool:
+                with PeakSampler(lambda: sampler(roots)) as peak, ThreadPoolExecutor(max_workers=sessions) as pool:
                     for index, prompt in enumerate(PROMPTS):
                         barrier = threading.Barrier(sessions)
 
@@ -551,6 +688,7 @@ def measure_case(agent, sessions, sampler):
                         result['rounds'].append({'round': index + 1, **sampler(roots)})
                         log(f'{agent.name} n={sessions} round {index + 1} '
                             f'pss_kib={result["rounds"][-1]["pss_kib"]}')
+                result['in_flight_pss'] = peak.result()
                 files = [(path / 'hello.txt').read_text() if (path / 'hello.txt').exists() else None
                          for path in workspaces]
                 result['model'] = model.stats()
@@ -696,6 +834,7 @@ def shellboy_case(agent, sessions, sampler):
     rounds = [{'round': row['round'], 'pss_kib': row['pss_kib'], 'process_count': len(row['processes']),
                'processes': row['processes']} for row in case['rounds']]
     return {'n': sessions, 'baseline': case['baseline'], 'rounds': rounds,
+            'in_flight_pss': case['in_flight_pss'],
             'model': {'requests': case['model_requests'], 'tool_calls': case['tool_calls'],
                       'requests_by_wire': {'responses': case['model_requests']}, 'auxiliary_requests': 0},
             'traffic': case['traffic'], 'storage': case['storage']}
@@ -709,21 +848,42 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def run_agent(agent, sessions, startup_runs, sampler):
-    with tempfile.TemporaryDirectory(prefix='bench-version-') as scratch:
-        env = agent.prepare(Path(scratch), 'http://127.0.0.1:9', [])
-        resolved = Path(agent.binary).resolve(strict=True)
-        version = agent.version(env)
-        agent.clean()
-        entry = {'agent': agent.name, 'version': version, 'executable': str(resolved),
-                 'executable_sha256': sha256(resolved), 'wire': agent.wire, 'shape': agent.shape,
-                 'config': agent.config, 'startup': [], 'cases': [], 'status': 'running'}
+def summarize_repeats(cases):
+    summaries = []
+    for n in dict.fromkeys(case['n'] for case in cases):
+        group = [case for case in cases if case['n'] == n]
+        metrics = {}
+        for name, extract in (
+            ('baseline_pss_kib', lambda case: case['baseline']['pss_kib']),
+            ('observed_in_flight_max_pss_kib', lambda case: case['in_flight_pss']['observed_max_pss_kib']),
+        ):
+            values = [extract(case) for case in group]
+            metrics[name] = (None if any(value is None for value in values) else
+                             {'min': min(values), 'median': statistics.median(values), 'max': max(values)})
+        summaries.append({'n': n, 'repeats': len(group), **metrics})
+    return summaries
+
+
+def run_agent(agent, sessions, startup_runs, sampler, repeats=1):
+    entry = {'agent': agent.name, 'version': None, 'wire': agent.wire, 'shape': agent.shape,
+             'config': agent.config, 'startup': [], 'cases': [], 'status': 'running'}
     try:
+        with tempfile.TemporaryDirectory(prefix='bench-version-') as scratch:
+            env = agent.prepare(Path(scratch), 'http://127.0.0.1:9', [])
+            resolved = Path(agent.binary).resolve(strict=True)
+            entry.update(executable=str(resolved), executable_sha256=sha256(resolved),
+                         version=agent.version(env))
+            agent.clean()
         log(f'{agent.name}: {entry["version"]}')
-        entry['startup'] = measure_startups(agent, startup_runs)
+        if startup_runs:
+            entry['startup'] = measure_startups(agent, startup_runs)
         for n in sessions:
             measure = shellboy_case if isinstance(agent, Shellboy) else measure_case
-            entry['cases'].append(measure(agent, n, sampler))
+            for repeat in range(1, repeats + 1):
+                case = measure(agent, n, sampler)
+                case['repeat'] = repeat
+                entry['cases'].append(case)
+        entry['repeat_summary'] = summarize_repeats(entry['cases'])
         entry['status'] = 'complete'
     except Exception as error:  # one agent's failure must not hide the others
         entry.update(status='error', error=f'{type(error).__name__}: {error}'[:6000])
@@ -737,6 +897,7 @@ def main():
                         help=f'Agent executable; NAME in shellboy, {", ".join(ADAPTERS)}')
     parser.add_argument('--sessions', type=int, nargs='+', default=[1, 5, 10, 20])
     parser.add_argument('--startup-runs', type=int, default=5)
+    parser.add_argument('--repeats', type=int, default=1, help='Fresh cases per session count (1..10)')
     parser.add_argument('--provenance', type=Path, help='JSON describing how each agent was installed')
     parser.add_argument('--smoke', action='store_true',
                         help='Protocol check without PSS (any OS); output is not a measurement')
@@ -746,8 +907,10 @@ def main():
         parser.error('PSS measurement requires Linux /proc/<pid>/smaps_rollup (or pass --smoke)')
     if any(not 1 <= n <= 20 for n in args.sessions) or len(args.sessions) > 4:
         parser.error('Use at most four session counts, each in 1..20')
-    if not 1 <= args.startup_runs <= 20:
-        parser.error('--startup-runs must be 1..20')
+    if not 1 <= args.repeats <= 10:
+        parser.error('--repeats must be 1..10')
+    if not 0 <= args.startup_runs <= 20:
+        parser.error('--startup-runs must be 0..20')
     if args.out.exists():
         parser.error('Output already exists')
     agents = []
@@ -761,7 +924,7 @@ def main():
             # hotkey agent that escapes the temporary HOME. Linux only.
             parser.error('jcode is only driven on Linux by this script')
         agents.append(cls(Path(path).resolve(strict=True)))
-    if not agents:
+    if not agents and args.provenance is None:
         parser.error('Pass at least one --agent NAME=PATH')
     machine = {'system': platform.system(), 'release': platform.release(), 'machine': platform.machine(),
                'cpu_count': os.cpu_count(), 'platform': platform.platform()}
@@ -783,12 +946,18 @@ def main():
                            'answers': list(ANSWERS)},
               'pss_unit': 'KiB', 'startup': {'cols': COLS, 'rows': ROWS, 'probe': PROBE,
                                              'runs_per_agent': args.startup_runs},
-              'sessions': args.sessions,
+              'sessions': args.sessions, 'repeats': args.repeats,
               'provenance': json.loads(args.provenance.read_text()) if args.provenance else None,
               'agents': []}
     sampler = no_pss if args.smoke else sample_trees
     for agent in agents:
-        result['agents'].append(run_agent(agent, args.sessions, args.startup_runs, sampler))
+        result['agents'].append(run_agent(agent, args.sessions, args.startup_runs, sampler, args.repeats))
+    if result['provenance']:
+        for name, pinned in result['provenance']['agents'].items():
+            if 'error' in pinned:
+                names = (name, 'codex-shared') if name == 'codex' else (name,)
+                result['agents'].extend({'agent': item, 'version': pinned['version'], 'status': 'error',
+                                         'error': pinned['error'], 'cases': []} for item in names)
     result['finished_at'] = datetime.now(timezone.utc).isoformat()
     failed = [entry['agent'] for entry in result['agents'] if entry['status'] != 'complete']
     result['status'] = 'error' if failed else 'complete'
