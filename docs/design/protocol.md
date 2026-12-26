@@ -67,7 +67,9 @@ between the request that rolled the epoch and an unknown old ID, see
 
 Refusals that mean "the owner is stopping" or "this owner cannot stop" carry
 `details.reason` (#773), next to the unchanged code `invalid_state` and message:
-`owner_shutting_down` is every operation's refusal while the owner stops, and
+`owner_shutting_down` is every operation's refusal while the owner stops (refused at
+admission or request entry, or cut by the stop while running: an operation, an
+observation or a search), and
 `not_a_serve_owner` is the refusal of `owner.shutdown` on an owner that has no serve
 loop to stop. An operation's own `invalid_state` ("already answered", "stop every
 selected Thread before deleting it") carries neither; no other refusal gets a reason

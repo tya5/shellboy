@@ -118,6 +118,47 @@ mod tests {
         .unwrap();
     }
 
+    /// A layer read is allowed while the owner stops, so the stop reaches it only
+    /// as a cut: once as an observation, once as a running operation.
+    #[tokio::test]
+    async fn a_read_cut_by_the_stop_carries_the_same_reason() {
+        crate::test_watchdog::watchdog("cut while the owner stops", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control) = fixture(root.path()).await;
+            control.shutdown().await.unwrap();
+            let list = || {
+                Request::new(
+                    format!(
+                        "{}:{}",
+                        control.store.operation_epoch.current(),
+                        uuid::Uuid::new_v4()
+                    ),
+                    Command::LayerList(crate::protocol::LayerListArgs {
+                        thread_id: None,
+                        limit: 50,
+                        cursor: None,
+                    }),
+                )
+            };
+            let reason = Some(serde_json::json!({"reason": "owner_shutting_down"}));
+            let observed = control
+                .runtime_observation(list(), None, CancellationToken::new())
+                .await
+                .unwrap_err();
+            assert_eq!(observed.code, ErrorCode::InvalidState);
+            assert_eq!(observed.details, reason);
+            let operated = control
+                .runtime_request(list(), None, CancellationToken::new(), None)
+                .await
+                .unwrap_err();
+            assert_eq!(operated.code, ErrorCode::InvalidState);
+            assert_eq!(operated.details, reason);
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn shutdown_handoff_releases_both_admissions_before_session_signal() {
         crate::test_watchdog::watchdog("shutdown receipt/reply/session boundary", async {

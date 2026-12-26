@@ -172,7 +172,13 @@ impl ApiError {
     /// The owner refuses every operation while it stops. `details.reason` tells that
     /// refusal from an operation's own `invalid_state`, whose message only the words differ.
     pub(crate) fn owner_shutting_down() -> Self {
-        Self::new(ErrorCode::InvalidState, "Owner is shutting down")
+        Self::stopped_owner("Owner is shutting down")
+    }
+
+    /// The same refusal when the stop cut an operation, observation or search that was
+    /// already running: the site keeps its own words, the reason stays one.
+    pub(crate) fn stopped_owner(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidState, message)
             .details(serde_json::json!({"reason": "owner_shutting_down"}))
     }
 
