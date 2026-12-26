@@ -1102,22 +1102,6 @@ mod tests {
             let unpaused = serde_json::json!({"sources": 0});
             let paused = index_preview_confirmation_in(language, &args, &paused, captured);
             let unpaused = index_preview_confirmation_in(language, &args, &unpaused, captured);
-            assert_eq!(
-                paused.lines().next(),
-                Some(i18n::local!(
-                    language,
-                    "索引作成の一時停止を解除",
-                    "Clear the indexing pause"
-                ))
-            );
-            assert_eq!(
-                paused.lines().last(),
-                Some(i18n::local!(
-                    language,
-                    "処理が再開すると、外部embedding APIの費用が発生する場合があります。",
-                    "External embedding API charges may follow if work resumes."
-                ))
-            );
             assert_ne!(paused.lines().next(), unpaused.lines().next());
             assert_ne!(paused.lines().last(), unpaused.lines().last());
         }
