@@ -74,7 +74,7 @@ observation or a search), and
 loop to stop. An operation's own `invalid_state` ("already answered", "stop every
 selected Thread before deleting it") carries neither; no other refusal gets a reason
 for this. A client must treat a reason it does not know, or none, as none and keep
-showing the refusal by its code. See [the protocol note](protocol-versions/next-773.md).
+showing the refusal by its code. See [the protocol note](protocol-versions/139.md).
 
 Core #294 adds `Welcome.owner_version` as optional metadata and does not bump
 protocol 7: existing Welcome decoders ignore additive fields, and older owners
