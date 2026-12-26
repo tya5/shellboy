@@ -2,7 +2,7 @@
 use rusqlite::params;
 use serde_json::{Value, json};
 use shellboy::{
-    attachments::{AttachmentInput, AttachmentService, ExplicitAddPlan},
+    attachments::{AttachmentInput, AttachmentService, ExplicitAddPlan, PlannedAttachment},
     config::Config,
     control::{
         attachment_delivery::{apply_pending_tx, has_pending_tx, hold_run_tx},
@@ -207,7 +207,13 @@ async fn draft_source_exists_with_ordered_refs_in_same_acceptance_transaction() 
             },
             Some("thread".into()),
             "before image".into(),
-            files(),
+            vec![PlannedAttachment {
+                path: store.startup_cwd.join("draft.txt"),
+                kind: AttachmentKind::File,
+                observed_bytes: Some(1),
+                content_hash: None,
+                managed_id: None,
+            }],
             Some(0),
         )
         .await
