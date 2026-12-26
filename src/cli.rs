@@ -804,7 +804,7 @@ pub enum RunCommand {
 pub enum TurnCommand {
     /// Inspect state and end_message_node_id; fetch the end message with history read.
     #[command(
-        after_help = "  shellboy turn get --turn TURN_ID\n  shellboy history read --node END_MESSAGE_NODE_ID --limit-bytes 65536\n\nFetch only a returned end_message_node_id; stopped/failed terminal states need not have an end message. Guide: shellboy docs get --id shellboy/delegation"
+        after_help = "  shellboy turn get --turn TURN_ID\n  shellboy history read --node END_MESSAGE_NODE_ID --limit-bytes 65536\n\nFetch only a returned end_message_node_id. A completed agent Turn may name a delegated step or have no end node; do not substitute older History. Guide: shellboy docs get --id shellboy/delegation"
     )]
     Get(TurnOptions),
     /// Read saved state and recovery facts for exact Turn IDs.

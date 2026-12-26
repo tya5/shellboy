@@ -741,11 +741,15 @@ for snapshot states, pre-retry cursor tracking, unknown/expired epochs and held-
 | `index shrink` | Accepted with `state` `started`, `resumed` (a saved failure was cleared) or `running`; refused with `invalid_state` for an already int8 or empty index, no active index, or `low_room`. The work continues in the background; follow `shrink` in `index status` (phase `scale`, `copy`, `sweep`, also `revert`, `requeue`; source_segments, target_segments, error; `error.code` `storage_limit` means it stopped below the warning level, gave its partial index back, paused nothing, and starts over when run again) |
 | `index shrink --cancel` | Stops before the switch, keeps the old index, discards the partial one. Refused when nothing runs or after the switch |
 | `index shrink --revert --dry-run` | Previews the switch to retained float32: state, target, missing_segments, missing_sources, requeue (`automatic`, `auto_history_off`, `paused`, `other_configuration`, `rebuild_in_progress`; `none` if there is no target), effects. |
-| `index shrink --revert --requeue VALUE` | Starts with the reviewed policy. Refuses a different current policy with `operation_conflict` and `details.current`. Only reviewed `automatic` can queue missing sources, and only while automatic indexing still allows it. |
+| `index shrink --revert --requeue VALUE` | Starts with the reviewed policy. A changed policy returns `operation_conflict` with reason `expected_requeue_changed`, `details.current`, and `request_may_have_been_applied: false`; preview again and renew consent. Only reviewed `automatic` can queue missing sources, and only while automatic indexing still allows it. |
 | `index remove --space ID --dry-run` | Changes nothing. space_id, connection, model, dimension, element_type, state, partial, segments, unfinished_jobs_deleted, vector_payload_bytes_freed, removable, blocked_by, effects. `target_unavailable` for an unknown space |
 | `index remove --space ID` | Deletes that one inactive space. Refused with `invalid_state` for the active index or a space a conversion, rebuild or running request is using |
 
 `index status [--scope all | --thread ID... | --source NODE_ID...] [--space ID] [--coverage [--coverage-cursor CURSOR]]` reports job counts, spaces, pause and shrink state. The wire argument `inventory` (default true; the CLI always sends the default) can be set to false by a program that needs only the pause and the live work: `done`, `segments`, `vector_payload_bytes`, `retained_vector_payload_bytes` and `shrink` are then absent, never 0. `--coverage` adds `coverage_window` for one bounded window of the selection: `coverage` counts, `evaluated_sources`, `inspected_memberships`, `unverified_sources[{source_id,reason}]`, `window_complete`, `scope_exhausted`, `next_cursor`, `selection` and `read_at`. Continue with `--coverage-cursor` and the same selection; a cursor for another selection or embedding profile is `cursor_expired`. Windows are separate reads and are never summed. See [coverage windows](history-and-search.md#coverage-windows).
+
+An unscoped `index preview` during a pause adds `paused`, `admissions`,
+`prepared_jobs`, and `effects`. Unsplit admissions contribute to the source count,
+not segment or character totals. These are held inputs, not a charge estimate.
 
 Each space in `index status` adds `int8_scale` when it is int8: stored value = round(element × int8_scale), clipped to ±127. `vector_payload_bytes` is then `segments × dimension × 1`. A retained space (inactive, with vectors) adds `retained_remove_with`, a replaced rebuild candidate adds `partial` and cannot be selected, and the status adds `retained_vector_payload_bytes`, the exact logical payload total across all inactive spaces, even when `spaces_truncated` is true. `distance` is L2 between stored values within that space, not comparable across spaces.
 
@@ -799,6 +803,13 @@ bytes each. IDs are passed verbatim: prefixes and implied descendants are not
 expanded. The owner refuses a changed set (`preview_stale`) or a selected Thread
 with a live/stopping Run. If a refusal calls for a new preview, inspect the new
 result before confirming again. Success returns `result.accepted: true`.
+
+A refused `thread delete` or `thread delete-set` may have disabled definitions.
+If it did, `error.details.disabled_schedules` gives exact `total` and up to
+100 `items` in schedule ID order (`thread_id`, `schedule_id`, `kind`: `time` or
+`service`). This reports changes, not current state. If the report is truncated
+or the receipt is uncertain, inspect `schedule list` and `service list`. A drain
+storage failure can return the report without saving it for replay.
 
 
 ## Read a wait outcome
@@ -1027,7 +1038,7 @@ not commands to execute or permission to retry.
 | `operation_conflict` | For a saved name collision, inspect the Thread's definitions and choose an unused name. For an operation ID reused with different content, inspect the original receipt |
 | `operation_expired` | Mutation replay with an unsaved old-instance ID or an expired outcome, including a collected current-instance result; inspect retained operation metadata and target state before deciding on duplicate execution |
 | `operation_not_found` | Receipt missing; after disconnect also inspect target state |
-| `invalid_state` | Current state/ownership disallows it; inspect details/hint/get |
+| `invalid_state` | Current state/ownership disallows it. Optional `details.reason`: `owner_shutting_down` means the owner refused or cut the operation while stopping; `not_a_serve_owner` means there is no serve loop for shutdown. Reconcile a sent write before replaying it. |
 | `cursor_expired` | Restart the same read without the old cursor; already seen items or bytes may repeat |
 | `cursor_encoding_mismatch` | Restore encoding or reread without cursor |
 | `output_expired` | For rotation, read without the cursor to resume at the retained boundary; use saved excerpts/history for raw bytes no longer retained |
@@ -1039,6 +1050,10 @@ not commands to execute or permission to retry.
 | `model_auth` | Missing local credentials or provider/gateway authorization refusal. Check the selected connection with `shellboy connection test --connection NAME`. |
 | `model_request_rejected` | Provider rejected the request (not a rate, timeout or context limit). Inspect the selected connection and model with `shellboy config get`. |
 | `model_request_failed` | Other saved model failures. Inspect `shellboy turn get --turn ID` before retrying, or follow the more specific hint when present. |
+
+Attachment registration can fail with `operation_conflict` and
+`details.reason: expected_attachment_selection_changed` if its measured inputs
+changed; refresh the Thread and attachment selection before trying again.
 
 For continuation refusals, use one error per recovery action: restart without an unusable cursor (`cursor_expired`), restore the requested encoding (`cursor_encoding_mismatch`), or read the retained range after output loss (`output_expired`). An invalid initial selector is `invalid_argument`; size limits keep their own refusals. `events wait` still returns a successful `resync_required` with a fresh cursor when the owner changes.
 
@@ -1061,6 +1076,11 @@ Syntax follows [cli.rs](../../src/cli.rs), public types/constants [protocol.rs](
 Argument-free `compact` follows spill then summary. `--spill` / `--summary` / `--omit` with `--from NODE --to NODE` selects an inclusive range. `--omit` works for prefix or middle ranges, replacing them with a notification without an API request. `--trim --to NODE` omits a prefix; `--restore [--from MARKER]` restores omission. Modes cannot be combined. All support `--thread THREAD` and normal operation IDs and share queued/downstream semantics. Invalid boundaries return `valid_boundaries` for inspection.
 
 For a Thread on an agent connection, `thread get` returns `agent_context` `{used, size}` (tokens, as the agent reported them at the end of its last Turn; absent when the agent reported none or its session was replaced) and no `effective_auto_compact_at`, `effective_auto_compact_target_percent` or `effective_summary_max_chars`. `agent_context` is not billed usage and Core never estimates it. During a long Turn it shows the value after the previous Turn. `thread get` `context_usage` returns current estimates, connection guidance, and latest successful measured usage. Edit results include `before_tokens` / `after_tokens` / `target_tokens` / `cache_invalidated_tokens`, `omitted_nodes`, `marker_node_id`, and `warnings`. Automatic maximum reduction returns `target_tokens: null`; explicit manual edits retain their target. These are not exact tokenizer values or cache-hit guarantees. See [input size and range editing](history-and-search.md#input-size-and-range-editing).
+
+`thread get` also exposes optional `last_reported_selection` (`model`,
+`model_name`, `effort`) from the newest ended conversation attempt, distinct from
+configured selection. If that attempt reported none, the field is absent; a running
+attempt or a summary does not replace it. `status` still reports per attempt.
 
 `compact --restore --from ID` accepts a selected marker or the first node in its omitted source. Use it to restore the specific range named in a notification. Argument-free restore selects the most recently created marker and may target a different range when several omissions exist.
 
@@ -1918,7 +1938,7 @@ timing where supported, and check who owes a reply:
 
 | Example | Reply duty |
 |---|---|
-| `shellboy message send --text 'The report is ready' --thread THREAD_ID --deliver next` | None |
+| `shellboy message send --text 'The report is ready' --thread THREAD_ID` | None |
 | `shellboy message ask --text 'Report what you verified' --thread CHILD_THREAD_ID --deliver complete` | The child owes one reply |
 | `shellboy message ask --text 'Choose A or B' --to human` | The person owes one reply |
 | `shellboy message ask --text 'Review the proposed change' --to claude` | The named recipient owes one reply |
