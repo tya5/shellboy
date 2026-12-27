@@ -76,8 +76,10 @@ impl<F: PartialEq> ActivityView<F> {
                         .as_ref()
                         .map_or(0, |c| c.started_at.capacity())
                     + s.recovery.as_ref().map_or(0, |r| {
-                        r.stage.capacity()
-                            + r.message.capacity()
+                        r.message.capacity()
+                            + r.auth
+                                .as_ref()
+                                .map_or(0, |auth| opt_string_bytes(&auth.connection))
                             + string_vec_bytes(&r.guidance)
                             + opt_string_bytes(&r.stop_reason)
                             + r.content_filter.as_ref().map_or(0, &filter_bytes)
