@@ -84,7 +84,7 @@ impl QueuePopup {
             let body = popup::panel_recorded(
                 frame,
                 area,
-                i18n::local!(language, "返事待ち", "Awaiting replies"),
+                super::awaiting_human::title(language),
                 "/replies",
                 &footer,
                 &self.paint,
@@ -92,8 +92,8 @@ impl QueuePopup {
             let items = if pending.awaiting_replies.is_empty() {
                 vec![popup::Item::new(i18n::local!(
                     language,
-                    "返事待ちはありません",
-                    "No awaiting replies"
+                    "返信待ちはありません",
+                    "No pending replies"
                 ))]
             } else {
                 pending

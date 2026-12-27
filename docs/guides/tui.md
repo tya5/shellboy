@@ -285,7 +285,7 @@ Replace `ID` and connection names below with real values. `/attach` and `/cwd`, 
 | `/threads descendants` | Watch descendants of the selected conversation |
 | `/switch THREAD_ID` | Switch by ID |
 | `/model` | Current connection, model, and effort |
-| `/replies` | Pending reply requests for this conversation; Enter opens the answer form for a typed request or the text composer for an untyped request |
+| `/replies` | Open Pending replies for the current conversation; Enter replies to an applied request for you or opens Request status |
 | `/queue` | Saved pending/held input; fixed-ID cancellation and original/delivery inspection |
 | `/restore list` / `/restore draft ID` | Durable archived input and frozen submission recovery |
 | `/models [CONNECTION]` | Live model list: type to filter, Up/Down select, Enter changes, Ctrl+R refreshes, Ctrl+Y copies selected ID, Esc returns |
@@ -706,9 +706,10 @@ Child navigation uses the saved Thread ID, never a similar short name.
 
 ## Replying to a request
 
-`/replies` reuses the pending-message popup and shows up to 16 pending requests
-for the current conversation, with sender, time and original excerpt. Enter
-selects an applied request; queued or held requests cannot yet be replied to.
+`/replies` opens the `Pending replies` popup for the current conversation. It
+shows up to 16 requests with recipient, local time, and original excerpt. Enter
+replies to an applied request addressed to you; for another recipient it opens
+Request status without replying.
 For an untyped request, the composer shows `Replying to` and the original excerpt. Type text and use the
 configured send key; this sends `message reply`, not an ordinary message. Replies
 cannot contain attachments or edit an existing message. Esc leaves reply mode

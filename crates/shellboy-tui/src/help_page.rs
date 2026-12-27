@@ -435,10 +435,14 @@ impl Page {
             "反映待ち・中断・復元",
             "Queued input, interruption, and recovery"
         ));
-        page.entry("/replies",local!(language,
-            "返事待ちを確認。Enterで返信先を選び、Escで返信モード解除（本文は保持）",
-            "Inspect awaiting replies; Enter selects a target, Esc leaves reply mode and keeps text"
-        ));
+        page.entry(
+            "/replies",
+            local!(
+                language,
+                "返信待ちを確認。Enterで自分宛てに返信、他の宛先は依頼の状態を表示",
+                "Open Pending replies; Enter replies to a request for you or opens Request status"
+            ),
+        );
         page.entry(
             "/queue",
             local!(
