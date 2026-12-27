@@ -1147,6 +1147,7 @@ mod ownership_tests {
         assert!(!budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
         assert!(!budget.retry_may_duplicate_charge(Some(BodyReceive), true));
         assert!(budget.retry_may_duplicate_charge(Some(UploadSourceIncomplete), false));
+        assert!(budget.retry_may_duplicate_charge(Some(BodyReceive), true));
         assert!(budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
         budget.succeeded();
         assert!(!budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));

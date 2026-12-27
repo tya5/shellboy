@@ -585,6 +585,7 @@ fn activity_fixture(
             delay_ms: 1501,
             partial_response_discarded: true,
             possible_duplicate_charge: true,
+            reason: None,
         });
     }
     if waiting {

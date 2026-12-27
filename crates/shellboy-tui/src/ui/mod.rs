@@ -7000,6 +7000,7 @@ mod layout_cache_tests {
                 delay_ms: 60_000,
                 partial_response_discarded: true,
                 possible_duplicate_charge: true,
+                reason: None,
             }),
             1,
         ));

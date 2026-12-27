@@ -248,6 +248,15 @@ pub fn retry_label(retry: &AutomaticRetrySnapshot, language: UiLanguage) -> Stri
     // Consequences precede optional progress counts in constrained footers.
     if !retry.possible_duplicate_charge {
         let (number, limit) = (retry.number, retry.limit);
+        if retry.reason.is_some() {
+            return match language {
+                UiLanguage::En => format!("Retry {number}/{limit} in {wait}"),
+                UiLanguage::Ja => crate::text_width::glyphs::formatted!(
+                    "再試行（{number}/{limit}） · {wait}待機",
+                    "再試行（{number}/{limit}） | {wait}待機"
+                ),
+            };
+        }
         return match language {
             UiLanguage::En => crate::text_width::glyphs::formatted!(
                 "Request not sent · Retry {number}/{limit} in {wait}",
