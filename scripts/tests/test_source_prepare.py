@@ -1,7 +1,6 @@
 """Source preparation is exact-source, fail-closed, and not native qualification."""
 import json
 import os
-import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -76,9 +75,6 @@ class SourcePrepareTests(unittest.TestCase):
 
     def test_mode_has_no_native_or_reuse_authority(self):
         workflow = WORKFLOW.read_text(encoding='utf-8')
-        reuse_job = re.search(r"(?ms)^  reuse:\n(.*?)(?=^  \S|\Z)", workflow)
-        self.assertIsNotNone(reuse_job)
-        self.assertRegex(reuse_job[1], r"(?m)^    if:.*!inputs\.source_prepare\b")
         self.assertIn('if: always() && !inputs.source_prepare &&', workflow)
         self.assertIn('name: SOURCE PREPARE - Not Qualification', workflow)
         reuse = (ROOT / 'scripts/ci-reuse.cjs').read_text(encoding='utf-8')

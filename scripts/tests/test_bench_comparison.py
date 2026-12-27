@@ -9,16 +9,15 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-if sys.platform == 'win32':
-    raise unittest.SkipTest('Benchmark comparison requires Unix fcntl')
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bench'))
-from compare import run_agent, summarize_repeats
 from install_agents import extract_binary, verify
 
 
+@unittest.skipIf(sys.platform == 'win32', 'Benchmark comparison requires Unix fcntl')
 class RepeatTests(unittest.TestCase):
     def test_groups_fresh_cases_and_leaves_unobserved_pss_unknown(self):
+        from compare import summarize_repeats
+
         cases = [{'n': n, 'baseline': {'pss_kib': baseline},
                   'in_flight_pss': {'observed_max_pss_kib': peak}}
                  for n, baseline, peak in ((1, 7, 14), (1, 6, 12), (1, 9, 13), (5, 20, None))]
@@ -28,6 +27,8 @@ class RepeatTests(unittest.TestCase):
         self.assertIsNone(five['observed_in_flight_max_pss_kib'])
 
     def test_version_failure_is_one_unmeasured_agent(self):
+        from compare import run_agent
+
         fake = Mock(name='agent')
         fake.name = 'test-agent'
         fake.binary = __file__
