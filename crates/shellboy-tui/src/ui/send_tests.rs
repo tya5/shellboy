@@ -4,7 +4,7 @@ use crate::ui::test_host::{Facts, TestError, TestHost};
 use crate::ui_action::UiAction;
 use crate::ui_update::ReceiptStatus;
 use crate::ui_update::UiUpdate;
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, buffer::Buffer};
 
 fn ui() -> UiState<TestHost> {
     ui_in(shellboy_protocol::startup::UiLanguage::En)
@@ -144,11 +144,14 @@ fn footer_at(ui: &UiState<TestHost>, width: u16) -> String {
             draw_status(frame, area, ui)
         })
         .unwrap();
-    let buffer = terminal.backend().buffer();
+    buffer_text(terminal.backend().buffer())
+}
+
+fn buffer_text(buffer: &Buffer) -> String {
     let mut text = String::new();
-    for y in 0..2 {
-        let mut x = 0;
-        while x < width {
+    for y in buffer.area.top()..buffer.area.bottom() {
+        let mut x = buffer.area.left();
+        while x < buffer.area.right() {
             let symbol = buffer[(x, y)].symbol();
             text.push_str(symbol);
             x += unicode_width::UnicodeWidthStr::width(symbol).max(1) as u16;
@@ -1235,17 +1238,7 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
                     )
                 })
                 .unwrap();
-            let buffer = terminal.backend().buffer();
-            let mut text = String::new();
-            for y in 0..buffer.area.height {
-                let mut x = 0;
-                while x < width {
-                    let symbol = buffer[(x, y)].symbol();
-                    text.push_str(symbol);
-                    x += unicode_width::UnicodeWidthStr::width(symbol).max(1) as u16;
-                }
-                text.push('\n');
-            }
+            let text = buffer_text(terminal.backend().buffer());
             assert!(text.contains(popup_title), "{text}");
         }
         ui.event(enter);

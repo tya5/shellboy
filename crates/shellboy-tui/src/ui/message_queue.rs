@@ -3,7 +3,7 @@ use super::*;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::queue_model::PendingMessage;
-use crate::queue_model::{PendingMessages, ReplyTarget};
+use crate::queue_model::{PendingMessages, ReplyAction, ReplyTarget};
 use crate::ui_action::UiAction;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
@@ -70,11 +70,15 @@ impl QueuePopup {
             return;
         }
         if self.replies {
-            let footer = match pending.awaiting_replies.get(self.selected) {
-                Some(row) if row.is_for_human() && row.applied => {
+            let footer = match pending
+                .awaiting_replies
+                .get(self.selected)
+                .map(ReplyTarget::action)
+            {
+                Some(ReplyAction::Reply) => {
                     i18n::local!(language, "Esc 戻る | Enter 返信", "Esc Back | Enter Reply").into()
                 }
-                Some(_) => format!(
+                Some(ReplyAction::Status) => format!(
                     "{} {}",
                     i18n::local!(language, "Esc 戻る | Enter", "Esc Back | Enter"),
                     request_status_label(language)
@@ -280,10 +284,9 @@ impl<H: Host> UiState<H> {
         &mut self,
         target: ReplyTarget,
     ) -> Vec<UiAction<H::ClientOperation>> {
-        if target.is_for_human() && target.applied {
-            self.begin_reply(target)
-        } else {
-            self.open_pending_status(target.message_id)
+        match target.action() {
+            ReplyAction::Reply => self.begin_reply(target),
+            ReplyAction::Status => self.open_pending_status(target.message_id),
         }
     }
     pub(super) fn open_pending_status(&mut self, id: String) -> Vec<UiAction<H::ClientOperation>> {
