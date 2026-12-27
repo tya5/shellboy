@@ -2897,13 +2897,20 @@ async fn assert_background_notice(has_remaining_call: bool) {
                 ref thread_id,
                 ref state,
                 ..
-            } if thread_id == &accepted.thread_id && state == "中断済み" => Some(update),
+            } if thread_id == &accepted.thread_id
+                && state == shellboy_protocol::activity::ActivityPhase::Stopped =>
+            {
+                Some(update)
+            }
             _ => None,
         },
     )
     .await;
     ui.apply(stopped);
-    assert_eq!(ui.view().state, "中断済み");
+    assert_eq!(
+        ui.view().state,
+        shellboy_protocol::activity::ActivityPhase::Stopped
+    );
     actions.send(UiAction::Quit).await.unwrap();
     crate::test_watchdog::watchdog("tests/runtime.rs: assert_background_notice", bridge)
         .await
