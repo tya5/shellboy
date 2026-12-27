@@ -112,8 +112,8 @@ Get-FileHash .\shellboy-VERSION-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
 Extract the verified archive and put its executable directory on PATH. Check
-which binary the terminal finds with `shellboy --version`. The v0.23.0 release
-archives include `THIRD-PARTY-NOTICES.html` at the archive root.
+which binary the terminal finds with `shellboy --version`. Release archives
+include `THIRD-PARTY-NOTICES.html` at the archive root.
 
 ## Use it again
 
@@ -126,7 +126,6 @@ explains `[ui] language` and how to select Japanese.
 - [Recovery and Storage](docs/guides/recovery-and-storage.md) if a request fails or you are unsure whether it was accepted.
 - [Guide index](docs/guides/README.md) and [CLI Reference](docs/guides/cli-reference.md) for commands and examples. `shellboy docs list` works offline without an owner.
 - [Agent Guide](docs/guides/agent-guide.md) for models working inside Shellboy: [Reply to a request](docs/guides/agent-guide.md#reply-to-a-request), [Ask the human for a decision](docs/guides/agent-guide.md#ask-the-human-for-a-decision), and [Ask another Thread for work](docs/guides/agent-guide.md#ask-another-thread-for-work).
-
 - [Background shells](docs/guides/shell.md#foreground-and-background), [saved Thread state](docs/guides/user-guide.md#conversations-and-work-states), [TUI and CLI](docs/guides/user-guide.md#talking-without-the-tui), and [local storage](docs/guides/user-guide.md#storage-and-resources).
 - [Acceptance vs. completion](docs/guides/recovery-and-storage.md#distinguish-acceptance-from-completion) and [typed failures](docs/guides/recovery-and-storage.md#typed-failures-and-next-actions).
 - [Indexing](docs/guides/history-and-search.md#search-requires-a-separate-index), [retained originals](docs/guides/history-and-search.md#finding-and-reading-original-content), [execution output](docs/guides/history-and-search.md#linking-executions-and-history), and [compaction](docs/guides/history-and-search.md#compaction-and-spill).
