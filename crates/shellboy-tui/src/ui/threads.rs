@@ -802,6 +802,27 @@ impl ThreadBrowser {
     pub fn items(&self) -> &[ThreadSummary] {
         &self.items
     }
+    /// A display-only name from the existing Threads list or its retained preview.
+    pub(super) fn known_title(&self, id: &str) -> Option<String> {
+        self.items
+            .iter()
+            .find(|row| row.thread_id == id)
+            .map(|row| one_line(&row.title))
+            .or_else(|| {
+                self.scope_cache
+                    .iter()
+                    .filter_map(|scope| {
+                        scope
+                            .rows
+                            .iter()
+                            .find(|(key, _)| key == id)
+                            .map(|(_, title)| (scope.touched, title))
+                    })
+                    .max_by_key(|(touched, _)| *touched)
+                    .map(|(_, title)| title.clone())
+            })
+            .filter(|title| !title.is_empty())
+    }
     pub fn visible(&self) -> bool {
         self.visible
     }
@@ -4950,6 +4971,20 @@ mod patch_tests {
             None
         ));
         browser
+    }
+    #[test]
+    fn reply_recipient_can_use_the_title_retained_after_closing_threads() {
+        let at = "2026-11-02T00:00:00Z";
+        let mut helper = row("helper", "Shipping\n audit", at);
+        helper.parent_thread_id = Some("parent".into());
+        let mut browser = initial(vec![row("parent", "Checkout", at), helper]);
+        browser.close();
+        assert!(browser.items().is_empty());
+        assert_eq!(
+            browser.known_title("helper").as_deref(),
+            Some("Shipping audit")
+        );
+        assert_eq!(browser.known_title("unseen"), None);
     }
     #[test]
     fn additions_reorders_and_deletion_preserve_selected_screen_anchor_and_local_drafts() {
