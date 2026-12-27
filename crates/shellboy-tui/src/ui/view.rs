@@ -1973,7 +1973,6 @@ impl<H: Host> ThreadView<H> {
             self.saved_tail.as_ref().and_then(|(_, _, id)| id.as_ref()),
             self.notice_anchor.as_ref().map(|(_, _, id)| id),
             Some(&self.title),
-            Some(&self.state),
             Some(&self.status),
             Some(&self.agents_path),
         ];

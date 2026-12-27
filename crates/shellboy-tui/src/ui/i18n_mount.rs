@@ -18,6 +18,16 @@ pub(super) fn verify_screen<H: crate::host::Host<Config = Facts>>(
     configure: fn(&mut super::UiState<H>),
     expected: fn(UiLanguage) -> &'static [&'static str],
 ) {
+    verify_screen_with(configure, expected, |_, _| {});
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+pub(super) fn verify_screen_with<H: crate::host::Host<Config = Facts>>(
+    configure: fn(&mut super::UiState<H>),
+    expected: fn(UiLanguage) -> &'static [&'static str],
+    inspect: fn(UiLanguage, &str),
+) {
     use crate::ui::text_width::UnicodeWidthStr;
     use ratatui::{Terminal, backend::TestBackend};
     for observed in [Some(1), Some(2), None] {
@@ -59,6 +69,7 @@ pub(super) fn verify_screen<H: crate::host::Host<Config = Facts>>(
                     }
                     screen.push('\n');
                 }
+                inspect(language, &screen);
                 for phrase in expected(language) {
                     assert!(
                         screen.contains(phrase),
