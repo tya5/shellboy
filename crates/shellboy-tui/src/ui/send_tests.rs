@@ -1206,8 +1206,8 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
             .awaiting_replies
             .push(target);
         let (status_title, popup_title) = match language {
-            shellboy_protocol::startup::UiLanguage::Ja => ("依頼の状態", "返事待ち"),
-            shellboy_protocol::startup::UiLanguage::En => ("Request status", "Awaiting replies"),
+            shellboy_protocol::startup::UiLanguage::Ja => ("依頼の状態", "返信待ち"),
+            shellboy_protocol::startup::UiLanguage::En => ("Request status", "Pending replies"),
         };
         ui.slash("/replies");
         let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
