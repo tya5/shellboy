@@ -27,6 +27,15 @@ REQUIRED_JOBS = {f"Build {row['target']}" for row in RELEASE_TARGETS} | {
     'Candidate installer windows-latest pwsh',
 }
 
+SOURCE_CI_PATH = '.github/workflows/ci.yml'
+SOURCE_CI_JOBS = (
+    'quality',
+    'check (ubuntu-latest)', 'check (ubuntu-latest shard 2)',
+    'check (windows-latest)', 'check (windows-latest shard 2)',
+    'check (macos-latest)', 'check (macos-latest shard 2)',
+    'check (macos-latest shard 3)', 'check (macOS DB observation)',
+)
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -114,7 +123,7 @@ class GitHub:
         return self.pages('actions/workflows/release.yml/runs?event=workflow_dispatch&status=success', 'workflow_runs')
 
     def ci_runs(self, sha):
-        return self.pages(f'actions/workflows/ci.yml/runs?head_sha={sha}&status=success', 'workflow_runs')
+        return self.pages(f'actions/workflows/ci.yml/runs?head_sha={sha}&status=completed', 'workflow_runs')
 
     def run(self, run):
         return self.get(f'actions/runs/{run}')
@@ -127,6 +136,37 @@ class GitHub:
 
     def download(self, artifact):
         return self.get(f'actions/artifacts/{artifact}/zip', binary=True)
+
+
+def verify_source_ci(api, sha):
+    """Return the qualifying run and attempt for one exact source commit."""
+    if not SHA.fullmatch(sha):
+        raise ValueError('expected exact 40-digit source SHA')
+
+    def matches(run):
+        return run.get('head_sha') == sha and run.get('path') == SOURCE_CI_PATH
+
+    detail = None
+    for run in sorted(api.ci_runs(sha), key=lambda item: item['id'], reverse=True):
+        if not matches(run) or run.get('status') != 'completed':
+            continue
+        identifier, attempt = run['id'], run['run_attempt']
+        jobs = api.jobs(identifier, attempt)
+        outcomes = {job['name']: job.get('conclusion') if job.get('status') == 'completed'
+                    else job.get('status') for job in jobs}
+        unmet = [f'{name} ({outcomes.get(name, "missing")})' for name in SOURCE_CI_JOBS
+                 if outcomes.get(name) != 'success']
+        if unmet or run.get('conclusion') != 'success':
+            if detail is None:
+                reason = ', '.join(unmet) if unmet else f'run concluded {run.get("conclusion")}'
+                detail = f'run {identifier} attempt {attempt}: {reason}'
+            continue
+        current = api.run(identifier)
+        if (not matches(current) or current.get('run_attempt') != attempt
+                or current.get('status') != 'completed' or current.get('conclusion') != 'success'):
+            raise ValueError(f'source CI run {identifier} changed during verification; retry')
+        return identifier, attempt
+    raise ValueError(f'no qualifying source CI for {sha}: {detail or "no completed exact-SHA CI run"}')
 
 
 def plan(api, sha, tag):
@@ -192,28 +232,11 @@ def plan(api, sha, tag):
             if any(item['id'] == older_proof.get('asset_id') and item['name'] == 'candidate-assets'
                    and not item.get('expired') for item in older_artifacts):
                 raise ValueError('multiple available candidates match; resolve ambiguity before release')
-        required_ci = {f'check ({os}{suffix})'
-                       for os in ('ubuntu-latest', 'macos-latest', 'windows-latest')
-                       for suffix in ('', ' shard 2')} | {'check (macos-latest shard 3)',
-                                                          'check (macOS DB observation)'}
-        ci = None
-        for candidate in api.ci_runs(sha):
-            if (candidate.get('head_sha') != sha or candidate.get('path') != '.github/workflows/ci.yml'
-                    or candidate.get('status') != 'completed' or candidate.get('conclusion') != 'success'):
-                continue
-            ci_jobs = api.jobs(candidate['id'], candidate['run_attempt'])
-            if required_ci <= {job['name'] for job in ci_jobs if job.get('conclusion') == 'success'}:
-                ci = candidate
-                break
-        if ci is None:
-            raise ValueError('matching candidate has no successful three-OS CI run for the exact SHA')
-        for selected in (run, ci):
-            current = api.run(selected['id'])
-            if (current.get('run_attempt') != selected['run_attempt'] or current.get('status') != 'completed'
-                    or current.get('conclusion') != 'success'):
-                raise ValueError(f'run {selected["id"]} changed during candidate verification; retry')
+        current = api.run(run['id'])
+        if (current.get('run_attempt') != run['run_attempt'] or current.get('status') != 'completed'
+                or current.get('conclusion') != 'success'):
+            raise ValueError(f'run {run["id"]} changed during candidate verification; retry')
         return {'route': 'reuse', 'run_id': run['id'], 'attempt': run['run_attempt'],
-                'ci_run_id': ci['id'], 'ci_attempt': ci['run_attempt'],
                 'sha': sha, 'tag': tag, 'sums': sums, 'files': files}
     return {'route': 'build', 'sha': sha, 'tag': tag}
 
@@ -235,8 +258,6 @@ def main():
             print(f"route={result['route']}", file=out)
             print(f"candidate_run={result.get('run_id', '')}", file=out)
             print(f"candidate_attempt={result.get('attempt', '')}", file=out)
-            print(f"ci_run={result.get('ci_run_id', '')}", file=out)
-            print(f"ci_attempt={result.get('ci_attempt', '')}", file=out)
 
 
 if __name__ == '__main__':

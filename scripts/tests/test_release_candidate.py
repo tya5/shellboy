@@ -34,8 +34,6 @@ class FakeGitHub:
 
     def __init__(self):
         self.runs_data = [run(2)]
-        self.ci = {'id': 20, 'head_sha': SHA, 'path': '.github/workflows/ci.yml',
-                   'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}
         self.files = {name: name.encode() for name in rc.expected_files(TAG)}
         self.files['SHA256SUMS'] = ''.join(
             f'{rc.digest(data)}  {name}\n' for name, data in sorted(self.files.items())
@@ -44,7 +42,6 @@ class FakeGitHub:
         self.artifacts_data = {}
         self.add_candidate(2)
         self.changed = False
-        self.ci_pass = True
 
     def add_candidate(self, identifier, expired=False):
         proof_id, asset_id = identifier * 10, identifier * 10 + 1
@@ -61,15 +58,10 @@ class FakeGitHub:
     def runs(self): return self.runs_data
     def artifacts(self, identifier): return self.artifacts_data[identifier]
     def download(self, identifier): return self.data[identifier]
-    def ci_runs(self, sha): return [self.ci]
     def jobs(self, identifier, attempt):
-        names = rc.REQUIRED_JOBS if identifier != 20 else {
-            'check (ubuntu-latest)', 'check (ubuntu-latest shard 2)',
-            'check (macos-latest)', 'check (macos-latest shard 2)', 'check (macos-latest shard 3)',
-            'check (macOS DB observation)', 'check (windows-latest)', 'check (windows-latest shard 2)'}
-        return [{'name': name, 'conclusion': 'success' if identifier != 20 or self.ci_pass else 'failure'} for name in names]
+        return [{'name': name, 'conclusion': 'success'} for name in rc.REQUIRED_JOBS]
     def run(self, identifier):
-        current = dict(self.ci if identifier == 20 else next(r for r in self.runs_data if r['id'] == identifier))
+        current = dict(next(r for r in self.runs_data if r['id'] == identifier))
         if self.changed:
             current['run_attempt'] = 2
         return current
@@ -84,7 +76,6 @@ class PlanTests(unittest.TestCase):
         result = self.plan()
         self.assertEqual(result['route'], 'reuse')
         self.assertEqual(result['files'], self.api.files)
-        self.assertEqual(result['ci_run_id'], 20)
 
     def test_no_match_builds(self):
         self.api.runs_data = []
@@ -131,11 +122,6 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed during'):
             self.plan()
 
-    def test_ci_failure_fails(self):
-        self.api.ci_pass = False
-        with self.assertRaisesRegex(ValueError, 'three-OS CI'):
-            self.plan()
-
     def test_multiple_available_candidates_fail(self):
         self.api.runs_data.append(run(1))
         self.api.add_candidate(1)
@@ -160,6 +146,67 @@ class PlanTests(unittest.TestCase):
         self.api.runs = fail
         with self.assertRaisesRegex(OSError, 'API unavailable'):
             self.plan()
+
+
+class SourceCITests(unittest.TestCase):
+    # Field projections of the CI workflow-runs and attempt-jobs REST responses.
+    # Run 51908492355 attempt 2 recorded all nine green, with unrelated skips.
+    def setUp(self):
+        self.run = {'id': 51908492355, 'head_sha': SHA, 'path': '.github/workflows/ci.yml',
+                    'run_attempt': 2, 'status': 'completed', 'conclusion': 'success'}
+        self.jobs = [{'name': name, 'status': 'completed', 'conclusion': 'success', 'run_attempt': 2}
+                     for name in ('quality', 'check (ubuntu-latest)', 'check (ubuntu-latest shard 2)',
+                                  'check (windows-latest)', 'check (windows-latest shard 2)',
+                                  'check (macos-latest)', 'check (macos-latest shard 2)',
+                                  'check (macos-latest shard 3)', 'check (macOS DB observation)')]
+        self.jobs.append({'name': 'footprint', 'status': 'completed', 'conclusion': 'skipped', 'run_attempt': 2})
+
+    def verify(self):
+        identifier = self.run['id']
+        attempt = self.run['run_attempt']
+        responses = {
+            f'actions/workflows/ci.yml/runs?head_sha={SHA}&status=completed&per_page=100&page=1':
+                {'total_count': 1, 'workflow_runs': [self.run]},
+            f'actions/runs/{identifier}/attempts/{attempt}/jobs?per_page=100&page=1':
+                {'total_count': len(self.jobs), 'jobs': self.jobs},
+            f'actions/runs/{identifier}': self.run,
+        }
+        api = rc.GitHub(REPO, 'not-a-real-token')
+        api.get = responses.__getitem__
+        return rc.verify_source_ci(api, SHA)
+
+    def test_all_green(self):
+        self.assertEqual(self.verify(), (self.run['id'], 2))
+
+    def test_missing_quality(self):
+        self.jobs.pop(0)
+        with self.assertRaisesRegex(ValueError, r'quality \(missing\)'):
+            self.verify()
+
+    def test_skipped_required_job(self):
+        self.jobs[0]['conclusion'] = 'skipped'
+        with self.assertRaisesRegex(ValueError, r'quality \(skipped\)'):
+            self.verify()
+
+    def test_cancelled_then_same_sha_rerun_passes(self):
+        # The run listing advances to the new attempt; the cancelled attempt is
+        # still addressable by ID and attempt but is no longer the latest one.
+        self.run.update(run_attempt=1, conclusion='cancelled')
+        job = self.jobs[-2]
+        for item in self.jobs:
+            item['run_attempt'] = 1
+        job['conclusion'] = 'cancelled'
+        with self.assertRaisesRegex(ValueError, r'check \(macOS DB observation\) \(cancelled\)'):
+            self.verify()
+        self.run.update(run_attempt=2, conclusion='success')
+        self.jobs = [dict(item, run_attempt=2) for item in self.jobs]
+        self.jobs[-2]['conclusion'] = 'success'
+        self.assertEqual(self.verify(), (self.run['id'], 2))
+
+    def test_green_on_another_sha_does_not_qualify(self):
+        self.run['head_sha'] = 'b' * 40
+        with self.assertRaisesRegex(ValueError, 'no completed exact-SHA CI run'):
+            self.verify()
 
 
 class PaginationTests(unittest.TestCase):

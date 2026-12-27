@@ -72,25 +72,16 @@ The [v0.24.0 acceptance record](../validation/acceptance.md#core-v0240-release-r
 `5692d5a`) record hosted three-OS qualification of their source cuts, not a
 full local `check.sh` or qualification of a different release-candidate SHA.
 
-For the current workflow, all of these jobs must pass on the same exact source
-SHA that will be tagged:
-
-- `quality`
-- `check (ubuntu-latest)`
-- `check (ubuntu-latest shard 2)`
-- `check (windows-latest)`
-- `check (windows-latest shard 2)`
-- `check (macos-latest)`
-- `check (macos-latest shard 2)`
-- `check (macos-latest shard 3)`
-- `check (macOS DB observation)`
-
-Use the qualifying hosted evidence for that exact `main` SHA. A reuse-only run
-points back to prior exact-SHA evidence; a skipped job is not a pass. An older
-SHA, a platform-only check, and a successful archive build do not substitute
-for this gate. Retain any original failure and explicit same-SHA failed-job
-rerun as separate records. Release tags and publication still require the
-user's explicit approval.
+Before publishing, both fresh builds and reused archives pass the same
+[exact-SHA source gate](../../scripts/release_candidate.py). Its required job
+list is the source of truth: `quality`, the seven OS shards, and the macOS DB
+observation job must all succeed in the qualifying CI run attempt. The release
+records the run and attempt on both routes. A missing, skipped, or cancelled
+job does not pass; the gate names jobs that did not qualify. A successful
+same-SHA rerun can qualify, but keep its evidence separate from the original
+failure. An older SHA, a platform-only check, and a successful archive build
+do not substitute for this gate. Release tags and publication still require
+the user's explicit approval.
 
 ## Third-party notices (#557)
 
