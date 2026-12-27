@@ -3,7 +3,7 @@ use super::*;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::queue_model::PendingMessage;
-use crate::queue_model::PendingMessages;
+use crate::queue_model::{PendingMessages, ReplyTarget};
 use crate::ui_action::UiAction;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
