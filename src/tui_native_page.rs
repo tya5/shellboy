@@ -1,5 +1,5 @@
 //! Selected-page queue facts from native reads: the window observation's
-//! pending rows, the Thread's human duties, known draft submissions and
+//! pending rows, the Thread's outgoing reply duties, known draft submissions and
 //! locally tracked receipts. No private database reader is used.
 use crate::protocol::{
     ApiError, Command, DeliveryStatus, ErrorCode, MessageDetails, MessageListArgs, MessageTarget,
@@ -9,8 +9,8 @@ use crate::tui_host::SelectedOwner;
 use serde_json::Value;
 use shellboy_protocol::history_reply::HistoryWindowPending;
 use shellboy_tui::queue_model::{
-    KNOWN_SUBMISSIONS, KnownSubmission, PendingMessages, ReplyTarget, SubmittedMessage,
-    pending_message,
+    KNOWN_SUBMISSIONS, KnownSubmission, PendingMessages, ReplyRecipient, ReplyTarget,
+    SubmittedMessage, pending_message,
 };
 use shellboy_tui::ui_update::ReceiptStatus;
 
@@ -26,13 +26,12 @@ pub(crate) async fn queue(
         items: pending.items.iter().map(pending_message).collect(),
         total: pending.total,
         submitted: submitted(owner, known).await?,
-        awaiting_replies: human_duties(owner, thread).await?,
+        awaiting_replies: outgoing_duties(owner, thread).await?,
     })
 }
 
-/// This Thread's open questions to a human. A named ask is saved as applied,
-/// so every listed duty can be answered.
-async fn human_duties(
+/// This Thread's open requests, in the order returned by the owner.
+async fn outgoing_duties(
     owner: &SelectedOwner<'_>,
     thread: &str,
 ) -> Result<Vec<ReplyTarget>, ApiError> {
@@ -42,7 +41,7 @@ async fn human_duties(
             reply_state: None,
             owed_by_thread_id: None,
             asked_by_thread_id: Some(thread.to_owned()),
-            to: Some("human".into()),
+            to: None,
             limit: crate::protocol::MAX_PENDING_REPLY_DUTIES as u32,
             cursor: None,
         }))
@@ -58,14 +57,22 @@ async fn human_duties(
             };
             let created =
                 chrono::DateTime::parse_from_rfc3339(created_at).map_err(|_| invalid())?;
+            let recipient = &item["recipient"];
+            let recipient = match recipient["kind"].as_str() {
+                Some("name") => {
+                    ReplyRecipient::Name(recipient["name"].as_str().ok_or_else(invalid)?.into())
+                }
+                Some("thread") => ReplyRecipient::Thread(
+                    recipient["thread_id"].as_str().ok_or_else(invalid)?.into(),
+                ),
+                _ => return Err(invalid()),
+            };
             Ok(ReplyTarget {
                 message_id: message_id.to_owned(),
-                sender: "Human decision".into(),
                 created_at: created_at.chars().take(128).collect(),
                 applied: true,
                 answer_schema: item.get("answer_schema").map(Value::to_string),
-                to_human: true,
-                recipient_thread_id: thread.to_owned(),
+                recipient,
                 elapsed_ms: now.signed_duration_since(created).num_milliseconds().max(0) as u64,
                 excerpt: shellboy_tui::presentation::sanitize_plain(
                     text("excerpt").unwrap_or(""),
@@ -296,7 +303,63 @@ mod tests {
             .unwrap();
     }
 
-    /// The installed queue: observed pending rows, this Thread's human duties,
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn native_pending_replies_preserve_order_and_remove_the_settled_request() {
+        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
+        owner.db.call(|db| {
+            let tx = db.transaction()?;
+            for (id, owing_thread, name) in [
+                ("first", "independent", None),
+                ("second", "thread", Some("human")),
+                ("third", "thread", Some("reviewer")),
+            ] {
+                tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','2026-01-01T00:00:00Z','{}')", [id])?;
+                let result = json!({"expect_reply": true, "ask_name": name, "reply": {"state": "pending"}});
+                tx.execute(
+                    "INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,updated_at,path_admission,result_json) VALUES(?1,?1,'{\"kind\":\"model\",\"thread_id\":\"thread\"}',?2,?1,'applied','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','admitted',?3)",
+                    rusqlite::params![id, owing_thread, result.to_string()],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+        let expected = [
+            (
+                "first".to_owned(),
+                ReplyRecipient::Thread("independent".into()),
+            ),
+            ("second".to_owned(), ReplyRecipient::Name("human".into())),
+            ("third".to_owned(), ReplyRecipient::Name("reviewer".into())),
+        ];
+        let read = || async {
+            read_queue(&control, "thread")
+                .await
+                .unwrap()
+                .awaiting_replies
+                .into_iter()
+                .map(|row| (row.message_id, row.recipient))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read().await, expected);
+        assert!(
+            read_queue(&control, "independent")
+                .await
+                .unwrap()
+                .awaiting_replies
+                .is_empty()
+        );
+        assert_eq!(read().await, expected);
+        owner.db.call(|db| {
+            db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','replied') WHERE id='first'", [])?;
+            Ok(())
+        }).await.unwrap();
+        assert_eq!(read().await, expected[1..]);
+        crate::owner_session::close(owner, Some(control), Some(server))
+            .await
+            .unwrap();
+    }
+
+    /// The installed queue: observed pending rows, this Thread's outgoing reply duties,
     /// known submissions settled by exact receipt, and tracked receipts.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn native_queue_reads_rows_duties_submissions_and_receipts() {
@@ -350,7 +413,7 @@ mod tests {
         assert_eq!(queue.awaiting_replies.len(), 1);
         let duty = &queue.awaiting_replies[0];
         assert_eq!(duty.message_id, "question");
-        assert!(duty.applied && duty.to_human);
+        assert!(duty.applied && duty.is_for_human());
         assert_eq!(duty.excerpt, "choose A or B");
         assert_eq!(
             queue.submitted,

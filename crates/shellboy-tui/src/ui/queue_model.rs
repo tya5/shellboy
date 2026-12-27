@@ -41,30 +41,44 @@ pub struct PendingMessages {
     pub awaiting_replies: Vec<ReplyTarget>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReplyRecipient {
+    Name(String),
+    Thread(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplyTarget {
     pub message_id: String,
-    pub sender: String,
     pub created_at: String,
     pub excerpt: String,
     pub applied: bool,
-    pub to_human: bool,
-    pub recipient_thread_id: String,
+    pub recipient: ReplyRecipient,
     pub elapsed_ms: u64,
     pub answer_schema: Option<String>,
 }
 impl ReplyTarget {
+    pub fn is_for_human(&self) -> bool {
+        matches!(&self.recipient, ReplyRecipient::Name(name) if name == "human")
+    }
+    pub(super) fn recipient_label(&self) -> &str {
+        match &self.recipient {
+            ReplyRecipient::Name(name) if name == "human" => "Human decision",
+            ReplyRecipient::Name(label) | ReplyRecipient::Thread(label) => label,
+        }
+    }
     pub fn retained_bytes(&self) -> usize {
         self.message_id.capacity()
-            + self.sender.capacity()
+            + match &self.recipient {
+                ReplyRecipient::Name(label) | ReplyRecipient::Thread(label) => label.capacity(),
+            }
             + self.created_at.capacity()
             + self.excerpt.capacity()
-            + self.recipient_thread_id.capacity()
             + self.answer_schema.as_ref().map_or(0, String::capacity)
     }
 
     pub fn caption(&self, language: UiLanguage) -> String {
         let text = shellboy_protocol::plain_text::sanitize_plain(
-            &format!("{}: {}", self.sender, self.excerpt),
+            &format!("{}: {}", self.recipient_label(), self.excerpt),
             0,
         )
         .0
