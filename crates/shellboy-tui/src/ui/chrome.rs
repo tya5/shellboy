@@ -1217,7 +1217,13 @@ mod tests {
     )]
     fn narrow_main_screen_keeps_phase_and_minimum_input_history_areas() {
         for (width, height) in [(35, 12), (60, 20), (120, 40)] {
-            let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/synthetic"));
+            let mut ui = UiState::<TestHost>::new(
+                &Facts {
+                    language: shellboy_protocol::startup::UiLanguage::Ja,
+                    ..Default::default()
+                },
+                PathBuf::from("/synthetic"),
+            );
             ui.select_thread("t".into());
             ui.apply(UiUpdate::Activity {
                 thread_id: "t".into(),
@@ -1248,8 +1254,13 @@ mod tests {
         reason = "Supplies footer layout and snapshot timestamps as fixture data"
     )]
     fn long_titles_preserve_state_and_model_and_short_titles_leave_a_path_suffix() {
-        let mut ui =
-            UiState::<TestHost>::new(&Facts::default(), PathBuf::from("/workspace/project"));
+        let mut ui = UiState::<TestHost>::new(
+            &Facts {
+                language: shellboy_protocol::startup::UiLanguage::Ja,
+                ..Default::default()
+            },
+            PathBuf::from("/workspace/project"),
+        );
         ui.select_thread("thread".into());
         ui.view_mut().title = "長い題名とe\u{301}を含む依頼".repeat(16);
         ui.view_mut().model = Some("mock-model".into());
