@@ -53,7 +53,6 @@ pub struct ReplyTarget {
     pub excerpt: String,
     pub applied: bool,
     pub recipient: ReplyRecipient,
-    pub elapsed_ms: u64,
     pub answer_schema: Option<String>,
 }
 pub(super) enum ReplyAction {

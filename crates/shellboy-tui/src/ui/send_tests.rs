@@ -754,7 +754,6 @@ fn reply_target(id: &str) -> ReplyTarget {
         excerpt: "original request".into(),
         applied: true,
         recipient: crate::queue_model::ReplyRecipient::Name("human".into()),
-        elapsed_ms: 1000,
         answer_schema: None,
     }
 }

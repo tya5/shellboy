@@ -479,7 +479,6 @@ mod tests {
                     excerpt: "Check the calculation".into(),
                     applied: true,
                     recipient: recipient.clone(),
-                    elapsed_ms: 0,
                     answer_schema: None,
                 };
                 ui.active_view_mut().pending_messages.awaiting_replies = vec![target];
