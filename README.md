@@ -1,51 +1,72 @@
 # Shellboy
 
-**A local-first terminal agent for long-running, resumable, multi-agent work.**
+**Ask an agent, and it owes you an answer. When it asks you, you owe one too.**
 
-For work you cannot afford to lose, Shellboy gives the model a real shell and
-saves conversations, accepted requests, command executions, failures, and
-provenance locally. Keep commands running in the background or delegate tasks
-to child Threads. Search saved history and pick up the work after an
-interruption or restart, without assuming a stopped command will restart.
+Shellboy is a terminal agent for everyday work. It uses your shell to read, edit, build and test, and it can ask another agent, or you, for an answer.
+
+[![Latest release](https://img.shields.io/github/v/release/tya5/shellboy)](https://github.com/tya5/shellboy/releases/latest) [![License: MIT](https://img.shields.io/github/license/tya5/shellboy)](LICENSE) [![macOS arm64, Linux x64, Windows x64](https://img.shields.io/badge/platforms-macOS%20arm64%20%7C%20Linux%20x64%20%7C%20Windows%20x64-informational)](#download)
 
 ![Shellboy runs a failing test, delegates the investigation to a child Thread that owes a reply, then reopens the saved diagnosis after restart.](docs/assets/shellboy-demo.gif)
 
-## What makes it different
+## Quick start
 
-- **Ask and reply as saved work:** When a model [asks you or another Thread for an answer](docs/guides/user-guide.md#ask-and-reply), Shellboy records who owes it. An unanswered request stays visible and can be followed up or handed on, even after a restart.
-- **Long-running work:** Run [shells in the background](docs/guides/shell.md#foreground-and-background), [schedule commands](docs/guides/user-guide.md#schedule-a-command), and [manage services](docs/guides/user-guide.md#keep-a-command-running).
-- **Resumable conversations:** Reopen a [Thread with its history and working directory](docs/guides/user-guide.md#conversations-and-work-states).
-- **Recoverable failures:** After a restart, distinguish [saved requests from completed work](docs/guides/recovery-and-storage.md#distinguish-acceptance-from-completion) and inspect [typed failures](docs/guides/recovery-and-storage.md#typed-failures-and-next-actions) before choosing what to do next.
-- **Inspectable history:** [Search an index](docs/guides/history-and-search.md#search-requires-a-separate-index), [read retained originals](docs/guides/history-and-search.md#finding-and-reading-original-content), [trace commands to saved output](docs/guides/history-and-search.md#linking-executions-and-history), [fork](docs/guides/history-and-search.md#forks-and-request-editing), or [compact](docs/guides/history-and-search.md#compaction-and-spill).
-- **One executable:** Use the [TUI and CLI](docs/guides/user-guide.md#talking-without-the-tui) with [local SQLite storage](docs/guides/user-guide.md#storage-and-resources). [Shellboy Studio](https://github.com/tya5/shellboy-studio) is an optional browser UI that connects to a compatible Core. [Shellboy Services](https://github.com/tya5/shellboy-services) provides optional recipes for small services, including Agent Client Protocol (ACP) integrations, that work with Shellboy through its documented CLI and files.
-- **Conversation API dialects:** Choose [Responses (default), Chat Completions, or Anthropic Messages](docs/guides/configuration.md#conversation-api-dialect) per connection. Dialect support does not guarantee compatibility with a particular provider.
+macOS (Apple Silicon) or Linux (x64, glibc):
 
-## Ask and reply
+```sh
+curl -fsSL https://github.com/tya5/shellboy/releases/latest/download/install.sh | sh
+```
 
-If a model needs you to choose between two approaches, it can run
-`shellboy message ask --text 'Should I fix this now or defer it?'`. Answer in the
-TUI; Shellboy sends your answer back to that conversation and links it to the
-original question. The same reply tracking works when one Thread asks another
-Thread, whether or not it is a child.
+Windows (x64), PowerShell:
 
-The idea comes from work tracking: a question has an assignee and a status.
-`message list --awaiting` shows replies still owed, even after a Turn ends. If
-a duty closes without a reply, its saved status shows that outcome. You can
-follow up or send a new Ask to someone else.
+```powershell
+irm https://github.com/tya5/shellboy/releases/latest/download/install.ps1 | iex
+```
+
+To read the script first or install by hand, see [Download](#download). The installer verifies SHA-256 and needs no sudo. If the install directory is missing from PATH, add it as directed before continuing.
+
+> **Safety:** Shellboy has no command sandbox or per-command approval. Model commands run with your OS account's privileges. Use a dedicated account, container, or VM for valuable work. [Safety model](docs/guides/user-guide.md#safety-model)
+
+1. Run `shellboy config init`. In the file it names, set your endpoint and model; set the API key variable if your endpoint needs one. [First setup](docs/guides/configuration.md#first-setup-without-an-owner)
+2. In a folder with a README you are happy to share with that endpoint, run `shellboy`.
+3. Type: "Summarize this folder's README in three bullets. Do not change files." This sends a model request and may incur charges.
+
+## What people ask it to do
+
+| You type | What it does |
+| --- | --- |
+| "I'm new here. Where does this app start?" | Reads the project and points you to the files |
+| "The checkout test fails. Find out why and fix it." | Runs the test, looks for the cause, edits, runs it again |
+| "Run the full build in the background and tell me how it ended." | Keeps the build running and its output saved |
+| "Turn `notes.txt` into a checklist by owner." | Writes the task list from your meeting notes |
+| "Every weekday at 8:30, run the report and message me only if it fails." | Schedules your report command to send a message only on failure |
+| "Watch this log and wake up when an error appears." | Registers a watcher command that messages the Thread on a match |
+
+<a name="ask-and-reply"></a>
+
+## Every Ask is owed an answer
+
+An **Ask** is more than a message. Shellboy saves the question, who owes the answer, and how it ended.
+
+- **Agents and people, one record.** An agent can ask another agent or you. You can ask an agent. Who owes what is kept the same way.
+- **Forgetting is noticed.** A Thread about to finish normally with an unanswered Ask is reminded once. If it still does not answer, the Ask is marked ignored and the asking Thread is told.
+- **Asking back does not drop the first question.** If a helper needs your decision first, it still owes its own answer, and your reply can wake it.
+- **The answer goes back to the agent that asked** and can start its next step. You do not carry messages between agents.
+
+There is no deadline, and an answer is not guaranteed. Until one comes you can see who owes it; afterwards, whether it was answered or how it closed. [How asks work](docs/guides/user-guide.md#ask-and-reply)
 
 Agent Guide: [Reply to a request](docs/guides/agent-guide.md#reply-to-a-request),
 [Ask the human for a decision](docs/guides/agent-guide.md#ask-the-human-for-a-decision),
 and [Ask another Thread for work](docs/guides/agent-guide.md#ask-another-thread-for-work).
 
-> **Safety:** Shellboy has no command sandbox or per-command approval.\
-> Model commands run with the owner's OS privileges.\
-> Use a dedicated account, container, or VM for valuable work. See the [full safety model](docs/guides/user-guide.md#safety-model).
+<a name="what-makes-it-different"></a>
 
-## Quick start
+## Also worth knowing
 
-1. [Download Shellboy](#download) and put it on your PATH. Run `shellboy config init` and edit the reported `config_path`: set the API root and model ID, and set the named credential variable in your terminal if required. See [first setup](docs/guides/configuration.md#first-setup-without-an-owner).
-2. Run `shellboy config check`. It checks the model catalog, not whether the endpoint accepts conversations.
-3. In a sample folder you're comfortable sharing with your endpoint, run `shellboy` and ask: "Read this folder's README and summarize it in three bullets. Do not change files." This sends a model request and may incur charges. To reopen the Thread later, press Ctrl+T or use `/threads`.
+- **It works while you are away.** Close the terminal and the work goes on, as long as your machine and Shellboy's background process keep running. [Schedules](docs/guides/user-guide.md#schedule-a-command) and [services](docs/guides/user-guide.md#keep-a-command-running) run your commands without calling a model.
+- **Bring the agent you already use.** Claude Code, or any terminal agent with shell access, can [ask a Shellboy Thread by ID and reply from its assigned inbox](docs/guides/external-agent.md).
+- **Go back and check.** Conversations stay in local SQLite. Read retained command output instead of running it again, search indexed history, or [branch from an earlier point](docs/guides/history-and-search.md#forks-and-request-editing).
+- **Your models, one executable.** Pick a [connection](docs/guides/configuration.md#conversation-api-dialect) with a compatible Responses, Chat Completions or Anthropic Messages endpoint. No language runtime or database server to install.
+- **Made of commands.** Shellboy supplies commands the agent can call from its shell, so the agent and you can combine them with your own tools: `shellboy schedule list --thread THREAD_ID | jq '.result.items'`.
 
 ## Download
 
@@ -109,6 +130,11 @@ explains `[ui] language` and how to select Japanese.
 - [Recovery and Storage](docs/guides/recovery-and-storage.md) if a request fails or you are unsure whether it was accepted.
 - [Guide index](docs/guides/README.md) and [CLI Reference](docs/guides/cli-reference.md) for commands and examples. `shellboy docs list` works offline without an owner.
 - [Agent Guide](docs/guides/agent-guide.md) for models working inside Shellboy.
+
+- [Background shells](docs/guides/shell.md#foreground-and-background), [saved Thread state](docs/guides/user-guide.md#conversations-and-work-states), [TUI and CLI](docs/guides/user-guide.md#talking-without-the-tui), and [local storage](docs/guides/user-guide.md#storage-and-resources).
+- [Acceptance vs. completion](docs/guides/recovery-and-storage.md#distinguish-acceptance-from-completion) and [typed failures](docs/guides/recovery-and-storage.md#typed-failures-and-next-actions).
+- [Indexing](docs/guides/history-and-search.md#search-requires-a-separate-index), [retained originals](docs/guides/history-and-search.md#finding-and-reading-original-content), [execution output](docs/guides/history-and-search.md#linking-executions-and-history), and [compaction](docs/guides/history-and-search.md#compaction-and-spill).
+- Optional: [Shellboy Studio](https://github.com/tya5/shellboy-studio) is a browser UI; [Shellboy Services](https://github.com/tya5/shellboy-services) provides service recipes.
 
 ## Compatibility and upgrading
 
