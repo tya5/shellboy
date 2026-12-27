@@ -221,7 +221,6 @@ mod tests {
                 excerpt: "pick".into(),
                 applied: true,
                 recipient: crate::queue_model::ReplyRecipient::Name("human".into()),
-                elapsed_ms: 259,
                 answer_schema: None,
             },
             ReplyTarget {
@@ -230,7 +229,6 @@ mod tests {
                 excerpt: "review".into(),
                 applied: true,
                 recipient: crate::queue_model::ReplyRecipient::Thread("worker".into()),
-                elapsed_ms: 0,
                 answer_schema: None,
             },
         ];

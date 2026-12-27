@@ -46,7 +46,6 @@ async fn outgoing_duties(
             cursor: None,
         }))
         .await?;
-    let now = chrono::Utc::now();
     page.items
         .iter()
         .map(|item| {
@@ -55,8 +54,6 @@ async fn outgoing_duties(
             else {
                 return Err(invalid());
             };
-            let created =
-                chrono::DateTime::parse_from_rfc3339(created_at).map_err(|_| invalid())?;
             let recipient = &item["recipient"];
             let recipient = match recipient["kind"].as_str() {
                 Some("name") => {
@@ -73,7 +70,6 @@ async fn outgoing_duties(
                 applied: true,
                 answer_schema: item.get("answer_schema").map(Value::to_string),
                 recipient,
-                elapsed_ms: now.signed_duration_since(created).num_milliseconds().max(0) as u64,
                 excerpt: shellboy_tui::presentation::sanitize_plain(
                     text("excerpt").unwrap_or(""),
                     0,
@@ -316,7 +312,7 @@ mod tests {
                 tx.execute("INSERT INTO node(id,kind,created_at,payload_json)VALUES(?1,'user','2026-01-01T00:00:00Z',?2)", rusqlite::params![id, message(text)])?;
             }
             tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,updated_at,path_admission,hold_reason,result_json)VALUES('held','held-op','{\"kind\":\"model\",\"instance_id\":\"i\",\"thread_id\":\"independent\",\"run_id\":\"r\",\"turn_id\":\"u\",\"execution_id\":\"e\"}','thread','held','held','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','unknown','uncertain_path_admission','{\"deliver\":\"complete\",\"delivery_context\":{\"reason\":\"run_completion\"},\"reply\":{\"state\":\"pending\"}}')", [])?;
-            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,updated_at,path_admission,result_json)VALUES('question','question-op','{\"kind\":\"model\",\"thread_id\":\"thread\"}','thread','question','applied','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','admitted','{\"to_human\":true,\"ask_name\":\"human\",\"reply\":{\"state\":\"pending\"}}')", [])?;
+            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,updated_at,path_admission,result_json)VALUES('question','question-op','{\"kind\":\"model\",\"thread_id\":\"thread\"}','thread','question','applied','invalid-time','2026-01-01T00:00:00Z','admitted','{\"to_human\":true,\"ask_name\":\"human\",\"reply\":{\"state\":\"pending\"}}')", [])?;
             tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,created_at,updated_at,path_admission)VALUES('applied','applied-op','null','thread','applied','target-run','target-run','applied','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','admitted')", [])?;
             tx.execute("UPDATE turn SET state='completed' WHERE id='target-run'", [])?;
             tx.execute("INSERT INTO operation_receipt(operation_id,instance_id,origin_json,request_hash,state,created_at,result_ref_json,reserved_bytes)VALUES('submit-op',?2,'null','hash','completed',?3,?1,0)", rusqlite::params![json!({"result":{"message_id":"applied","thread_id":"thread"}}).to_string(), instance, chrono::Utc::now().to_rfc3339()])?;
@@ -357,6 +353,7 @@ mod tests {
         assert_eq!(queue.awaiting_replies.len(), 1);
         let duty = &queue.awaiting_replies[0];
         assert_eq!(duty.message_id, "question");
+        assert_eq!(duty.created_at, "invalid-time");
         assert!(duty.applied && duty.is_for_human());
         assert_eq!(duty.excerpt, "choose A or B");
         assert_eq!(

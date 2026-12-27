@@ -748,10 +748,10 @@ No new reply glyph is introduced.
 
 The fixed `◉ Pending replies` region follows held input. It lists the selected
 Thread's open requests to people, other named recipients, and other Threads, using
-the existing person/model marks; the question excerpt and elapsed time remain
-visible. `ui.awaiting_human_rows` reserves 1..10 rows (default 1). Shift+Tab
-traverses live work, held input, pending replies, then the composer; empty
-regions are skipped. Alt+W folds the last focused region. In the region and in
+the existing person/model marks. It shows the question excerpt and the saved
+time as local `HH:MM` when readable. `ui.awaiting_human_rows` reserves 1..10
+rows (default 1). Shift+Tab traverses live work, held input, pending replies,
+then the composer; empty regions are skipped. Alt+W folds the last focused region. In the region and in
 `/replies`, Enter on an applied request addressed to you enters reply mode;
 submitting answers that message, and Esc keeps the draft. Enter on a request to
 another recipient opens its status without replying.
