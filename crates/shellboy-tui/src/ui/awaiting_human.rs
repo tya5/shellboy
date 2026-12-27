@@ -84,16 +84,12 @@ pub(super) fn draw<H: Host>(
                 crate::presentation::rows::RowKind::OtherModel.mark()
             },
         );
-        let metadata = format!(
-            "{}{}ms",
-            row.created_at.chars().take(32).collect::<String>(),
-            row.elapsed_ms
-        );
+        let metadata = super::presentation::message_clock(&row.created_at).unwrap_or_default();
         lines.push(
             RegionRow {
                 prefix,
                 label: &row.excerpt,
-                metadata: &metadata,
+                metadata,
                 overflow: "",
                 selected,
                 metadata_style: Style::default().fg(view.palette.muted()),
@@ -215,16 +211,16 @@ mod tests {
         view.pending_messages.awaiting_replies = vec![
             ReplyTarget {
                 message_id: "h".into(),
-                created_at: "now".into(),
+                created_at: "2026-12-27T00:58:23.507761+00:00".into(),
                 excerpt: "pick".into(),
                 applied: true,
                 recipient: crate::queue_model::ReplyRecipient::Name("human".into()),
-                elapsed_ms: 0,
+                elapsed_ms: 259,
                 answer_schema: None,
             },
             ReplyTarget {
                 message_id: "t".into(),
-                created_at: "now".into(),
+                created_at: "invalid-time".into(),
                 excerpt: "review".into(),
                 applied: true,
                 recipient: crate::queue_model::ReplyRecipient::Thread("worker".into()),
@@ -234,5 +230,22 @@ mod tests {
         ];
         configure(&mut view, false, 2, Rect::new(0, 0, 50, 5));
         assert_eq!(view.awaiting_human.displayed_keys, ["h", "t"]);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(50, 5)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, Rect::new(0, 0, 50, 5), &view, UiLanguage::En))
+            .unwrap();
+        let frame = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(frame.contains("pick") && frame.contains("review"));
+        assert_eq!(frame.matches("00:58").count(), 1);
+        assert!(
+            !frame.contains("2026-") && !frame.contains("259ms") && !frame.contains("invalid-time")
+        );
     }
 }
