@@ -30,6 +30,17 @@ fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_
         );
         assert_eq!(retry, before);
     }
+    let unsent = AutomaticRetrySnapshot {
+        number: 5,
+        limit: 8,
+        delay_ms: 16_000,
+        possible_duplicate_charge: false,
+        ..Default::default()
+    };
+    let en = retry_label(&unsent, UiLanguage::En);
+    assert!(en.starts_with("Request not sent") && en.ends_with("Retry 5/8 in 16s"));
+    let ja = retry_label(&unsent, UiLanguage::Ja);
+    assert!(ja.starts_with("送信前に失敗") && ja.ends_with("16秒待機"));
 }
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]

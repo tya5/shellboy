@@ -50,7 +50,7 @@ fn is_idle_status(status: &str) -> bool {
 impl<H: crate::host::Host> ThreadView<H> {
     pub(super) fn clear_operation_notice(&mut self) {
         if self.operation_notice.take().is_some() {
-            self.status = self.state.clone();
+            self.status = crate::animation::phase_label(self.state, self.language).into();
         }
     }
     pub(super) fn promote_status_notice(&mut self, kind: NoticeKind) {
@@ -62,7 +62,7 @@ impl<H: crate::host::Host> ThreadView<H> {
             return;
         }
         if self.status.is_empty()
-            || self.status == self.state
+            || self.status == crate::animation::phase_label(self.state, self.language)
             || self.status == crate::animation::phase_label(self.footer_phase(), self.language)
             || is_ready_status(&self.status)
             || is_idle_status(&self.status)

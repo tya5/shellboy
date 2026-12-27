@@ -379,6 +379,16 @@ impl RetryBudget {
         (policy, delay)
     }
 
+    fn retry_may_duplicate_charge(
+        &mut self,
+        phase: Option<super::http::HttpPhase>,
+        binding_rejected: bool,
+    ) -> bool {
+        self.possible_duplicate_charge |=
+            !binding_rejected && phase != Some(super::http::HttpPhase::BeforeBodySource);
+        self.possible_duplicate_charge
+    }
+
     fn charge(&mut self, limit: u32) -> Option<PostCharge<'_>> {
         let previous = (self.posted, self.used);
         if self.posted {
@@ -870,13 +880,11 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 );
             let mut body = failure_body(&attempt, failure);
             if let Some(wait) = delay.or(binding.then_some(Duration::ZERO)) {
-                // Binding rejections are known non-billable; all other attempts
-                // except pre-upload failures could have reached the provider.
-                budget.possible_duplicate_charge |= !binding
-                    && facts
-                        .http_observation
-                        .is_none_or(|http| http.phase != super::http::HttpPhase::BeforeBodySource);
-                body["automatic_retry"] = json!({"number":budget.used+1,"limit":limit,"delay_ms":wait.as_millis() as u64,"partial_response_discarded":partial,"possible_duplicate_charge":budget.possible_duplicate_charge});
+                let possible_duplicate_charge = budget.retry_may_duplicate_charge(
+                    facts.http_observation.map(|http| http.phase),
+                    binding,
+                );
+                body["automatic_retry"] = json!({"number":budget.used+1,"limit":limit,"delay_ms":wait.as_millis() as u64,"partial_response_discarded":partial,"possible_duplicate_charge":possible_duplicate_charge});
                 if binding {
                     body["automatic_retry"]["reason"] = json!("thinking_binding");
                 }
@@ -1131,6 +1139,21 @@ mod ownership_tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+
+    #[test]
+    fn retry_billing_uncertainty_survives_a_later_unsent_attempt_until_a_new_request() {
+        use super::super::http::HttpPhase::*;
+        let mut budget = RetryBudget::default();
+        assert!(!budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
+        assert!(!budget.retry_may_duplicate_charge(Some(BodyReceive), true));
+        assert!(budget.retry_may_duplicate_charge(Some(UploadSourceIncomplete), false));
+        assert!(budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
+        budget.succeeded();
+        assert!(!budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
+        assert!(budget.retry_may_duplicate_charge(None, false));
+        budget.observe("another-turn", 0);
+        assert!(!budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
+    }
 
     struct Caller(AttemptKind, serde_json::Value, Option<CancellationToken>);
     impl RequestCaller for Caller {

@@ -688,12 +688,28 @@ fn context_wait_run_footer_screen_bilingual() {
 }
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
-fn quota_run_footer_keeps_manual_retry_and_reset_on_bilingual_screen() {
-    crate::ui::i18n::verify_screen(quota_wait, |lang| match lang {
-        UiLanguage::En => &["Usage limit", "UTC", "manual", "/model"],
-        UiLanguage::Ja => &["使用量上限", "UTC", "明示的に再試行", "/model"],
-    });
+fn first_run_screen_labels_follow_the_selected_language() {
+    fn inspect(language: UiLanguage, screen: &str) {
+        if language == UiLanguage::En {
+            assert!(
+                !screen
+                    .chars()
+                    .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}')),
+                "{screen}"
+            );
+        }
+    }
+    crate::ui::i18n::verify_screen_with(
+        quota_wait,
+        |lang| match lang {
+            UiLanguage::En => &["! Recovery", "Usage limit", "UTC", "manual", "/model"],
+            UiLanguage::Ja => &["復旧待ち", "使用量上限", "UTC", "明示的に再試行", "/model"],
+        },
+        inspect,
+    );
+    crate::ui::i18n::verify_screen_with(index_pause_with_saved_time, |_| &[], inspect);
 }
+
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
 fn receiving_run_footer_screen_bilingual() {

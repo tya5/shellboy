@@ -1463,7 +1463,7 @@ mod tests {
         assert!(ui.view().operation_notice.is_none());
         assert_eq!(
             ui.view().status,
-            ui.view().state,
+            crate::animation::phase_label(ui.view().state, ui.view().language),
             "a deliberate next input clears the prior concrete operation notice"
         );
     }

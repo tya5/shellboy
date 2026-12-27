@@ -120,7 +120,7 @@ impl IndexService {
     }
 }
 
-fn failure_hint(error: &ModelError) -> &'static str {
+fn failure_hint(error: &ModelError) -> std::borrow::Cow<'static, str> {
     if let Some(cause) = error.transport_cause {
         return cause.next_action();
     }
@@ -130,6 +130,7 @@ fn failure_hint(error: &ModelError) -> &'static str {
     } else {
         "Inspect the paused or failed work with shellboy index status."
     }
+    .into()
 }
 
 /// Adopt failure/retry/split facts only inside the caller's existing transaction.

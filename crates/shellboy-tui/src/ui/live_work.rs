@@ -2427,7 +2427,7 @@ mod language_tests {
             (Background, "Background work"),
             (Continuing, "Continuing"),
             (Stopping, "Stopping"),
-            (Recovery, "Recovery"),
+            (Recovery, "Recovery needed"),
             (Failed, "Failed"),
             (Stopped, "Stopped"),
             (Completed, "Completed"),
@@ -2474,7 +2474,10 @@ mod language_tests {
                 UiLanguage::Ja,
             )
             .into();
-            assert_eq!(WorkMessage::state(&row).render(UiLanguage::En), "Recovery");
+            assert_eq!(
+                WorkMessage::state(&row).render(UiLanguage::En),
+                "Recovery needed"
+            );
             assert_eq!(WorkMessage::state(&row).render(UiLanguage::Ja), row.state);
         }
         crate::ui::text_width::clear_terminal_width();
@@ -2512,7 +2515,7 @@ mod language_tests {
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
-                UiLanguage::En => &["Owned work", "Recovery"],
+                UiLanguage::En => &["Owned work", "Recovery needed"],
                 UiLanguage::Ja => &["抱えている作業", "復旧待ち"],
             }
         }
