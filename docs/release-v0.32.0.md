@@ -12,7 +12,7 @@ Changes since the v0.31.0 tag. This release makes pending replies, recovery wait
 - 復旧待ちのランは、中断を要求していなければ、Core が停止や異常終了をしても、受け付け済みの入力と待機状態を保ちます。利用上限の解除時刻が Core の停止中に過ぎていた場合は、対象のランを自動再試行が有効なら起動時に 1 回だけ再試行します。
 - 一時停止中の検索インデックスを再開する前に、再開され得る処理と課金の可能性を確認できます。CLI では `index retry` の前に `index preview` を実行してください。
 - 残してある検索インデックスに戻すときは、`index shrink --revert --dry-run` で再登録の方針を確認し、`index shrink --revert --requeue VALUE` で指定します。課金が発生する可能性があるのは `automatic` だけです。
-- スレッドの削除が途中で拒否されたとき、それまでに無効にした定義が分かります。自動では有効に戻りません。
+- スレッドの削除が拒否されても、定義が無効になっている場合があります。報告がない、一部しか載っていない、または結果が不明な場合は、`schedule list` と `service list` で現在の状態を確認してください。
 - 送信の計画後に添付の選択条件が変わった場合、Core は何も反映せずに拒否することがあります。下書きは残るので、確認して送り直せます。
 - 保存した閲覧位置が現在の履歴にない会話も、現在の履歴内に表示位置を移して開きます。
 - `thread get` で、直近に終わった試行が報告したモデル ID・表示名・effort を、設定とは別に確認できます。
@@ -23,7 +23,7 @@ Changes since the v0.31.0 tag. This release makes pending replies, recovery wait
 - **ネイティブ IPC は 136 から 142 になります。** 版は完全一致で、違う版の要求は `protocol_mismatch` で拒否されます。オーナー、CLI、エージェントのハンドラー、ネイティブクライアントは一緒に更新してください。
   - 137・138: `thread.get` に、直近に終わった試行が報告した選択 `last_reported_selection` を追加（137 は公開していない途中の形）。
   - 139: 停止中のオーナーと、`serve` で起動していないオーナーが、拒否の理由を区別して返す。
-  - 140: 削除を拒否した際に無効化済みの定義を報告。
+  - 140: 削除を拒否した際に無効にした定義の報告を追加（返らない場合あり）。
   - 141: インデックスの復元方針と一時停止中の再開プレビュー。
   - 142: 自動再試行の二重課金の可能性と理由を報告。
 - **CLI 契約は 2 のままです。** ただし、`index shrink --revert` で実際に戻すときは `--requeue VALUE` が必要になりました。
@@ -44,7 +44,7 @@ Changes since the v0.31.0 tag. This release makes pending replies, recovery wait
 - A Run waiting for recovery keeps its accepted input and its wait when Core stops or crashes, unless an interruption was requested. If a usage-limit reset passed while Core was stopped, an eligible Run is retried once at startup if automatic retry is enabled.
 - Before a paused search index resumes, you can see the work that may resume and whether it may be charged. From the CLI, run `index preview` before `index retry`.
 - To switch back to a retained search index, review the requeue policy with `index shrink --revert --dry-run` and pass it with `index shrink --revert --requeue VALUE`. Only `automatic` can incur charges.
-- When a Thread deletion is refused partway, Core reports the definitions it had already turned off. They are not turned back on.
+- A refused Thread deletion may already have disabled definitions. If the report is missing or truncated, or the outcome is uncertain, check `schedule list` and `service list` for the current state.
 - If attachment selection changed after a send was planned, Core can refuse it without applying anything. The draft stays, so you can check it and send again.
 - A conversation whose saved reading position is no longer in its history opens at a position in the current history.
 - `thread get` shows the model ID, display name, and effort the latest finished attempt reported, separately from the configured ones.
@@ -55,7 +55,7 @@ Changes since the v0.31.0 tag. This release makes pending replies, recovery wait
 - **Native IPC moves from 136 to 142.** Versions must match exactly; another version is refused with `protocol_mismatch`. Update the owner, the CLI, agent handlers and native clients together.
   - 137, 138: `thread.get` gains `last_reported_selection`, what the latest finished attempt reported (137 was an unreleased intermediate form).
   - 139: Refusal reasons for a stopping owner or one without a serve loop.
-  - 140: A refused Thread delete reports definitions it already disabled.
+  - 140: Optional report of definitions disabled before a Thread deletion was refused.
   - 141: Reviewed index revert policy and paused-resume preview.
   - 142: Automatic retry reports possible duplicate charges and the retry reason.
 - **The CLI contract stays at 2.** An actual `index shrink --revert` now needs `--requeue VALUE`.
