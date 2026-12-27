@@ -9,6 +9,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
+if sys.platform == 'win32':
+    raise unittest.SkipTest('Benchmark comparison requires Unix fcntl')
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bench'))
 from compare import run_agent, summarize_repeats
 from install_agents import extract_binary, verify
