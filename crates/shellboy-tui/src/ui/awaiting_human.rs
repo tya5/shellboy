@@ -78,7 +78,7 @@ pub(super) fn draw<H: Host>(
             index + 1 == state.visible_rows && hidden == 0,
             index + 1,
             false,
-            if row.to_human {
+            if matches!(row.recipient, crate::queue_model::ReplyRecipient::Name(_)) {
                 crate::presentation::rows::RowKind::Human.mark()
             } else {
                 crate::presentation::rows::RowKind::OtherModel.mark()
@@ -168,7 +168,7 @@ impl<H: Host> UiState<H> {
                     .cloned()
                 {
                     self.active_view_mut().awaiting_human.active = false;
-                    return Some(self.begin_reply(target));
+                    return Some(self.activate_pending_reply(target));
                 }
             }
             KeyCode::Char('d') => {
@@ -215,23 +215,19 @@ mod tests {
         view.pending_messages.awaiting_replies = vec![
             ReplyTarget {
                 message_id: "h".into(),
-                sender: "Human decision".into(),
                 created_at: "now".into(),
                 excerpt: "pick".into(),
                 applied: true,
-                to_human: true,
-                recipient_thread_id: "current".into(),
+                recipient: crate::queue_model::ReplyRecipient::Name("human".into()),
                 elapsed_ms: 0,
                 answer_schema: None,
             },
             ReplyTarget {
                 message_id: "t".into(),
-                sender: "worker".into(),
                 created_at: "now".into(),
                 excerpt: "review".into(),
                 applied: true,
-                to_human: false,
-                recipient_thread_id: "current".into(),
+                recipient: crate::queue_model::ReplyRecipient::Thread("worker".into()),
                 elapsed_ms: 0,
                 answer_schema: None,
             },

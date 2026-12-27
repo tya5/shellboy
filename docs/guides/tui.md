@@ -746,13 +746,14 @@ No new reply glyph is introduced.
 ## Pending Replies Region
 
 The fixed `◉ Pending replies` region follows held input. It lists the selected
-Thread's unanswered human questions and reply duties to other Threads, using
+Thread's open requests to people, other named recipients, and other Threads, using
 the existing person/model marks; the question excerpt and elapsed time remain
 visible. `ui.awaiting_human_rows` reserves 1..10 rows (default 1). Shift+Tab
 traverses live work, held input, pending replies, then the composer; empty
-regions are skipped. Alt+W folds the last focused region. Enter on an applied
-row enters reply mode; submitting answers that message, and Esc keeps the draft.
-`/replies` remains available for overflow and wider inspection.
+regions are skipped. Alt+W folds the last focused region. In the region and in
+`/replies`, Enter on an applied request addressed to you enters reply mode;
+submitting answers that message, and Esc keeps the draft. Enter on a request to
+another recipient opens its status without replying.
 
 ## Held Input Region
 

@@ -70,7 +70,17 @@ impl QueuePopup {
                 area,
                 i18n::local!(language, "返事待ち", "Awaiting replies"),
                 "/replies",
-                i18n::local!(language, "Esc 戻る | Enter 返信", "Esc Back | Enter Reply"),
+                match pending.awaiting_replies.get(self.selected) {
+                    Some(row) if row.is_for_human() && row.applied => {
+                        i18n::local!(language, "Esc 戻る | Enter 返信", "Esc Back | Enter Reply")
+                    }
+                    Some(_) => i18n::local!(
+                        language,
+                        "Esc 戻る | Enter 詳細",
+                        "Esc Back | Enter Details"
+                    ),
+                    None => i18n::local!(language, "Esc 戻る", "Esc Back"),
+                },
                 &self.paint,
             );
             let items = if pending.awaiting_replies.is_empty() {
@@ -86,7 +96,9 @@ impl QueuePopup {
                     .map(|item| {
                         popup::Item::new(format!(
                             "{}  {}\n{}",
-                            item.sender, item.created_at, item.excerpt
+                            item.recipient_label(),
+                            item.created_at,
+                            item.excerpt
                         ))
                     })
                     .collect()
@@ -260,6 +272,16 @@ impl<H: Host> UiState<H> {
             thread_id: view.thread_id.clone(),
         }
     }
+    pub(super) fn activate_pending_reply(
+        &mut self,
+        target: ReplyTarget,
+    ) -> Vec<UiAction<H::ClientOperation>> {
+        if target.is_for_human() {
+            self.begin_reply(target)
+        } else {
+            self.open_pending_status(target.message_id)
+        }
+    }
     pub(super) fn open_pending_status(&mut self, id: String) -> Vec<UiAction<H::ClientOperation>> {
         self.management.mode = management::ManagementMode::General;
         self.management.open_text(ManagementView {
@@ -317,10 +339,10 @@ impl<H: Host> UiState<H> {
                         .get(self.queue_popup.selected)
                         .cloned()
                     {
-                        if target.applied {
+                        if target.applied || !target.is_for_human() {
                             self.queue_popup.visible = false;
                         }
-                        return self.begin_reply(target);
+                        return self.activate_pending_reply(target);
                     }
                 }
                 _ => {}
@@ -436,6 +458,44 @@ mod tests {
     }
     fn ui() -> UiState<TestHost> {
         UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir())
+    }
+    #[test]
+    fn pending_reply_enter_opens_status_without_answering_another_recipient() {
+        use crate::queue_model::ReplyRecipient;
+        for recipient in [
+            ReplyRecipient::Thread("helper".into()),
+            ReplyRecipient::Name("reviewer".into()),
+        ] {
+            for popup in [false, true] {
+                let mut ui = ui();
+                let target = ReplyTarget {
+                    message_id: "ask".into(),
+                    created_at: String::new(),
+                    excerpt: "Check the calculation".into(),
+                    applied: true,
+                    recipient: recipient.clone(),
+                    elapsed_ms: 0,
+                    answer_schema: None,
+                };
+                ui.active_view_mut().pending_messages.awaiting_replies = vec![target.clone()];
+                let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+                let actions = if popup {
+                    ui.queue_popup.visible = true;
+                    ui.queue_popup.replies = true;
+                    ui.queue_key(enter)
+                } else {
+                    ui.active_view_mut().awaiting_human.displayed_keys = vec!["ask".into()];
+                    ui.human_select(0);
+                    ui.human_key(enter).expect("region owns Enter")
+                };
+                assert!(
+                    matches!(actions.as_slice(), [UiAction::Manage(Command::MessageGet(target))] if target.message_id == "ask")
+                );
+                assert!(ui.view().composer.reply.is_none());
+                assert!(ui.begin_reply(target).is_empty());
+                assert!(ui.view().composer.reply.is_none());
+            }
+        }
     }
     fn queued(id: &str) -> PendingMessage {
         PendingMessage {

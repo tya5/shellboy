@@ -747,12 +747,10 @@ fn refused_edit_restores_only_untouched_draft() {
 fn reply_target(id: &str) -> ReplyTarget {
     ReplyTarget {
         message_id: id.into(),
-        sender: "fixture sender".into(),
         created_at: "now".into(),
         excerpt: "original request".into(),
         applied: true,
-        to_human: false,
-        recipient_thread_id: "thread".into(),
+        recipient: crate::queue_model::ReplyRecipient::Name("human".into()),
         elapsed_ms: 1000,
         answer_schema: None,
     }

@@ -899,6 +899,9 @@ pub(super) fn form_required(language: UiLanguage) -> &'static str {
 
 impl<H: Host> UiState<H> {
     pub(super) fn begin_reply(&mut self, target: ReplyTarget) -> Vec<UiAction<H::ClientOperation>> {
+        if !target.is_for_human() {
+            return vec![];
+        }
         self.dirty = true;
         let language = H::language(&self.config);
         if !target.applied {
