@@ -230,8 +230,8 @@ outside the current window join it through `observe_node_ids`.
 
 The installed queue is the observation's pending rows (saved sender, reply
 duty, path-admission uncertainty, run-completion schedule and the typed
-`held_by` hold), this Thread's human duties from `message.list` with
-`to=human` and `asked_by_thread_id` (named asks are saved applied), and the
+`held_by` hold), this Thread's open outgoing reply requests from one
+`message.list` scoped by `asked_by_thread_id`, in the owner's order, and the
 client's own unsettled draft submissions, at most 128 per Thread, settled from
 their exact `operation.get` receipts. Tracked receipts use `message.get` and,
 when applied, `turn.get`.
