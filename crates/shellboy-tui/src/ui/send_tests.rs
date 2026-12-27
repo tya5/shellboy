@@ -1214,8 +1214,13 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
             let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
             terminal
                 .draw(|f| {
-                    ui.queue_popup
-                        .draw(f, f.area(), &ui.view().pending_messages, language)
+                    ui.queue_popup.draw(
+                        f,
+                        f.area(),
+                        &ui.view().pending_messages,
+                        &ui.thread_browser,
+                        language,
+                    )
                 })
                 .unwrap();
             let text = terminal
