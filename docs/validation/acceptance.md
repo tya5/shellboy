@@ -1,5 +1,19 @@
 # Validation record
 
+## Core v0.32.0 release readiness
+
+The approved product baseline is `3b1ec28c9f93c5341d5b25c9179e6b054377a143`.
+The version preparation and README changes land together; the final release SHA
+is not yet recorded. Follow the [publication policy](../development/publication.md#release-validation-gates-57).
+
+| Check | Status | Evidence |
+| --- | --- | --- |
+| Source cut | Open | Native IPC 142, owner DB schema 106, CLI contract 2 (v0.31.0: 136, 105, 2). |
+| Hosted CI on the source cut | Not done | The landing batch qualifies its exact SHA; earlier runs do not qualify it. |
+| Notices, archives and publication | Not done | No third-party notices, release archives, tag or publication are recorded. |
+| Upgrade and rollback | Not done on source cut | `scripts/check-release-upgrade.py` runs a synthetic macOS 105-to-106 witness; real owner data and rollback are not checked. |
+| Physical-host and real-provider checks | Not done | No live-provider or release qualification beyond the planned gates is recorded. |
+
 ## Core v0.31.0 release readiness
 
 The source cut is not fixed yet: this preparation lands last, after the changes the
