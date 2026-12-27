@@ -53,8 +53,6 @@ jobs:
       sha: ${{ steps.route.outputs.sha }}
       candidate_run: ${{ steps.route.outputs.candidate_run }}
       candidate_attempt: ${{ steps.route.outputs.candidate_attempt }}
-      ci_run: ${{ steps.route.outputs.ci_run }}
-      ci_attempt: ${{ steps.route.outputs.ci_attempt }}
     steps:
       - name: Validate non-publishing mode
         env:
@@ -416,8 +414,6 @@ jobs:
       RELEASE_ROUTE: ${{ needs.select.outputs.route }}
       CANDIDATE_RUN: ${{ needs.select.outputs.candidate_run }}
       CANDIDATE_ATTEMPT: ${{ needs.select.outputs.candidate_attempt }}
-      CI_RUN: ${{ needs.select.outputs.ci_run }}
-      CI_ATTEMPT: ${{ needs.select.outputs.ci_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -425,20 +421,17 @@ jobs:
           persist-credentials: false
       - name: Verify tag remains on selected commit
         run: test "$(git rev-parse HEAD)" = "$SELECTED_SHA"
-      - name: Recheck candidate and CI attempts
+      - name: Recheck candidate attempt
         if: ${{ needs.select.outputs.route == 'reuse' }}
         shell: bash
         run: |
           set -euo pipefail
-          for pair in "$CANDIDATE_RUN:$CANDIDATE_ATTEMPT" "$CI_RUN:$CI_ATTEMPT"; do
-            id=${pair%:*}; attempt=${pair#*:}
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq '[.run_attempt, .status, .conclusion] | @tsv' | grep -Fx "$attempt"$'\tcompleted\tsuccess'
-          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq '[.run_attempt, .status, .conclusion] | @tsv' | grep -Fx "$CANDIDATE_ATTEMPT"$'\tcompleted\tsuccess'
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.select.outputs.route == 'reuse' && 'selected-release-assets' || 'candidate-assets' }}
           path: dist
-      - name: Verify publication assets and record provenance
+      - name: Verify tagged source CI and publication assets, then record provenance
         shell: bash
         run: |
           set -euo pipefail
@@ -447,14 +440,18 @@ jobs:
           import hashlib, os, sys
           from pathlib import Path
           sys.path.insert(0, 'scripts')
-          from release_candidate import verify_assets
+          from release_candidate import GitHub, verify_assets, verify_source_ci
+          try:
+              ci_run, ci_attempt = verify_source_ci(
+                  GitHub(os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN']), os.environ['SELECTED_SHA'])
+          except (ValueError, KeyError, OSError) as error:
+              raise SystemExit(f'Cannot publish: {error}') from None
           assets = {p.name: p.read_bytes() for p in Path('dist').iterdir() if p.is_file()}
           verify_assets(assets, os.environ['RELEASE_TAG'], hashlib.sha256(assets['SHA256SUMS']).hexdigest())
           route = os.environ['RELEASE_ROUTE']
           origin = (f"Candidate run: {os.environ['CANDIDATE_RUN']} (attempt {os.environ['CANDIDATE_ATTEMPT']})"
                     if route == 'reuse' else f"Publication build run: {os.environ['GITHUB_RUN_ID']} (no candidate reused)")
-          if route == 'reuse':
-              origin += f"\nThree-OS CI run: {os.environ['CI_RUN']} (attempt {os.environ['CI_ATTEMPT']})"
+          origin += f"\nThree-OS CI run: {ci_run} (attempt {ci_attempt})"
           evidence = f"{origin}\nCommit: {os.environ['SELECTED_SHA']}\n\nSHA256SUMS:\n```\n{assets['SHA256SUMS'].decode()}```\n"
           Path('release-evidence.txt').write_text(evidence, encoding='utf-8')
           print(evidence)
