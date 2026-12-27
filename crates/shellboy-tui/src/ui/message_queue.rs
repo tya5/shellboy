@@ -64,6 +64,7 @@ impl QueuePopup {
         area: Rect,
         pending: &PendingMessages,
         language: UiLanguage,
+        offset: chrono::FixedOffset,
     ) {
         if !self.visible {
             return;
@@ -100,7 +101,7 @@ impl QueuePopup {
                     .iter()
                     .map(|item| {
                         let label = item.recipient_label();
-                        let time = super::presentation::message_clock(&item.created_at)
+                        let time = super::presentation::message_clock(&item.created_at, offset)
                             .map_or_else(String::new, |time| format!("  {time}"));
                         popup::Item::new(format!("{label}{time}\n{}", item.excerpt))
                     })

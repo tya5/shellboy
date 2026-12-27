@@ -65,11 +65,12 @@ impl HeldRow<'_> {
             Self::Accepting(_, pending) => message_queue::accepting_excerpt(&pending.snapshot.text),
         }
     }
-    fn metadata(&self, language: UiLanguage, width: usize) -> String {
+    fn metadata(&self, language: UiLanguage, width: usize, offset: chrono::FixedOffset) -> String {
         match self {
             Self::Saved(item) => {
                 let label = item.region_metadata(language);
-                let Some(time) = super::presentation::message_clock(&item.created_at) else {
+                let Some(time) = super::presentation::message_clock(&item.created_at, offset)
+                else {
                     return label;
                 };
                 let timed = format!("{label}{}{time}", glyphs::separator());
@@ -153,9 +154,13 @@ pub(super) fn draw<H: Host>(
     let hidden = total.saturating_sub(state.visible_rows as u64);
     let title = i18n::local!(language, "保留中の入力", "Held input");
     let empty = if total == 0 {
-        i18n::local!(language, " なし", " None")
+        format!(
+            "{}{}",
+            glyphs::separator(),
+            crate::region::empty_heading(language)
+        )
     } else {
-        ""
+        String::new()
     };
     let folded = if state.collapsed {
         i18n::local!(language, " (折り畳み)", " (folded)")
@@ -194,7 +199,7 @@ pub(super) fn draw<H: Host>(
             row.kind().mark(),
         );
         let metadata = crate::presentation::sanitize_plain(
-            &row.metadata(language, usize::from(area.width) / 2),
+            &row.metadata(language, usize::from(area.width) / 2, view.clock_offset()),
             0,
         )
         .0
@@ -545,16 +550,18 @@ mod tests {
             (
                 shellboy_protocol::history_reply::MessageHeldBy::RecoveryWait,
                 false,
-                "Held | Waiting for recovery",
+                "Held | Waiting for recovery | 09:00",
             ),
-            // An unknown hold has no reason text; the row keeps its saved time.
+            // An unknown hold keeps its compact local time without a reason.
             (
                 shellboy_protocol::history_reply::MessageHeldBy::Unknown,
                 true,
-                "Delivery unknown | 2026-11-04T00:00:00Z",
+                "Delivery unknown | 09:00",
             ),
         ] {
             let mut ui = ui();
+            ui.active_view_mut().initial_clock_offset =
+                chrono::FixedOffset::east_opt(9 * 3600).unwrap();
             let row = &mut ui.active_view_mut().pending_messages.items[0];
             row.held_by = Some(held_by);
             row.uncertain = uncertain;
@@ -587,7 +594,7 @@ mod tests {
                 text.push_str(symbol);
                 x += symbol.width().max(1) as u16;
             }
-            assert!(text.contains(title));
+            assert!(text.contains(&format!("{}{title}", glyphs::separator())));
             assert_eq!(ui.view().held_input.visible_rows, 0);
         }
     }
@@ -662,12 +669,30 @@ mod tests {
     fn time_is_omitted_before_reason_is_shortened_and_excerpts_stay_bounded() {
         let saved = item("a");
         let row = HeldRow::Saved(&saved);
-        assert!(!row.metadata(UiLanguage::En, 18).contains("00:00"));
         assert!(
-            row.metadata(UiLanguage::En, 18)
-                .contains("Waiting for recovery")
+            !row.metadata(
+                UiLanguage::En,
+                18,
+                chrono::FixedOffset::east_opt(0).unwrap()
+            )
+            .contains("00:00")
         );
-        assert!(row.metadata(UiLanguage::En, 120).contains("00:00"));
+        assert!(
+            row.metadata(
+                UiLanguage::En,
+                18,
+                chrono::FixedOffset::east_opt(0).unwrap()
+            )
+            .contains("Waiting for recovery")
+        );
+        assert!(
+            row.metadata(
+                UiLanguage::En,
+                120,
+                chrono::FixedOffset::east_opt(0).unwrap()
+            )
+            .contains("00:00")
+        );
         let mut huge = saved;
         huge.excerpt = "界".repeat(100_000);
         assert!(HeldRow::Saved(&huge).excerpt().chars().count() <= 513);

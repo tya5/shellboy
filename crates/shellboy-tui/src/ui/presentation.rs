@@ -1410,7 +1410,14 @@ pub(super) fn history_with_cache<H: crate::host::Host>(
             collapsed_marker_row(language, node, width)
         };
         let mut chunk = hanging_wrap(chunk, width.max(1));
-        user_band(language, &mut chunk, node, width, view.palette);
+        user_band(
+            language,
+            view.clock_offset(),
+            &mut chunk,
+            node,
+            width,
+            view.palette,
+        );
         let source_starts = node
             .presentation
             .blocks
@@ -1647,13 +1654,14 @@ impl InputBandRow {
         self.body
     }
 }
-pub(super) fn message_clock(saved: &str) -> Option<&str> {
-    chrono::DateTime::parse_from_rfc3339(saved).ok()?;
-    saved.get(11..16)
+pub(super) fn message_clock(saved: &str, offset: chrono::FixedOffset) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(saved).ok()?;
+    Some(at.with_timezone(&offset).format("%H:%M").to_string())
 }
 
 fn input_metadata(
     language: UiLanguage,
+    offset: chrono::FixedOffset,
     node: &UiNode,
     palette: theme::Palette,
 ) -> Option<Span<'static>> {
@@ -1685,9 +1693,9 @@ fn input_metadata(
         .presentation
         .created_at
         .as_deref()
-        .and_then(message_clock)
+        .and_then(|saved| message_clock(saved, offset))
     {
-        parts.push(time.to_owned());
+        parts.push(time);
     }
     (!parts.is_empty()).then(|| {
         Span::styled(
@@ -1700,6 +1708,7 @@ fn input_metadata(
 }
 fn user_band(
     language: UiLanguage,
+    offset: chrono::FixedOffset,
     lines: &mut [Line<'static>],
     node: &UiNode,
     width: u16,
@@ -1708,7 +1717,7 @@ fn user_band(
     if node.role != "user" {
         return;
     }
-    let mut metadata = input_metadata(language, node, palette);
+    let mut metadata = input_metadata(language, offset, node, palette);
     for line in lines {
         let mut body = std::mem::take(line);
         let mark = body
@@ -2152,7 +2161,14 @@ fn append_node_cached<H: crate::host::Host>(
             links,
         )
     };
-    user_band(language, &mut chunk, node, width, view.palette);
+    user_band(
+        language,
+        view.clock_offset(),
+        &mut chunk,
+        node,
+        width,
+        view.palette,
+    );
     append_item_rows(
         lines,
         sources,
@@ -3051,7 +3067,13 @@ mod tests {
                     false,
                     true,
                 );
-                let metadata = input_metadata(language, &value, palette).unwrap();
+                let metadata = input_metadata(
+                    language,
+                    chrono::FixedOffset::east_opt(0).unwrap(),
+                    &value,
+                    palette,
+                )
+                .unwrap();
                 assert!(metadata.content.contains(state.label(language)));
                 assert!(metadata.content.contains(if language == UiLanguage::Ja {
                     "返事:"
@@ -3064,7 +3086,14 @@ mod tests {
                         Span::raw(original_mark.clone()),
                         Span::raw("body"),
                     ])];
-                    user_band(language, &mut lines, &value, width, palette);
+                    user_band(
+                        language,
+                        chrono::FixedOffset::east_opt(0).unwrap(),
+                        &mut lines,
+                        &value,
+                        width,
+                        palette,
+                    );
                     assert!(lines[0].width() <= usize::from(width));
                 }
             }
@@ -6498,7 +6527,14 @@ mod conversation_item_tests {
                     ),
                     Line::from("continuation"),
                 ];
-                user_band(UiLanguage::Ja, &mut lines, &value, 80, palette);
+                user_band(
+                    UiLanguage::Ja,
+                    chrono::FixedOffset::east_opt(0).unwrap(),
+                    &mut lines,
+                    &value,
+                    80,
+                    palette,
+                );
                 let expected_bg = palette.user_band(InputSource::Unknown).bg;
                 for line in &lines {
                     assert_eq!(line.width(), 80);
@@ -6523,7 +6559,14 @@ mod conversation_item_tests {
                     Some(palette.muted())
                 );
                 let mut narrow = vec![Line::from("untruncated")];
-                user_band(UiLanguage::Ja, &mut narrow, &value, 11, palette);
+                user_band(
+                    UiLanguage::Ja,
+                    chrono::FixedOffset::east_opt(0).unwrap(),
+                    &mut narrow,
+                    &value,
+                    11,
+                    palette,
+                );
                 assert_eq!(plain(&narrow), "untruncated");
                 assert_eq!(body_spans(&narrow[0]).count(), 1);
             }

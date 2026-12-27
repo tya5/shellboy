@@ -84,12 +84,13 @@ pub(super) fn draw<H: Host>(
                 crate::presentation::rows::RowKind::OtherModel.mark()
             },
         );
-        let metadata = super::presentation::message_clock(&row.created_at).unwrap_or_default();
+        let metadata = super::presentation::message_clock(&row.created_at, view.clock_offset())
+            .unwrap_or_default();
         lines.push(
             RegionRow {
                 prefix,
                 label: &row.excerpt,
-                metadata,
+                metadata: &metadata,
                 overflow: "",
                 selected,
                 metadata_style: Style::default().fg(view.palette.muted()),
@@ -208,6 +209,7 @@ mod tests {
             &Facts::default(),
             std::path::PathBuf::from("/tmp"),
         );
+        view.initial_clock_offset = chrono::FixedOffset::east_opt(0).unwrap();
         view.pending_messages.awaiting_replies = vec![
             ReplyTarget {
                 message_id: "h".into(),

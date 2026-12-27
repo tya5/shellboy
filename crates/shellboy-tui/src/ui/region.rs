@@ -7,6 +7,14 @@ use ratatui::{
     text::{Line, Span},
 };
 
+pub(super) fn empty_heading(language: shellboy_protocol::startup::UiLanguage) -> &'static str {
+    use shellboy_protocol::startup::UiLanguage::{En, Ja};
+    match language {
+        En => "None",
+        Ja => "なし",
+    }
+}
+
 /// Immutable configuration shared by independently focused UI regions.
 /// Domain owners retain payloads, snapshots, clocks and actions.
 #[derive(Clone, Copy, Debug)]

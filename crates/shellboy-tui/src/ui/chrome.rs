@@ -190,6 +190,19 @@ fn header<H: crate::host::Host>(view: &ThreadView<H>, width: u16, selection: boo
 pub(super) use crate::context_bar::ContextBar;
 
 /// Two quiet footer rows. Caller owns animation and transient-notice lifetime.
+fn tool_count_text(
+    count: String,
+    singular: bool,
+    language: shellboy_protocol::startup::UiLanguage,
+) -> String {
+    use shellboy_protocol::startup::UiLanguage::{En, Ja};
+    match (language, singular) {
+        (En, true) => format!("{count} tool"),
+        (En, false) => format!("{count} tools"),
+        (Ja, _) => format!("ツール {count}"),
+    }
+}
+
 pub(super) fn footer_lines<H: crate::host::Host>(
     view: &ThreadView<H>,
     width: u16,
@@ -284,14 +297,11 @@ pub(super) fn footer_lines<H: crate::host::Host>(
     ) && let Some(snapshot) = view.activity.snapshot.as_ref()
         && snapshot.run_id.is_some()
     {
-        if let (Some(ended), Some(offset)) = (
-            snapshot.timing.ended_at.as_ref(),
-            chrono::FixedOffset::east_opt(snapshot.timing.local_offset_seconds),
-        ) {
+        if let Some(ended) = snapshot.timing.ended_at.as_ref() {
             facts.push(crate::presentation::ended_text_localized(
                 Some(ended),
                 chrono::Utc::now(),
-                offset,
+                view.clock_offset(),
                 view.language,
             ));
         } else {
@@ -353,14 +363,13 @@ pub(super) fn footer_lines<H: crate::host::Host>(
         });
     }
     if view.tool_calls > 0 || view.counts_capped {
-        if view.counts_capped {
-            facts.push(format!(
-                "{} tools",
-                super::activity::count_label(view.tool_calls, true, view.language)
-            ));
-        } else {
-            facts.push(format!("{} tools", view.tool_calls));
-        }
+        let count =
+            super::activity::count_label(view.tool_calls, view.counts_capped, view.language);
+        facts.push(tool_count_text(
+            count,
+            view.tool_calls == 1 && !view.counts_capped,
+            view.language,
+        ));
     }
     if view.cancelled_calls > 0 || view.counts_capped {
         let count = if view.counts_capped {
@@ -1535,12 +1544,29 @@ mod terminal_time_tests {
 
     use shellboy_protocol::activity::ActivityPhase;
     #[test]
+    fn tool_count_follows_language_and_number() {
+        use shellboy_protocol::startup::UiLanguage::{En, Ja};
+        for (n, language, expected) in
+            [(1, En, "1 tool"), (2, En, "2 tools"), (1, Ja, "ツール 1件")]
+        {
+            assert_eq!(
+                tool_count_text(
+                    super::super::activity::count_label(n, false, language),
+                    n == 1,
+                    language
+                ),
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn ended_footer_uses_saved_date_only_for_terminal_phases() {
         let mut view = crate::ui::new_thread_view::<TestHost>(
             &Facts::default(),
             std::path::PathBuf::from("/"),
         );
-        let at = chrono::DateTime::parse_from_rfc3339("2020-01-02T03:04:00Z").unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339("2020-01-01T23:04:00Z").unwrap();
         for phase in [
             ActivityPhase::Completed,
             ActivityPhase::Stopped,
@@ -1578,8 +1604,12 @@ mod terminal_time_tests {
                 .flat_map(|l| l.spans.iter())
                 .map(|s| s.content.as_ref())
                 .collect::<String>();
+            let clock =
+                super::super::presentation::message_clock(&at.to_rfc3339(), view.clock_offset())
+                    .unwrap();
+            assert_eq!(clock, "08:04");
             assert_eq!(
-                text.contains("2020-01-02 12:04"),
+                text.contains(&format!("2020-01-02 {clock}")),
                 phase != ActivityPhase::AwaitingModel,
                 "{text}"
             );

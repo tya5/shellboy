@@ -17,6 +17,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HistoryLayoutKey {
     pub language: UiLanguage,
+    pub clock_offset_seconds: i32,
     pub terminal_width: Option<u8>,
     pub view: String,
     pub thread: Option<String>,
@@ -41,6 +42,7 @@ pub struct HistoryLayout {
 pub struct RenderUnitKey {
     pub thread: Option<String>,
     pub language: UiLanguage,
+    pub clock_offset_seconds: i32,
     pub terminal_width: Option<u8>,
     pub start: usize,
     pub end: usize,
