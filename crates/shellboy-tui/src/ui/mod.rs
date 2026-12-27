@@ -6003,6 +6003,7 @@ fn draw_frame<H: Host>(frame: &mut Frame<'_>, state: &mut UiState<H>) {
         frame,
         popup_area,
         &state.view().pending_messages,
+        &state.thread_browser,
         H::language(&state.config),
     );
     if state.thread_browser.visible() {
