@@ -7054,8 +7054,6 @@ mod layout_cache_tests {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), std::env::temp_dir());
         ui.select_thread("t".into());
         history(&mut ui, "t", "unchanged conversation");
-        let layout = ui.history_layout(80, 20);
-        let revision = ui.view().history_revision();
         let generation = ui.view().generation;
         ui.apply(UiUpdate::Activity {
             thread_id: "t".into(),
@@ -7068,6 +7066,8 @@ mod layout_cache_tests {
                 ..Default::default()
             },
         });
+        let layout = ui.history_layout(80, 20);
+        let revision = ui.view().history_revision();
         let receive = |thread: &str, generation, attempt: &str| UiUpdate::ModelReceive {
             thread_id: thread.into(),
             generation,
