@@ -26,13 +26,13 @@ To read the script first or install by hand, see [Download](#download). The inst
 
 > **Safety:** Shellboy has no command sandbox or per-command approval. Model commands run with your OS account's privileges. Use a dedicated account, container, or VM for valuable work. [Safety model](docs/guides/user-guide.md#safety-model)
 
-1. Run `shellboy config init`. In the file it names, set your endpoint and model; set the API key variable if your endpoint needs one. [First setup](docs/guides/configuration.md#first-setup-without-an-owner)
+1. Run `shellboy config init` and open the `config_path` shown in its output. Set `base_url` to your API root (for example, `https://proxy.example/v1`) and `default_model` to your model ID. If a key is required, set `api_key_env` to the environment variable name and put the key itself in that variable. Optional: `shellboy config check` reads the model list without sending a conversation request. [First setup](docs/guides/configuration.md#first-setup-without-an-owner)
 2. In a folder with a README you are happy to share with that endpoint, run `shellboy`.
-3. Type: "Summarize this folder's README in three bullets. Do not change files." This sends a model request and may incur charges.
+3. At "Ready for input", type "Summarize this folder's README in three bullets. Do not change files." and press Enter. This sends a model request and may incur charges.
 
 ## What people ask it to do
 
-| You type | What it does |
+| You type | What it can do |
 | --- | --- |
 | "I'm new here. Where does this app start?" | Reads the project and points you to the files |
 | "The checkout test fails. Find out why and fix it." | Runs the test, looks for the cause, edits, runs it again |
