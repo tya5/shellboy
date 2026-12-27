@@ -21,6 +21,8 @@ def indexed_color(index):
 
 
 class Screen:
+    indexed_color = staticmethod(indexed_color)
+
     def __init__(self, columns, lines):
         if not 1 <= columns <= 400 or not 1 <= lines <= 200:
             raise ValueError('Screen must be 1..400 columns and 1..200 rows')
@@ -102,12 +104,12 @@ class Screen:
             elif value == 49:
                 self.bg = 'default'
             elif 30 <= value <= 37 or 90 <= value <= 97:
-                self.fg = indexed_color(value - 30 if value < 90 else value - 90 + 8)
+                self.fg = self.indexed_color(value - 30 if value < 90 else value - 90 + 8)
             elif 40 <= value <= 47 or 100 <= value <= 107:
-                self.bg = indexed_color(value - 40 if value < 100 else value - 100 + 8)
+                self.bg = self.indexed_color(value - 40 if value < 100 else value - 100 + 8)
             elif value in (38, 48, 58):
                 if index + 2 < len(values) and values[index + 1] == 5:
-                    color = indexed_color(values[index + 2])
+                    color = self.indexed_color(values[index + 2])
                     index += 2
                 elif index + 4 < len(values) and values[index + 1] == 2:
                     rgb = values[index + 2:index + 5]
