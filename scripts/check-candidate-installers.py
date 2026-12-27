@@ -108,7 +108,7 @@ cp "$CANDIDATE_ASSETS/${url##*/}" "$out"
         assert len(backups) == 1 and backups[0].read_bytes() == original
         assert binary.read_bytes() == original
         # The installers own their wording; the output must lead to this release's upgrade details.
-        if f'https://github.com/tya5/shellboy/releases/tag/{tag}' not in first.stdout:
+        if f'https://github.com/tya5/shellboy/releases/tag/{tag}' not in first.stdout.split():
             raise AssertionError(f'installer output does not link {tag}: {first.stdout}')
         # A damaged mirror must not replace an installed binary or create a fresh destination.
         bad = root / 'bad mirror'
