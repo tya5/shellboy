@@ -780,7 +780,7 @@ async fn foreign_cli_queue_cancel_recovery_and_run_stop_repaint_without_input() 
     entered.await.unwrap();
     fixture
         .until("saved recovery state/footer", |ui, screen| {
-            ui.view().state == "復旧待ち"
+            ui.view().state == shellboy_protocol::activity::ActivityPhase::Recovery
                 && screen.contains("復旧")
                 && screen.contains("PAID_R6_HISTORY")
         })

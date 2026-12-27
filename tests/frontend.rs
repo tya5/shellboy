@@ -499,7 +499,7 @@ async fn terminal_progress_reports_completion_without_inventing_elapsed_time() {
     for _ in 0..2 {
         assert!(matches!(
             receive.try_recv().unwrap(),
-            UiUpdate::Progress { state, .. } if state == "完了"
+            UiUpdate::Progress { state, .. } if state == shellboy_protocol::activity::ActivityPhase::Completed
         ));
     }
     server.shutdown().await.unwrap();
@@ -635,7 +635,7 @@ async fn progress_distinguishes_answered_background_and_counts_only_actual_spawn
         .unwrap()
     );
     assert!(
-        matches!(receive.try_recv().unwrap(),UiUpdate::Progress{tool_calls:1,state,..}if state=="回答済み背景処理中")
+        matches!(receive.try_recv().unwrap(),UiUpdate::Progress{tool_calls:1,state,..}if state==shellboy_protocol::activity::ActivityPhase::Background)
     );
     owner
         .db
@@ -657,7 +657,7 @@ async fn progress_distinguishes_answered_background_and_counts_only_actual_spawn
         .unwrap()
     );
     assert!(
-        matches!(receive.try_recv().unwrap(),UiUpdate::Progress{state,..}if state=="停止処理中")
+        matches!(receive.try_recv().unwrap(),UiUpdate::Progress{state,..}if state==shellboy_protocol::activity::ActivityPhase::Stopping)
     );
     server.shutdown().await.unwrap();
     control.shutdown().await.unwrap();
