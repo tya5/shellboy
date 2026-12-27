@@ -1205,11 +1205,23 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
             .pending_messages
             .awaiting_replies
             .push(target);
-        ui.queue_popup.replies = true;
-        ui.queue_popup.visible = true;
-        ui.queue_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let (status_title, popup_title) = match language {
+            shellboy_protocol::startup::UiLanguage::Ja => ("依頼の状態", "返事待ち"),
+            shellboy_protocol::startup::UiLanguage::En => ("Request status", "Awaiting replies"),
+        };
+        ui.slash("/replies");
+        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        ui.event(enter.clone());
+        assert_eq!(
+            ui.management.as_ref().map(|view| view.title.as_str()),
+            Some(status_title)
+        );
+        assert!(!ui.queue_popup.visible);
         assert!(ui.view().composer.reply.is_none());
+
+        ui.event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         ui.active_view_mut().pending_messages.awaiting_replies[0].applied = true;
+        ui.slash("/replies");
         for width in [24, 80] {
             let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
             terminal
@@ -1225,9 +1237,9 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
                 .iter()
                 .map(|cell| cell.symbol())
                 .collect::<String>();
-            assert!(text.contains("/replies"), "{text}");
+            assert!(text.contains(popup_title), "{text}");
         }
-        ui.queue_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        ui.event(enter);
         assert_eq!(
             ui.view().composer.reply.as_ref().unwrap().message_id,
             "original"
