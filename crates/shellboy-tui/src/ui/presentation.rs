@@ -1647,6 +1647,11 @@ impl InputBandRow {
         self.body
     }
 }
+pub(super) fn message_clock(saved: &str) -> Option<&str> {
+    chrono::DateTime::parse_from_rfc3339(saved).ok()?;
+    saved.get(11..16)
+}
+
 fn input_metadata(
     language: UiLanguage,
     node: &UiNode,
@@ -1680,8 +1685,7 @@ fn input_metadata(
         .presentation
         .created_at
         .as_deref()
-        .and_then(|saved| saved.get(11..16))
-        .filter(|value| value.is_ascii() && !value.is_empty())
+        .and_then(message_clock)
     {
         parts.push(time.to_owned());
     }

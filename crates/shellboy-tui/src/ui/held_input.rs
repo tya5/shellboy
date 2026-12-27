@@ -69,7 +69,10 @@ impl HeldRow<'_> {
         match self {
             Self::Saved(item) => {
                 let label = item.region_metadata(language);
-                let timed = format!("{label}{}{}", glyphs::separator(), item.created_at);
+                let Some(time) = super::presentation::message_clock(&item.created_at) else {
+                    return label;
+                };
+                let timed = format!("{label}{}{time}", glyphs::separator());
                 if timed.width() <= width { timed } else { label }
             }
             Self::Accepting(_, pending) if pending.source_node_id.is_some() => {
@@ -659,15 +662,12 @@ mod tests {
     fn time_is_omitted_before_reason_is_shortened_and_excerpts_stay_bounded() {
         let saved = item("a");
         let row = HeldRow::Saved(&saved);
-        assert!(!row.metadata(UiLanguage::En, 18).contains(&saved.created_at));
+        assert!(!row.metadata(UiLanguage::En, 18).contains("00:00"));
         assert!(
             row.metadata(UiLanguage::En, 18)
                 .contains("Waiting for recovery")
         );
-        assert!(
-            row.metadata(UiLanguage::En, 120)
-                .contains(&saved.created_at)
-        );
+        assert!(row.metadata(UiLanguage::En, 120).contains("00:00"));
         let mut huge = saved;
         huge.excerpt = "界".repeat(100_000);
         assert!(HeldRow::Saved(&huge).excerpt().chars().count() <= 513);
