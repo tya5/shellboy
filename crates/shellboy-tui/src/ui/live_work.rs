@@ -81,8 +81,18 @@ impl<'a> WorkMessage<'a> {
                     other => other,
                 })
                 .into(),
-            (En, Self::Heading { empty: true, .. }) => "Owned work | None".into(),
-            (Ja, Self::Heading { empty: true, .. }) => "抱えている作業 | なし".into(),
+            (lang, Self::Heading { empty: true, .. }) => {
+                let heading = Self::Heading {
+                    empty: false,
+                    folded: false,
+                }
+                .render(lang);
+                format!(
+                    "{heading}{}{}",
+                    glyphs::separator(),
+                    crate::region::empty_heading(lang)
+                )
+            }
             (En, Self::Heading { folded: true, .. }) => "Owned work | Folded".into(),
             (Ja, Self::Heading { folded: true, .. }) => "抱えている作業 | 折りたたみ".into(),
             (En, Self::Heading { .. }) => "Owned work".into(),

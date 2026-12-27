@@ -16,6 +16,7 @@ pub(super) use navigation::{NavEvent, ReadEvent};
 
 #[derive(Debug)]
 pub struct ThreadView<H: Host> {
+    pub(super) initial_clock_offset: chrono::FixedOffset,
     pub(super) language: shellboy_protocol::startup::UiLanguage,
     pub(super) palette: theme::Palette,
     pub(super) describe_calls: bool,
@@ -239,6 +240,16 @@ impl<H: Host> ThreadView<H> {
         }
         stage.map(|phase| (phase, count, started.expect("a pending send has a clock")))
     }
+    pub(super) fn clock_offset(&self) -> chrono::FixedOffset {
+        self.activity
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                chrono::FixedOffset::east_opt(snapshot.timing.local_offset_seconds)
+            })
+            .unwrap_or(self.initial_clock_offset)
+    }
+
     pub(super) fn footer_phase(&self) -> shellboy_protocol::activity::ActivityPhase {
         let phase = self.activity.phase();
         if matches!(
@@ -406,6 +417,7 @@ impl<H: Host> ThreadView<H> {
         let mut live_work = super::live_work::LiveWorkView::default();
         live_work.set_language(language);
         Self {
+            initial_clock_offset: *chrono::Local::now().offset(),
             language,
             palette,
             describe_calls,

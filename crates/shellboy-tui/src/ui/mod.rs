@@ -207,6 +207,7 @@ fn history_layout_key<H: crate::host::Host>(
 ) -> HistoryLayoutKey {
     HistoryLayoutKey {
         language: view.language,
+        clock_offset_seconds: view.clock_offset().local_minus_utc(),
         terminal_width: text_width::terminal_width_observation(),
         view: view_key.into(),
         thread: view.thread_id.clone(),
@@ -238,6 +239,7 @@ fn render_unit_key<H: crate::host::Host>(
 ) -> Option<RenderUnitKey> {
     Some(RenderUnitKey {
         language: view.language,
+        clock_offset_seconds: view.clock_offset().local_minus_utc(),
         terminal_width: text_width::terminal_width_observation(),
         thread: view.thread_id.clone(),
         start,
@@ -6004,6 +6006,7 @@ fn draw_frame<H: Host>(frame: &mut Frame<'_>, state: &mut UiState<H>) {
         popup_area,
         &state.view().pending_messages,
         H::language(&state.config),
+        state.view().clock_offset(),
     );
     if state.thread_browser.visible() {
         let active = state.view().thread_id.as_deref();
@@ -7121,7 +7124,10 @@ mod layout_cache_tests {
         let revision = ui.view().history_revision();
         let generation = ui.view().generation;
         let snapshot = crate::activity_model::ActivitySnapshot::<crate::ui::test_host::FilterFacts> {
-            timing: Default::default(),
+            timing: crate::activity_model::SavedTiming {
+                local_offset_seconds: ui.view().clock_offset().local_minus_utc(),
+                ..Default::default()
+            },
             tool_running: false,
             waiting_reason: None,
             live_work: None,
