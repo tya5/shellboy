@@ -19863,6 +19863,16 @@
         },
         "partial_response_discarded": {
           "type": "boolean"
+        },
+        "possible_duplicate_charge": {
+          "default": true,
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
