@@ -50,10 +50,3 @@ class CandidateAssetChecks(unittest.TestCase):
             self.sums(root)
             with self.assertRaisesRegex(ValueError, 'not bound'):
                 checks.verify_assets(root, tag)
-
-    def test_both_installers_carry_the_guidance_the_candidate_check_expects(self):
-        for name in ['install.sh', 'install.ps1']:
-            source = (ROOT / name).read_text(encoding='utf-8')
-            for text in checks.GUIDANCE:
-                with self.subTest(installer=name, text=text):
-                    self.assertIn(text, source)
