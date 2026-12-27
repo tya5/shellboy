@@ -866,7 +866,7 @@ mod watch_tests {
                         turn_id: None,
                     },
                     label: "shell".into(),
-                    state: "running".into(),
+                    state: crate::live_work_model::LiveWorkState::Running,
                     started_at: None,
                     elapsed_base: None,
                     last_output_at: None,

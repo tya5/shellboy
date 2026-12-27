@@ -6,6 +6,7 @@ use shellboy::{
 };
 use shellboy_protocol::activity::ActivityPhase;
 use shellboy_protocol::thread_reply::ThreadDetails;
+use shellboy_tui::activity_model::RecoveryStage;
 use shellboy_tui::history_node::UiNode;
 use shellboy_tui::ui_action::UiAction;
 use shellboy_tui::ui_update::UiUpdate;
@@ -675,7 +676,7 @@ async fn human_model_failure_message_keeps_saved_error_and_does_not_guess_prefix
         Ok(())
     }).await.unwrap();
     let recovery = projection(&db).await.snapshot.recovery.unwrap();
-    assert_eq!(recovery.stage, "モデル要求");
+    assert_eq!(recovery.stage, RecoveryStage::ModelRequest);
     assert_eq!(recovery.message, model.message);
     let mut config = shellboy::config::Config::default();
     config.ui.language = shellboy::shared::startup::UiLanguage::Ja;
@@ -871,10 +872,10 @@ async fn recovery_stage_requires_the_reason_to_name_this_attempt() {
         .unwrap();
         let recovery = projection(&db).await.snapshot.recovery.unwrap();
         if known {
-            assert_eq!(recovery.stage, "モデル要求");
+            assert_eq!(recovery.stage, RecoveryStage::ModelRequest);
             assert_eq!(recovery.message, model.message);
         } else {
-            assert_eq!(recovery.stage, "処理（段階の記録なし）");
+            assert_eq!(recovery.stage, RecoveryStage::Unrecorded);
             assert_eq!(recovery.message, reason);
         }
         let unchanged = db

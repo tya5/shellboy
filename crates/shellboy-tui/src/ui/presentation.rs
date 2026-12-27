@@ -6871,6 +6871,11 @@ pub(super) fn recovery_lines<H: crate::host::Host>(
     if current {
         lines.extend(wrap(Line::from(title)));
     }
+    if let Some(auth) = &recovery.auth {
+        lines.extend(wrap(Line::from(
+            crate::activity_model::check_connection_hint(auth.connection.as_deref(), language),
+        )));
+    }
     for guidance in &recovery.guidance {
         if Some(guidance.as_str()) != filter_guidance {
             let text = crate::presentation::sanitize_plain(guidance, 0)

@@ -271,6 +271,7 @@ mod batch_tests;
 #[cfg(test)]
 #[tokio::test]
 async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessing_the_stage() {
+    use shellboy_tui::activity_model::RecoveryStage;
     let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
     let native = crate::tui_host::selected_owner(&control);
     let read = || async {
@@ -296,7 +297,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     );
     assert!(!projection.snapshot.turn_in_progress);
     let recovery = projection.snapshot.recovery.unwrap();
-    assert_eq!(recovery.stage, "モデル要求");
+    assert_eq!(recovery.stage, RecoveryStage::ModelRequest);
     assert_eq!(recovery.message, "fixture failure");
     assert_eq!(recovery.pending_messages, 1);
     assert_eq!(recovery.saved_tool_results, 1);
@@ -307,7 +308,7 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
     let context_projection = read().await;
     assert_eq!(
         context_projection.snapshot.recovery.unwrap().stage,
-        "モデル要求（入力容量超過）"
+        RecoveryStage::ModelContextLimit
     );
     // An automatic reduction may fail after a model attempt was marked failed.
     // Matching error text alone is not proof that recovery was caused by it.
@@ -321,13 +322,9 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
         .await
         .unwrap();
     let ambiguous = read().await;
-    assert!(
-        ambiguous
-            .snapshot
-            .recovery
-            .unwrap()
-            .stage
-            .contains("記録なし")
+    assert_eq!(
+        ambiguous.snapshot.recovery.unwrap().stage,
+        RecoveryStage::Unrecorded
     );
     // The saved attempt belongs to a previous generation; it cannot explain
     // failure timing or stage in the new generation.
@@ -346,14 +343,9 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
         .unwrap();
     let projection = read().await;
     assert!(!projection.snapshot.turn_in_progress);
-    assert!(
-        projection
-            .snapshot
-            .recovery
-            .as_ref()
-            .unwrap()
-            .stage
-            .contains("記録なし")
+    assert_eq!(
+        projection.snapshot.recovery.as_ref().unwrap().stage,
+        RecoveryStage::Unrecorded
     );
     control.store.database.call(|db| {
         db.execute("UPDATE run SET state='stopped',stop_reason='explicit_stop' WHERE id='target-run'",[])?;
@@ -417,13 +409,9 @@ async fn recovery_projection_uses_saved_failure_and_freezes_time_without_guessin
         .await
         .unwrap();
     let unknown = read().await;
-    assert!(
-        unknown
-            .snapshot
-            .recovery
-            .unwrap()
-            .stage
-            .contains("記録なし")
+    assert_eq!(
+        unknown.snapshot.recovery.unwrap().stage,
+        RecoveryStage::Unrecorded
     );
     server.shutdown().await.unwrap();
     control.shutdown().await.unwrap();

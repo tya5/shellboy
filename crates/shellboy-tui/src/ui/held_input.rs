@@ -715,7 +715,7 @@ mod tests {
                 },
                 label: format!("synthetic {id}"),
                 description: None,
-                state: "running".into(),
+                state: crate::live_work_model::LiveWorkState::Running,
                 started_at: None,
                 elapsed_base: None,
                 last_output_at: None,

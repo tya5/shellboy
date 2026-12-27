@@ -26,12 +26,32 @@ pub enum WaitTarget {
     Run(String),
     Thread(String),
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveWorkState {
+    Starting,
+    Running,
+    Stopping,
+    Waiting,
+    Other(String),
+}
+impl From<String> for LiveWorkState {
+    fn from(state: String) -> Self {
+        match state.as_str() {
+            "starting" => Self::Starting,
+            "running" | "live" => Self::Running,
+            "stopping" => Self::Stopping,
+            "waiting" => Self::Waiting,
+            _ => Self::Other(state),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct LiveWorkRow {
     pub target: LiveWorkTarget,
     pub label: String,
     pub description: Option<String>,
-    pub state: String,
+    pub state: LiveWorkState,
     pub started_at: Option<String>,
     pub elapsed_base: Option<Duration>,
     pub last_output_at: Option<String>,
@@ -96,7 +116,10 @@ impl LiveWorkSnapshot {
                 .map(|row| {
                     row.target.retained_bytes()
                         + row.label.capacity()
-                        + row.state.capacity()
+                        + match &row.state {
+                            LiveWorkState::Other(text) => text.capacity(),
+                            _ => 0,
+                        }
                         + opt_string_bytes(&row.description)
                         + opt_string_bytes(&row.started_at)
                         + opt_string_bytes(&row.last_output_at)
@@ -162,7 +185,7 @@ pub struct RawRow {
     pub label: Option<String>,
     pub title_fallback: Option<ThreadTitleFallback>,
     description: Option<String>,
-    state: String,
+    state: LiveWorkState,
     started_at: Option<String>,
     pub output_at: Option<String>,
     pub wait: Option<ShellWait>,
@@ -202,7 +225,7 @@ pub fn assemble(
                     label: None,
                     title_fallback: None,
                     description: None,
-                    state: "waiting".into(),
+                    state: LiveWorkState::Waiting,
                     started_at: Some(wait.accepted_at.clone()),
                     output_at: None,
                     wait: Some(wait.clone()),
@@ -218,7 +241,7 @@ pub fn assemble(
                 label: shell.command_excerpt.clone(),
                 title_fallback: None,
                 description: shell.description.clone(),
-                state: shell.state.clone(),
+                state: shell.state.clone().into(),
                 started_at: shell.started_at.clone(),
                 output_at: None,
                 wait: None,

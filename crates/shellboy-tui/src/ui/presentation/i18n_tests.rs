@@ -238,15 +238,12 @@ fn recovery_detail_localizes_only_generated_facts() {
     let snapshot = crate::activity_model::ActivitySnapshot::<FilterFacts> {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
         recovery: Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
-            stage: RecoveryStage::ModelContextLimit
-                .localized(UiLanguage::Ja)
-                .into(),
-            stage_kind: Some(RecoveryStage::ModelContextLimit),
+            stage: RecoveryStage::ModelContextLimit,
             stage_details: Some(RecoveryStageDetails {
-                retries: json!(2),
-                retry_limit: json!(3),
-                request_bytes: json!(400),
-                tool_bytes: json!(75),
+                retries: Some(2),
+                retry_limit: Some(3),
+                request_bytes: Some(400),
+                tool_bytes: Some(75),
             }),
             message: saved_recovery_reason_unavailable(UiLanguage::Ja).into(),
             message_is_fallback: true,
@@ -262,8 +259,7 @@ fn recovery_detail_localizes_only_generated_facts() {
     };
     let english = plain(&test_recovery_lines(&snapshot, UiLanguage::En, 120, 16));
     let mut fallback_recovery = snapshot.recovery.clone().unwrap();
-    fallback_recovery.stage = "recovery".into();
-    fallback_recovery.stage_kind = None;
+    fallback_recovery.stage = RecoveryStage::Unrecorded;
     fallback_recovery.stage_details = None;
     let fallback_only = crate::activity_model::ActivitySnapshot::<FilterFacts> {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
@@ -293,15 +289,41 @@ fn recovery_detail_localizes_only_generated_facts() {
     let source = crate::activity_model::ActivitySnapshot::<FilterFacts> {
         phase: shellboy_protocol::activity::ActivityPhase::Recovery,
         recovery: Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
-            stage: "raw saved stage".into(),
             message: "Provider response: use the supplied reset time".into(),
             ..Default::default()
         }),
         ..Default::default()
     };
     let shown = plain(&test_recovery_lines(&source, UiLanguage::En, 120, 16));
-    assert!(shown.contains("raw saved stage"));
+    assert!(shown.contains("Processing (stage not recorded)"));
     assert!(shown.contains("Provider response: use the supplied reset time"));
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[test]
+fn recovery_shows_the_saved_connection_name_as_an_argument_value() {
+    use crate::activity_model::{ActivitySnapshot, RecoveryAuth, RecoverySnapshot};
+    for name in ["Local Proxy", "接続", "-proxy"] {
+        let snapshot = ActivitySnapshot::<FilterFacts> {
+            phase: shellboy_protocol::activity::ActivityPhase::Recovery,
+            recovery: Some(RecoverySnapshot {
+                auth: Some(RecoveryAuth {
+                    connection: Some(name.into()),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        for language in [UiLanguage::En, UiLanguage::Ja] {
+            let shown = plain(&test_recovery_lines(&snapshot, language, 120, 24));
+            assert!(shown.contains("shellboy connection test"), "{shown}");
+            assert!(
+                shown.contains("--connection") && shown.contains(&format!("{name:?}")),
+                "{shown}"
+            );
+            assert!(!shown.contains("--connection NAME"), "{shown}");
+        }
+    }
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -346,12 +368,12 @@ fn recovery_banner(ui: &mut UiState<TestHost>) {
                 omitted_items: 7,
             }),
             recovery: Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
-                stage_kind: Some(crate::activity_model::RecoveryStage::ModelRequest),
+                stage: crate::activity_model::RecoveryStage::ModelRequest,
                 stage_details: Some(crate::activity_model::RecoveryStageDetails {
-                    retries: json!(12),
-                    retry_limit: json!(24),
-                    request_bytes: json!(1_234_567),
-                    tool_bytes: json!(2_345_678),
+                    retries: Some(12),
+                    retry_limit: Some(24),
+                    request_bytes: Some(1_234_567),
+                    tool_bytes: Some(2_345_678),
                 }),
                 message: "Synthetic provider failure: backend blocked the request".into(),
                 pending_messages: 1,
