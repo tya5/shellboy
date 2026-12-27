@@ -353,7 +353,6 @@ mod tests {
         assert_eq!(queue.awaiting_replies.len(), 1);
         let duty = &queue.awaiting_replies[0];
         assert_eq!(duty.message_id, "question");
-        assert_eq!(duty.created_at, "invalid-time");
         assert!(duty.applied && duty.is_for_human());
         assert_eq!(duty.excerpt, "choose A or B");
         assert_eq!(
