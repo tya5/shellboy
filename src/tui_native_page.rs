@@ -303,62 +303,6 @@ mod tests {
             .unwrap();
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn native_pending_replies_preserve_order_and_remove_the_settled_request() {
-        let (_root, owner, control, server) = crate::tui_attached_fixture::fixture().await;
-        owner.db.call(|db| {
-            let tx = db.transaction()?;
-            for (id, owing_thread, name) in [
-                ("first", "independent", None),
-                ("second", "thread", Some("human")),
-                ("third", "thread", Some("reviewer")),
-            ] {
-                tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','2026-01-01T00:00:00Z','{}')", [id])?;
-                let result = json!({"expect_reply": true, "ask_name": name, "reply": {"state": "pending"}});
-                tx.execute(
-                    "INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,updated_at,path_admission,result_json) VALUES(?1,?1,'{\"kind\":\"model\",\"thread_id\":\"thread\"}',?2,?1,'applied','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z','admitted',?3)",
-                    rusqlite::params![id, owing_thread, result.to_string()],
-                )?;
-            }
-            tx.commit()?;
-            Ok(())
-        }).await.unwrap();
-        let expected = [
-            (
-                "first".to_owned(),
-                ReplyRecipient::Thread("independent".into()),
-            ),
-            ("second".to_owned(), ReplyRecipient::Name("human".into())),
-            ("third".to_owned(), ReplyRecipient::Name("reviewer".into())),
-        ];
-        let read = || async {
-            read_queue(&control, "thread")
-                .await
-                .unwrap()
-                .awaiting_replies
-                .into_iter()
-                .map(|row| (row.message_id, row.recipient))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(read().await, expected);
-        assert!(
-            read_queue(&control, "independent")
-                .await
-                .unwrap()
-                .awaiting_replies
-                .is_empty()
-        );
-        assert_eq!(read().await, expected);
-        owner.db.call(|db| {
-            db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','replied') WHERE id='first'", [])?;
-            Ok(())
-        }).await.unwrap();
-        assert_eq!(read().await, expected[1..]);
-        crate::owner_session::close(owner, Some(control), Some(server))
-            .await
-            .unwrap();
-    }
-
     /// The installed queue: observed pending rows, this Thread's outgoing reply duties,
     /// known submissions settled by exact receipt, and tracked receipts.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

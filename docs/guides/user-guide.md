@@ -1000,7 +1000,7 @@ the configured row limit or full saved facts are needed.
 
 ### Pending replies
 
-The current Thread's `Pending replies` region lists both questions for you and reply requests to another Thread. The existing person/model marks distinguish them; the region and `/replies` are scoped to the displayed Thread. Thread lists show only a pending-reply count. Answer a selected item with Enter; only a question marked as requiring a human is a request for your decision.
+The current Thread's `Pending replies` region lists both questions for you and reply requests to another Thread. The existing person/model marks distinguish them; the region and `/replies` are scoped to the displayed Thread. Thread lists show only a pending-reply count. In the region and in `/replies`, Enter starts a reply to an applied request addressed to you; for other recipients, it opens Request status without replying.
 
 ### Held input
 
