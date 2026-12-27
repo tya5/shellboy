@@ -70,9 +70,9 @@ case ":${PATH:-}:" in
     *) printf 'Add the install directory to PATH (no shell files were changed):\n  export PATH="%s:$PATH"\n' "$dir" ;;
 esac
 printf '%s\n' \
-    'If an owner is running, restart it to use the new binary.' \
-    'Before first startup: stop the owner and back up the data directory.' \
-    'First startup may upgrade databases; older versions cannot open them.' \
+    'Upgrading an existing installation?' \
+    '  Before starting the new version, stop the running owner and back up its data directory.' \
+    '  Start Shellboy again to use the new binary. Startup may upgrade databases; older versions cannot open them.' \
     "Read upgrade details: https://github.com/tya5/shellboy/releases/tag/$version"
 
 printf '%s\n' \

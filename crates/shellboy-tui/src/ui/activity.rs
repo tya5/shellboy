@@ -494,6 +494,7 @@ mod tests {
             limit: 3,
             delay_ms: 1500,
             partial_response_discarded: true,
+            possible_duplicate_charge: true,
         };
         for (policy, stopped, idle, active, separator) in [
             (Some(1), "■", "·", "●", " · "),

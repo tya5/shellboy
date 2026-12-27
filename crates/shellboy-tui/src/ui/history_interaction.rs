@@ -63,7 +63,7 @@ impl<H: crate::host::Host> ThreadView<H> {
         }
         if self.status.is_empty()
             || self.status == self.state
-            || self.status == self.footer_phase().label()
+            || self.status == crate::animation::phase_label(self.footer_phase(), self.language)
             || is_ready_status(&self.status)
             || is_idle_status(&self.status)
             || self

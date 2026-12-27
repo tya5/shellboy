@@ -615,7 +615,7 @@ pub enum UiUpdate<E, F> {
         tool_calls: u64,
         cancelled_calls: u64,
         counts_capped: bool,
-        state: String,
+        state: shellboy_protocol::activity::ActivityPhase,
     },
     BranchesLoaded {
         request_id: u64,

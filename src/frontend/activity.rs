@@ -19,17 +19,13 @@ pub struct Projection {
     pub poll_running: bool,
 }
 impl Projection {
-    pub fn label(&self) -> &'static str {
-        self.snapshot.phase.label()
-    }
-
     pub fn progress_update(&self, thread: &str) -> UiUpdate<ApiError, ContentFilterFacts> {
         UiUpdate::Progress {
             thread_id: thread.into(),
             tool_calls: self.tool_calls,
             cancelled_calls: self.cancelled_calls,
             counts_capped: self.counts_capped,
-            state: self.label().into(),
+            state: self.snapshot.phase,
         }
     }
 }
@@ -200,8 +196,18 @@ pub(crate) fn prepare_in(
                 .and_then(|e| e.details.as_ref())
                 .and_then(|d| d.get("content_filter"))
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
-            if let Some(hint) = error.as_ref().and_then(|error| error.hint.as_ref()) {
-                guidance.push(hint.clone());
+            if let Some(error) = &error {
+                if error.code == crate::protocol::ErrorCode::ModelAuth {
+                    let connection = error
+                        .details
+                        .as_ref()
+                        .and_then(|details| details["connection"].as_str());
+                    guidance.push(shellboy_tui::activity_model::check_connection_hint(
+                        connection, language,
+                    ));
+                } else if let Some(hint) = &error.hint {
+                    guidance.push(hint.clone());
+                }
             }
             let counts = turn
                 .recovery_counts
@@ -262,6 +268,7 @@ pub(crate) fn prepare_in(
                         limit: retry.limit,
                         delay_ms: retry.delay_ms,
                         partial_response_discarded: retry.partial_response_discarded,
+                        possible_duplicate_charge: retry.possible_duplicate_charge,
                     });
             }
             snapshot.attachment_unavailable = attempt.attachment_unavailable;
@@ -523,7 +530,12 @@ mod footer85_tests {
         let p = saved(&db);
         let recovery = p.snapshot.recovery.unwrap();
         assert!(recovery.usage_limit.unwrap().locally_blocked);
-        assert!(recovery.limit_summary().unwrap().contains("UTC"));
+        assert!(
+            recovery
+                .limit_summary_localized(crate::shared::startup::UiLanguage::En)
+                .unwrap()
+                .contains("UTC")
+        );
         for state in ["running", "completed", "stopped"] {
             db.execute("UPDATE turn SET state=?1", [state]).unwrap();
             assert!(

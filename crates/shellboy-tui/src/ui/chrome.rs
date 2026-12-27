@@ -38,7 +38,10 @@ pub(super) fn header_line<H: crate::host::Host>(
         match phase {
             shellboy_protocol::activity::ActivityPhase::Recovery
             | shellboy_protocol::activity::ActivityPhase::Failed => {
-                format!("! {}", phase.column_label())
+                format!(
+                    "! {}",
+                    crate::animation::phase_column_label(phase, view.language)
+                )
             }
             shellboy_protocol::activity::ActivityPhase::Stopped => glyphs::select("■", "#").into(),
             shellboy_protocol::activity::ActivityPhase::Completed => "✓".into(),

@@ -8,6 +8,7 @@ use crate::ui_update::ReceiptStatus;
 #[cfg(test)]
 use crate::ui_update::UiUpdate;
 use crate::{context_bar::ContextUsage, selection::ToolObservation};
+use shellboy_protocol::activity::ActivityPhase;
 
 mod navigation;
 pub use navigation::Navigation;
@@ -39,7 +40,7 @@ pub struct ThreadView<H: Host> {
     /// This Thread's own proactive-compaction threshold, if it set one (#229).
     pub(super) auto_compact_at: Option<u64>,
     pub title: String,
-    pub state: String,
+    pub state: ActivityPhase,
     pub draft: DraftSnapshot,
     pub generation: u64,
     pub(super) cache_touch: Option<std::time::Instant>,
@@ -426,7 +427,7 @@ impl<H: Host> ThreadView<H> {
             effort: defaults.effort,
             auto_compact_at: None,
             title: super::i18n::local!(language, "新しい会話", "New conversation").into(),
-            state: "idle".into(),
+            state: ActivityPhase::Idle,
             draft: DraftSnapshot::default(),
             generation: 0,
             cache_touch: None,
@@ -1865,7 +1866,7 @@ impl<H: Host> ThreadView<H> {
         tool_calls: u64,
         cancelled_calls: u64,
         counts_capped: bool,
-        state: String,
+        state: ActivityPhase,
     ) {
         self.tool_calls = tool_calls;
         self.cancelled_calls = cancelled_calls;
@@ -2167,6 +2168,7 @@ impl<H: Host> ThreadView<H> {
 mod owner_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
 
     #[test]
     fn language_follows_config_for_new_views_and_separates_render_caches() {
@@ -2305,6 +2307,7 @@ impl<H: Host> ThreadView<H> {
 mod stream_refresh_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
     fn stream(text: &str) -> UiNode {
         UiNode {
             node_id: "attempt".into(),
@@ -2340,6 +2343,7 @@ mod stream_refresh_tests {
 mod identical_projection_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
     fn prepared(text: &str) -> UiNode {
         let mut node = UiNode {
             node_id: "saved".into(),
@@ -2409,6 +2413,7 @@ mod identical_projection_tests {
 mod completion_notice_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn receipt_english_preserves_raw_messages_revision_and_terminal_symbols() {
         use crate::ui::text_width;
@@ -2855,6 +2860,7 @@ impl<H: Host> ThreadView<H> {
 mod received_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn anchored_received_preview_refreshes_state_color_without_replacing_its_body_window() {
         use crate::presentation::{EventClass, PresentationField, PresentationKind};
@@ -3274,6 +3280,7 @@ fn node_storage_bytes(node: &UiNode) -> usize {
 mod body_accounting_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn streaming_replacement_eviction_and_capacity_compaction_keep_exact_body_totals() {
         let mut view =
@@ -3363,6 +3370,7 @@ mod body_accounting_tests {
 mod retention_regressions {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
 
     fn node(id: &str, text: &str, read: u64) -> UiNode {
         UiNode {
@@ -3654,6 +3662,7 @@ mod retention_regressions {
 mod received_window_retention_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
 
     fn node(id: &str, role: &str) -> UiNode {
         let text = format!("paid body {id}");
@@ -3828,6 +3837,7 @@ mod received_window_retention_tests {
 mod footer85_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
+    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     #[allow(
         clippy::disallowed_types,
