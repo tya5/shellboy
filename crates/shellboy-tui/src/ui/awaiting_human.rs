@@ -10,6 +10,10 @@ use shellboy_protocol::startup::UiLanguage;
 fn rows<H: Host>(view: &ThreadView<H>) -> &[ReplyTarget] {
     &view.pending_messages.awaiting_replies
 }
+pub(super) fn title(language: UiLanguage) -> &'static str {
+    i18n::local!(language, "返信待ち", "Pending replies")
+}
+
 pub(super) fn height(available: u16, collapsed: bool, capacity: usize, count: usize) -> u16 {
     if count == 0 {
         return 0;
@@ -54,7 +58,7 @@ pub(super) fn draw<H: Host>(
     }
     let state = &view.awaiting_human;
     let hidden = rows(view).len().saturating_sub(state.visible_rows) as u64;
-    let mut title = i18n::local!(language, "返信待ち", "Pending replies").to_owned();
+    let mut title = title(language).to_owned();
     if rows(view).is_empty() {
         title.push_str(i18n::local!(language, " なし", " None"));
     }

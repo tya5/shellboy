@@ -236,11 +236,7 @@ impl CommandHint {
                 "Reconnect and check operation receipts"
             ),
             "/quit" => local!(language, "通常終了", "Exit normally"),
-            "/replies" => local!(
-                language,
-                "返事待ちを確認して返信",
-                "Inspect awaiting replies and reply"
-            ),
+            "/replies" => local!(language, "返信待ちを確認", "Open Pending replies"),
             "/queue" => local!(
                 language,
                 "保存済みの反映待ち・保留入力を確認／取消",

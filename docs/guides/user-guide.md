@@ -1000,7 +1000,7 @@ the configured row limit or full saved facts are needed.
 
 ### Pending replies
 
-The current Thread's `Pending replies` region lists both questions for you and reply requests to another Thread. The existing person/model marks distinguish them; the region and `/replies` are scoped to the displayed Thread. Thread lists show only a pending-reply count. In the region and in `/replies`, Enter starts a reply to an applied request addressed to you; for other recipients, it opens Request status without replying.
+The current Thread's `Pending replies` region lists both questions for you and reply requests to another Thread. The existing person/model marks distinguish them; the region and the `Pending replies` popup (`/replies`) are scoped to the displayed Thread. Thread lists show only a pending-reply count. In the region and in `/replies`, Enter starts a reply to an applied request addressed to you; for other recipients, it opens Request status without replying.
 
 ### Held input
 
@@ -1046,7 +1046,7 @@ options do not promise success or authorize new side effects. A received termina
 incomplete response does not trigger an automatic retry; an interrupted transport
 retains the normal connection retry policy. No new filter/retry setting is added.
 
-Use `/replies` to select an applied reply request in the current conversation. Untyped requests use the text composer and the usual send key. Requests with an answer schema open a form where you can send an answer or decline. Esc leaves reply mode without changing the conversation draft. Saved reply state tags and a reply row's original excerpt use the existing sender glyphs. See [TUI reply controls](tui.md#replying-to-a-request).
+Use `/replies` to open `Pending replies` and select an applied request addressed to you. Untyped requests use the text composer and the usual send key. Requests with an answer schema open a form where you can send an answer or decline. Esc leaves reply mode without changing the conversation draft. Saved reply state tags and a reply row's original excerpt use the existing sender glyphs. See [TUI reply controls](tui.md#replying-to-a-request).
 
 ### Cleaning terminal residue
 
