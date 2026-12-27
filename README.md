@@ -134,7 +134,7 @@ explains `[ui] language` and how to select Japanese.
 - [Background shells](docs/guides/shell.md#foreground-and-background), [saved Thread state](docs/guides/user-guide.md#conversations-and-work-states), [TUI and CLI](docs/guides/user-guide.md#talking-without-the-tui), and [local storage](docs/guides/user-guide.md#storage-and-resources).
 - [Acceptance vs. completion](docs/guides/recovery-and-storage.md#distinguish-acceptance-from-completion) and [typed failures](docs/guides/recovery-and-storage.md#typed-failures-and-next-actions).
 - [Indexing](docs/guides/history-and-search.md#search-requires-a-separate-index), [retained originals](docs/guides/history-and-search.md#finding-and-reading-original-content), [execution output](docs/guides/history-and-search.md#linking-executions-and-history), and [compaction](docs/guides/history-and-search.md#compaction-and-spill).
-- Optional: [Shellboy Studio](https://github.com/tya5/shellboy-studio) is a browser UI; [Shellboy Services](https://github.com/tya5/shellboy-services) provides service recipes.
+- Optional: [Shellboy Studio](https://github.com/tya5/shellboy-studio) is a browser UI; [Shellboy Services](https://github.com/tya5/shellboy-services) provides service recipes, including Agent Client Protocol (ACP) integrations.
 
 ## Compatibility and upgrading
 
