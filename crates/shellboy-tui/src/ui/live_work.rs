@@ -1862,7 +1862,7 @@ mod tests {
                                         data.rows.truncate(1);
                                     }
                                     if state == 7 {
-                                        data.rows[0].state = "stopping".into();
+                                        data.rows[0].state = LiveWorkState::Stopping;
                                     }
                                     view.accept(Some(data), at);
                                 }

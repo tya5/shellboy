@@ -819,7 +819,10 @@ async fn watch_detail_composes_saved_owner_facts_over_ipc() {
     let work = facts.work.as_ref().unwrap();
     assert_eq!(work.shells, 128);
     assert_eq!(work.rows.len(), 1);
-    assert_eq!(work.rows[0].state, "stopping");
+    assert_eq!(
+        work.rows[0].state,
+        shellboy_tui::live_work_model::LiveWorkState::Stopping
+    );
     assert!(work.rows[0].label.contains("echo watch"));
     assert!(facts.refused_readers.is_empty());
     assert!(!facts.shell_selection_limited);
