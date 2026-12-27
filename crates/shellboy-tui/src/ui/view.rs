@@ -2167,7 +2167,6 @@ impl<H: Host> ThreadView<H> {
 mod owner_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
 
     #[test]
     fn language_follows_config_for_new_views_and_separates_render_caches() {
@@ -2306,7 +2305,6 @@ impl<H: Host> ThreadView<H> {
 mod stream_refresh_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
     fn stream(text: &str) -> UiNode {
         UiNode {
             node_id: "attempt".into(),
@@ -2342,7 +2340,6 @@ mod stream_refresh_tests {
 mod identical_projection_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
     fn prepared(text: &str) -> UiNode {
         let mut node = UiNode {
             node_id: "saved".into(),
@@ -2412,7 +2409,6 @@ mod identical_projection_tests {
 mod completion_notice_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn receipt_english_preserves_raw_messages_revision_and_terminal_symbols() {
         use crate::ui::text_width;
@@ -2859,7 +2855,6 @@ impl<H: Host> ThreadView<H> {
 mod received_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn anchored_received_preview_refreshes_state_color_without_replacing_its_body_window() {
         use crate::presentation::{EventClass, PresentationField, PresentationKind};
@@ -3279,7 +3274,6 @@ fn node_storage_bytes(node: &UiNode) -> usize {
 mod body_accounting_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     fn streaming_replacement_eviction_and_capacity_compaction_keep_exact_body_totals() {
         let mut view =
@@ -3369,7 +3363,6 @@ mod body_accounting_tests {
 mod retention_regressions {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
 
     fn node(id: &str, text: &str, read: u64) -> UiNode {
         UiNode {
@@ -3661,7 +3654,6 @@ mod retention_regressions {
 mod received_window_retention_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
 
     fn node(id: &str, role: &str) -> UiNode {
         let text = format!("paid body {id}");
@@ -3836,7 +3828,6 @@ mod received_window_retention_tests {
 mod footer85_tests {
     use super::*;
     use crate::ui::test_host::{Facts, TestHost};
-    use shellboy_protocol::activity::ActivityPhase;
     #[test]
     #[allow(
         clippy::disallowed_types,

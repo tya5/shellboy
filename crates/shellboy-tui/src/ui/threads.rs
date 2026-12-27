@@ -3851,7 +3851,10 @@ mod tests {
             crate::animation::phase_column_label(Idle, UiLanguage::Ja),
             "未実行"
         );
-        assert_eq!(Background.label(), "回答済み背景処理中");
+        assert_eq!(
+            crate::animation::phase_label(Background, UiLanguage::Ja),
+            "回答済み背景処理中"
+        );
         assert_eq!(
             crate::animation::phase_label(Idle, UiLanguage::Ja),
             "入力できます"
@@ -3863,7 +3866,10 @@ mod tests {
         let mut item = thread("background", None);
         item.state = "completed".into();
         item.activity = shellboy_protocol::activity::ActivityPhase::Background;
-        assert_eq!(activity_label(&item, UiLanguage::Ja), item.activity.label());
+        assert_eq!(
+            activity_label(&item, UiLanguage::Ja),
+            crate::animation::phase_label(item.activity, UiLanguage::Ja)
+        );
         assert_ne!(activity_style(item.activity), state_style(&item.state));
         item.activity = shellboy_protocol::activity::ActivityPhase::Continuing;
         assert_eq!(activity_label(&item, UiLanguage::Ja), "実行継続中");
