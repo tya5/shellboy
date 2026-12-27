@@ -494,7 +494,7 @@ mod tests {
                 }
                 assert_eq!(
                     ui.management.as_ref().map(|view| view.title.as_str()),
-                    Some(request_status_label(TestHost::language(&ui.config))),
+                    Some(request_status_label(ui.view().language)),
                 );
                 assert!(ui.view().composer.reply.is_none());
             }
