@@ -1,47 +1,142 @@
 #!/usr/bin/env python3
-"""Record the README demo from live Shellboy PTY frames and a scripted loopback model."""
+"""Record a checkout fix from a disposable 80x22 Shellboy terminal."""
 import argparse
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from functools import lru_cache
+import os
 from pathlib import Path
+import re
+import select
+import shlex
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from time import monotonic
 
-from pty_capture import Terminal, WATCHDOG_SECONDS
+import pty_capture
+from vt_screen import indexed_color
 
 ROOT = Path(__file__).resolve().parents[2]
-QUESTION = 'Run the tests and investigate the failure.'
-CHILD_ASK = 'Why is the total wrong?'
-REASON = 'The total adds the shipping fee twice.'
-TEST = 'python3 -m unittest -v'
-CREATE = ('''./shellboy thread create --parent-thread "$SHELLBOY_THREAD_ID"'''
-          ''' | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["thread_id"])' > c''')
-ASK = f'''./shellboy message ask --thread "$(cat c)" --text '{CHILD_ASK}' > a'''
-DUTY = './shellboy thread get --thread "$(cat c)" | python3 show-duty.py'
-ANSWER = ('''cat checkout.py && ./shellboy message reply --message "$(cat ask-id)"'''
-          f" --text '{REASON}' > reply")
-COLS, ROWS = 88, 24
-MAX_BYTES = 1_000_000
-
-# Decode real CLI results for the recorded duty; no fake terminal output.
-SHOW_DUTY = '''import json
-from pathlib import Path
-import sys
-
-ask = json.loads(Path('a').read_text())
-assert ask['ok'], ask
-Path('ask-id').write_text(ask['result']['message_id'])
-result = json.load(sys.stdin)
-assert result['ok'], result
-count = result['result']['pending_replies']['owed_by']['count']
-assert count == 1, count
-print(f'Child Thread: {count} reply owed')
-'''
+MAX_BYTES = 2_000_000
+PROJECT = Path('/private/tmp/s')
+BACKGROUND = '14191f'
+FOREGROUND = 'e1e6eb'
+CAPTION_BG = '243447'
+# VS Code Dark+ terminal ANSI colors, in SGR index order.
+ANSI_DARK = ('000000', 'cd3131', '0dbc79', 'e5e510', '2472c8', 'bc3fbc', '11a8cd', 'e5e5e5',
+             '666666', 'f14c4c', '23d18b', 'f5f543', '3b8eea', 'd670d6', '29b8db', 'e5e5e5')
+ANSI_NAMES = ('Black', 'Red', 'Green', 'Yellow', 'Blue', 'Magenta', 'Cyan', 'White')
 
 
-def model(release_test, release_child, child_answered):
+def dark_index(index):
+    return ANSI_DARK[index] if 0 <= index < len(ANSI_DARK) else indexed_color(index)
+
+
+def channels(color):
+    return tuple(bytes.fromhex(color))
+
+
+@lru_cache(maxsize=512)
+def luminance(color):
+    def linear(channel):
+        value = channel / 255
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+    return sum(weight * linear(value) for weight, value in zip((.2126, .7152, .0722), channels(color)))
+
+
+def contrast(foreground, background):
+    low, high = sorted((luminance(foreground), luminance(background)))
+    return (high + .05) / (low + .05)
+
+
+@lru_cache(maxsize=512)
+def readable(foreground, background):
+    # Leave a margin for GIF palette reduction. Against middle gray neither
+    # endpoint may reach the margin, but one always reaches WCAG's 4.5:1.
+    endpoints = ('000000', 'ffffff')
+    target_color = max(endpoints, key=lambda color: contrast(color, background))
+    target = min(4.7, contrast(target_color, background))
+    if contrast(foreground, background) >= target:
+        return foreground
+    start, end = channels(foreground), channels(target_color)
+    for step in range(1, 256):
+        color = bytes((a * (255-step) + b * step + 127) // 255 for a, b in zip(start, end)).hex()
+        if contrast(color, background) >= target:
+            return color
+    raise ValueError('No readable foreground')
+
+
+@contextmanager
+def disposable_project():
+    try:
+        PROJECT.mkdir(mode=0o700)
+    except FileExistsError:
+        raise SystemExit(f'{PROJECT} already exists; refusing to touch it.') from None
+    identity = PROJECT.lstat()
+    try:
+        yield PROJECT
+    finally:
+        if not os.path.samestat(identity, PROJECT.lstat()):
+            raise RuntimeError(f'{PROJECT} was replaced; refusing to remove it.')
+        shutil.rmtree(PROJECT)
+
+QUESTION = 'The checkout test fails. Find out why and fix it.'
+CHILD = 'Why is checkout charging too much?'
+CAUSE = 'Checkout adds the shipping fee twice.'
+HUMAN = 'Charge shipping per order or per item?'
+ANSWER = 'Per order.'
+FIX = 'sed -i "" "s/+ shipping + shipping/+ shipping/" checkout.py'
+TEST = 'python3 check_shipping.py 2>&1'
+DONE = 'Fixed: shipping is charged once per order.'
+
+
+class Terminal(pty_capture.Terminal):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.screen.indexed_color = dark_index
+        original = self.screen.csi
+        self.cursor_reports = []
+
+        def csi(sequence):
+            if sequence in ('6n', '?6n'):
+                row = self.screen.y + 1
+                column = min(self.screen.x + 1, self.screen.columns)
+                self.cursor_reports.append((row, column))
+                self.send(f'\x1b[{"?" if sequence.startswith("?") else ""}{row};{column}R')
+            else:
+                original(sequence)
+
+        self.screen.csi = csi
+
+    def finish(self):
+        deadline = monotonic() + pty_capture.WATCHDOG_SECONDS
+        while self.process.poll() is None:
+            if monotonic() >= deadline:
+                raise TimeoutError(f'PTY did not close:\n{self.cells()}')
+            if select.select([self.master], [], [], .05)[0]:
+                self.read_ready(render=False)
+        if self.process.returncode:
+            raise RuntimeError(f'PTY exited {self.process.returncode}')
+        self.close(force=True)
+
+    def prompt(self, text, *, fresh=False):
+        deadline = monotonic() + pty_capture.WATCHDOG_SECONDS
+        while not (self.screen.normal is None and any(
+            row.rstrip().endswith(text) for row in self.cells().splitlines()
+        ) and (not fresh or self.cells().count(f'{PROJECT} $') >= 2)):
+            if monotonic() >= deadline:
+                raise TimeoutError(f"Expected shell prompt {text!r}\n{self.cells()}")
+            if select.select([self.master], [], [], .05)[0]:
+                self.read_ready()
+                self.screen.feed(self.frames.decoder.decode(self.frames.pending))
+                self.frames.pending.clear()
+
+
+def model():
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
@@ -50,38 +145,7 @@ def model(release_test, release_child, child_answered):
             if self.path != '/v1/models':
                 self.send_error(404)
                 return
-            self.respond({'object': 'list', 'data': [{'id': 'offline-fixture', 'object': 'model'}]})
-
-        def do_POST(self):
-            if self.path != '/v1/responses':
-                self.send_error(404)
-                return
-            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            items = body['input']
-            outputs = [item for item in items if item.get('type') == 'function_call_output']
-            if outputs:
-                last = outputs[-1]['call_id']
-                if last == 'test' and release_test.wait(WATCHDOG_SECONDS):
-                    self.tool('create', CREATE)
-                elif last == 'create':
-                    self.tool('ask', ASK)
-                elif last == 'ask':
-                    self.tool('duty', DUTY)
-                elif last == 'duty' and child_answered.wait(WATCHDOG_SECONDS):
-                    self.say('The tests fail: expected 15, got 20.\n\n' + REASON)
-                elif last == 'answer':
-                    self.say('I checked checkout.py and sent the cause back to the parent.')
-                else:
-                    self.send_error(500)
-            elif any(CHILD_ASK in json.dumps(item) for item in items):
-                if release_child.wait(WATCHDOG_SECONDS):
-                    self.tool('answer', ANSWER)
-                else:
-                    self.send_error(500)
-            elif any(QUESTION in json.dumps(item) for item in items):
-                self.tool('test', TEST)
-            else:
-                self.send_error(400)
+            self.respond({'object': 'list', 'data': [{'id': 'example', 'object': 'model'}]})
 
         def tool(self, name, command):
             self.complete(name, {'type': 'function_call', 'call_id': name, 'name': 'shell',
@@ -110,118 +174,303 @@ def model(release_test, release_child, child_answered):
     return ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 
 
-def capture(binary, project):
+
+def is_runtime_context(item):
+    return item.get('role') == 'developer' and any(
+        block.get('text', '').startswith(('Shellboy event v1:', 'Shellboy context v1:'))
+        for block in item.get('content', [])
+    )
+
+
+def capture(binary):
     frames = []
-    test, child, answered = Event(), Event(), Event()
-    project.mkdir()
-    (project / 'shellboy').symlink_to(binary)
-    (project / 'checkout.py').write_text('def total(price, shipping):\n    return price + shipping + shipping\n')
-    (project / 'test_checkout.py').write_text(
-        'import unittest\nfrom checkout import total\n\n'
-        'class CheckoutTest(unittest.TestCase):\n'
-        '    def test_shipping_is_charged_once(self):\n'
-        '        self.assertEqual(total(10, 5), 15)\n')
-    (project / 'show-duty.py').write_text(SHOW_DUTY)
-    with model(test, child, answered) as server:
-        worker = Thread(target=server.serve_forever)
-        worker.start()
-        url = f'http://127.0.0.1:{server.server_port}/v1'
-        (project / 'config.toml').write_text(
-            'default_connection="fixture"\ndefault_model="offline-fixture"\n'
-            f'[connections.fixture]\nbase_url="{url}"\n'
-            '[ui]\ncopy_backend="osc52"\nbell=false\npalette="light"\nlanguage="en"\nsend_key="enter"\n')
 
-        def launch():
-            return Terminal(binary, root=project, cols=COLS, rows=ROWS, palette='light')
+    def snap(terminal, name, caption, ticks):
+        screen = terminal.cells()
+        if not screen.splitlines()[0].strip().endswith(('$', str(PROJECT))) and name not in ('command',):
+            raise ValueError(f'Working folder is not fully visible in {name}:\n{screen}')
+        if re.search(r'/Users/|shop-demo-|Traceback|Error:', screen):
+            raise ValueError(f'Unexpected text in {name}:\n{screen}')
+        frames.append({'name': name, 'caption': caption, 'ticks': ticks,
+                       'cells': [row.copy() for row in terminal.screen.buffer], 'text': screen})
 
-        def ready(terminal):
-            terminal.expect(lambda text: 'Ctrl+T Threads' in text, 'startup')
-            before = terminal.frames.frame_count
-            terminal.send('\x0c')
-            terminal.expect(lambda text: terminal.frames.frame_count > before
-                            and 'Ctrl+T Threads' in text, 'interactive redraw')
+    with disposable_project() as project, TemporaryDirectory(prefix='shop-demo-') as tmp:
+        root = Path(tmp)
+        tools = root / 'bin'
+        tools.mkdir()
+        (tools / 'shellboy').symlink_to(binary)
+        path = str(tools) + os.pathsep + os.environ['PATH']
+        (project / 'checkout.py').write_text('def total(price, shipping):\n    return price + shipping + shipping\n')
+        (project / 'check_shipping.py').write_text(
+            'from checkout import total\n'
+            'print("Checkout shipping check")\n'
+            'actual = total(10, 5)\n'
+            'if actual != 15:\n'
+            '    print(f"Shipping: FAIL (expected $15, got ${actual})")\n'
+            '    raise SystemExit(1)\n'
+            'print(f"Shipping: PASS (${actual}, one fee per order)")\n')
+        release_test, release_child, release_question, ask_saved = (Event() for _ in range(4))
+        ids = {}
+        with model() as server:
+            class Story(server.RequestHandlerClass):
+                def do_POST(self):
+                    body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                    if self.path != '/v1/responses':
+                        return self.send_error(404)
+                    last = next(item for item in reversed(body['input']) if not is_runtime_context(item))
+                    output = last.get('output', '')
+                    call = last.get('call_id') if last.get('type') == 'function_call_output' else None
+                    text = json.dumps(last)
+                    if call == 'test' and release_test.wait(35):
+                        return self.tool('create', 'shellboy thread create --parent-thread "$SHELLBOY_THREAD_ID"')
+                    if call in ('create', 'ask'):
+                        key = 'thread_id' if call == 'create' else 'message_id'
+                        result = json.loads(json.loads(output)['output'])
+                        assert result['ok'], result
+                        ids[key] = result['result'][key]
+                        if call == 'create':
+                            return self.tool('ask', f'shellboy message ask --thread {ids[key]} --text {shlex.quote(CHILD)}')
+                        ask_saved.set()
+                        return self.say('I asked a helper to check the calculation.')
+                    if call == 'reply':
+                        return self.say('I sent the cause back.')
+                    if call == 'human' or (last.get('role') == 'assistant' and HUMAN in text):
+                        return self.say('I will wait for your answer before changing checkout.')
+                    if call == 'fix':
+                        return self.tool('retest', TEST)
+                    if call == 'retest':
+                        ran = json.loads(output)
+                        assert ran['exit_code'] == 0 and 'Shipping: PASS' in ran['output'], ran
+                        return self.say(DONE)
+                    if ANSWER in text:
+                        return self.tool('fix', FIX)
+                    if CAUSE in text and release_question.wait(35):
+                        return self.tool('human', f'shellboy message ask --text {shlex.quote(HUMAN)}')
+                    if CHILD in text and release_child.wait(90) and ask_saved.is_set():
+                        return self.tool('reply', f'shellboy message reply --message {ids["message_id"]} --text {shlex.quote(CAUSE)}')
+                    if QUESTION in text:
+                        return self.tool('test', TEST)
+                    self.send_error(400, 'unexpected synthetic request')
+            server.RequestHandlerClass = Story
+            worker = Thread(target=server.serve_forever)
+            home = root / 'isolated-home'
+            default = home / 'Library/Application Support/shellboy'
+            default.mkdir(parents=True)
+            data = default / 'data'
+            config = default / 'config.toml'
+            config.write_text('default_connection="demo"\ndefault_model="example"\n' + f'[connections.demo]\nbase_url="http://127.0.0.1:{server.server_port}/v1"\n' + '[ui]\ncopy_backend="osc52"\nbell=false\n' + 'palette="dark"\n' + 'language="en"\nsend_key="enter"\n')
+            # The shared PTY helper checks this copy before launch. The wrapper
+            # ignores its explicit arguments, so the executable uses its defaults.
+            (root/'config.toml').write_bytes(config.read_bytes())
+            wrapper = root / 'launch'
+            rc = root / 'bashrc'
+            rc.write_text("PS1='\\w $ '\n")
+            environment = f'export PATH={shlex.quote(path)} LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8\n'
+            wrapper.write_text('#!/bin/sh\n' + environment + f'cd {shlex.quote(str(project))} || exit\nexport BASH_SILENCE_DEPRECATION_WARNING=1\nexec /bin/bash --noediting --rcfile '+shlex.quote(str(rc))+' -i\n')
+            wrapper.chmod(0o700)
+            args = [str(binary), '--data-dir', str(data)]
+            t = None
 
-        def still(terminal, caption, seconds, *markers):
-            terminal.send('\x0c')
-            terminal.expect(lambda screen: all(marker in screen for marker in markers)
-                            and 'Loading output' not in screen, caption)
-            # Later PTY frames mutate the decoder's rows.
-            frames.append({'caption': caption, 'seconds': seconds,
-                           'cells': [row.copy() for row in terminal.screen.buffer]})
-            print(caption, flush=True)
+            def launch():
+                terminal = Terminal(wrapper, root=root, cols=80, rows=22, palette='dark',
+                                    synthetic_child=True)
+                terminal.prompt(f'{PROJECT} $')
+                return terminal
 
-        terminal = None
-        try:
-            terminal = launch()
-            ready(terminal)
-            terminal.paste(QUESTION)
-            still(terminal, '01   Ask Shellboy to investigate', 3, QUESTION)
-            terminal.send('\r')
-            still(terminal, '02   Run the failing test in the shell', 5, 'FAILED (failures=1)')
-            test.set()
-            text = terminal.expect(lambda screen: 'python3 show-duty.py' in screen
-                                   and 'Descendants | Active 1' in screen, 'active child and duty read')
-            row = next(i for i, line in enumerate(text.splitlines(), 1) if 'python3 show-duty.py' in line)
-            terminal.send(f'\x1b[<0;5;{row}M\x1b[<0;5;{row}m')
-            still(terminal, '03   Ask a child Thread to investigate', 5,
-                  './shellboy message ask --thread', CHILD_ASK, '1 reply owed')
-            terminal.send('\x1b\x1b')
-            child.set()
-            terminal.send('\x1b[1;5F')
-            still(terminal, '04   The child answers the Ask', 6, f'Reply: "{CHILD_ASK}"', REASON)
-            answered.set()
-            terminal.expect(lambda screen: 'The tests fail: expected 15, got 20.' in screen
-                            and 'Completed' in screen, 'completed investigation')
-            terminal.close()
-            terminal = launch()
-            ready(terminal)
-            still(terminal, '05   Quit and start Shellboy again', 3, 'Ready for input')
-            terminal.send('/threads\r')
-            still(terminal, '06   Find the same conversation with /threads', 4, 'Run the tests and investig')
-            terminal.send('\r')
-            terminal.expect(lambda screen: 'Conversations |' not in screen
-                            and 'Tab History' in screen, 'parent conversation opened')
-            still(terminal, '07   Reopen the saved diagnosis', 6, 'Completed', REASON,
-                  'The tests fail: expected 15, got 20.')
-            terminal.close()
-        finally:
-            child.set()
-            test.set()
-            answered.set()
-            if terminal:
-                terminal.close(force=True)
-            server.shutdown()
-            worker.join()
+            def pending(text, question):
+                _, separator, tail = text.partition('Pending replies')
+                return bool(separator and question in '\n'.join(tail.splitlines()[1:3]))
+
+            def key(terminal, row):
+                terminal.send(f'\x1b[<0;5;{row}M\x1b[<0;5;{row}m')
+
+            worker.start()
+            try:
+                t = launch()
+                t.send('shellboy\r')
+                t.expect(lambda text: 'Ctrl+T Threads' in text and str(PROJECT) in text, 'initial TUI')
+                for i in range(15, len(QUESTION) + 5, 5):
+                    before = min(i, len(QUESTION))
+                    t.send(QUESTION[i - 5 if i > 15 else 0:before])
+                    t.expect(lambda text: QUESTION[:before] in text, 'typing the task')
+                    snap(t, 'task', 'Fix a failing checkout test', 20 if before < len(QUESTION) else 180)
+                if not {(11, 2), (11, 3)}.issubset(t.cursor_reports):
+                    raise RuntimeError('The terminal did not complete the Unicode width probe')
+                t.send('\r')
+                t.expect(lambda text: 'Shipping: FAIL' in text, 'failed test output')
+                snap(t, 'failing', 'The checkout test fails', 300)
+                release_test.set()
+                t.expect(lambda text: pending(text, CHILD) and 'Completed' in text, 'helper duty')
+                snap(t, 'owed', 'Helper owes a reply', 370)
+                if 'Shipping: FAIL' not in t.cells():
+                    raise RuntimeError('The failed test must be visible above the helper duty:\n' + t.cells())
+                identity = (data / 'endpoint.json').read_bytes()
+                t.send('\x11')
+                t.prompt(f'{PROJECT} $', fresh=True)
+                t.send('exit\r')
+                t.finish()
+                t = launch()
+                snap(t, 'closed', 'Close the terminal', 200)
+                for i, letter in enumerate('shellboy', 1):
+                    t.send(letter)
+                    t.prompt(f'{PROJECT} $ ' + 'shellboy'[:i])
+                    snap(t, 'command', 'Reopen Shellboy', 15)
+                snap(t, 'command', 'Reopen Shellboy', 80)
+                t.send('\r')
+                t.expect(lambda text: 'Ready for input' in text and 'Ctrl+T Threads' in text, 'reopened TUI')
+                if (data / 'endpoint.json').read_bytes() != identity:
+                    raise RuntimeError('Reopen did not attach to the same owner')
+                t.send('\x14')
+                t.expect(lambda text: 'Conversations' in text and 'The checkout test fails' in text and CHILD[:8] in text, 'saved conversation list')
+                t.send('\r')
+                t.expect(lambda text: pending(text, CHILD) and 'Shipping: FAIL' in text,
+                         'same helper duty and loaded history after reopening')
+                snap(t, 'reopened', 'Helper still owes a reply', 350)
+                release_child.set()
+                t.expect(lambda text: any(CAUSE in row and 'Model · Reply:' in row for row in text.splitlines())
+                         and not pending(text, CHILD), 'helper reply wakes the parent')
+                snap(t, 'arrived', 'The reply wakes the work', 350)
+                release_question.set()
+                t.expect(lambda text: CAUSE in text and pending(text, HUMAN) and not pending(text, CHILD), 'helper wakes the parent')
+                snap(t, 'question', 'You owe a reply', 420)
+                t.send('/replies\r')
+                t.expect(lambda text: 'Enter Reply' in text and HUMAN in text, 'reply chooser')
+                t.send('\r')
+                t.expect(lambda text: 'Replying to' in text, 'reply composer')
+                for i, letter in enumerate(ANSWER, 1):
+                    t.send(letter)
+                    t.expect(lambda text: ANSWER[:i] in text, 'typing the decision')
+                    snap(t, 'answer', 'Answer the shipping question', 20 if i < len(ANSWER) else 160)
+                t.send('\r')
+                t.expect(lambda text: 'Message · Reply' in text, 'accepted reply')
+                t.send('\x1b')
+                text = t.expect(lambda text: DONE in text and any(TEST in line and 'exit 0' in line for line in text.splitlines()), 'fixed checkout')
+                row = next(i for i, line in enumerate(text.splitlines(), 1) if TEST in line)
+                key(t, row)
+                t.expect(lambda text: 'Shipping: PASS' in text, 'expanded passing test')
+                if DONE not in t.text():
+                    t.send('\x1b[1;5F')
+                t.expect(lambda text: 'Shipping: PASS' in text and DONE in text, 'passing test beside final answer')
+                snap(t, 'last', 'The checkout test passes', 300 + 200)
+                t.send('\x11')
+                t.prompt(f'{PROJECT} $', fresh=True)
+                t.send('exit\r')
+                t.finish()
+            finally:
+                release_test.set()
+                release_child.set()
+                release_question.set()
+                try:
+                    if t and t.master is not None:
+                        if t.process.poll() is None:
+                            t.process.kill()
+                            t.process.wait()
+                        t.close(force=True)
+                    if (data / 'endpoint.json').exists():
+                        subprocess.run(args + ['shutdown'], cwd=project, check=True, timeout=60,
+                                       env={'HOME': str(home), 'PATH': path, 'TMPDIR': str(home / 'tmp')},
+                                       stdout=subprocess.DEVNULL)
+                finally:
+                    server.shutdown()
+                    worker.join()
     return frames
+
+
+def resolve_colors(frames):
+    pairs = {}
+    for frame in frames:
+        cells = []
+        for row in frame['cells']:
+            colored = []
+            for glyph, fg, bg in row:
+                fg = FOREGROUND if fg == 'default' else fg
+                bg = BACKGROUND if bg == 'default' else bg
+                if glyph and glyph != ' ':
+                    rendered = readable(fg, bg)
+                    ratio = contrast(rendered, bg)
+                    if ratio < 4.5:
+                        raise ValueError(f'Insufficient contrast: {rendered} on {bg}: {ratio}')
+                    pairs[(fg, bg)] = (rendered, ratio)
+                    fg = rendered
+                colored.append((glyph, fg, bg))
+            cells.append(colored)
+        frame['cells'] = cells
+    return pairs
+
+
+def contrast_report(pairs):
+    lines = ['WCAG contrast before and after adjustment (solid sRGB colors, before antialiasing).',
+             'Named palette against the default terminal background:',
+             'Name          VS Code  Before  Rendered  After']
+    for i, fg in enumerate(ANSI_DARK):
+        name = ('Bright ' if i >= 8 else '') + ANSI_NAMES[i % 8]
+        adjusted = readable(fg, BACKGROUND)
+        lines.append(f'{name:14} #{fg} {contrast(fg, BACKGROUND):6.2f}  #{adjusted}  '
+                     f'{contrast(adjusted, BACKGROUND):5.2f}')
+    lines += ['', 'Captured terminal foreground/background pairs:',
+              'Original  Background  Before  Rendered  After']
+    for (fg, bg), (adjusted, ratio) in sorted(pairs.items()):
+        lines.append(f'#{fg}   #{bg}    {contrast(fg, bg):6.2f}  #{adjusted}  {ratio:5.2f}')
+    lines.extend(('', f'Caption white on #{CAPTION_BG}: {contrast("ffffff", CAPTION_BG):.2f}:1',
+                  f'Minimum across captured terminal text: {min(v[1] for v in pairs.values()):.2f}:1'))
+    return '\n'.join(lines) + '\n'
+
+
+def render(frames, scratch, evidence, output):
+    report = contrast_report(resolve_colors(frames))
+    (scratch / 'frames.json').write_text(json.dumps(frames))
+    subprocess.run(['swift', str(Path(__file__).with_name('render-readme-demo.swift')),
+                    str(scratch), BACKGROUND, CAPTION_BG], check=True)
+    if evidence:
+        (evidence / 'contrast.txt').write_text(report)
+        starts = {}
+        second = 0
+        index = 0
+        for i, frame in enumerate(frames):
+            starts[frame['name']] = i
+            while second * 100 < index + frame['ticks']:
+                shutil.copyfile(scratch / f'{i}.png', evidence / f'{second:02d}.png')
+                (evidence / f'{second:02d}.txt').write_text(frame['text'] + '\n')
+                second += 1
+            index += frame['ticks']
+        starts.update(first=0, last=len(frames)-1)
+        for name, i in starts.items():
+            shutil.copyfile(scratch / f'{i}.png', evidence / f'dark-{name}.png')
+            (evidence / f'dark-{name}.txt').write_text(frames[i]['text'] + '\n')
+    print(report, end='')
+    ticks = sum(frame['ticks'] for frame in frames)
+    if not 3000 <= ticks <= 4000:
+        raise ValueError(f'GIF must run 30-40 seconds, got {ticks/100}')
+    manifest = ''.join(f"file '{i}.png'\nduration {frame['ticks']/100:.2f}\n"
+                       for i, frame in enumerate(frames))
+    (scratch / 'frames.txt').write_text(manifest + f"file '{len(frames)-1}.png'\n")
+    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'concat', '-safe', '1',
+                    '-i', 'frames.txt', '-filter_complex',
+                    'fps=20,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=none',
+                    '-t', str(ticks/100), '-map_metadata', '-1', '-loop', '0', 'demo.gif'],
+                   cwd=scratch, check=True)
+    data = (scratch / 'demo.gif').read_bytes()
+    if len(data) > MAX_BYTES:
+        raise ValueError(f'GIF is {len(data)} bytes; maximum is {MAX_BYTES}')
+    output.write_bytes(data)
+    print(f'{output}: {len(data)} bytes, {ticks/100:.2f} seconds')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--binary', type=Path, required=True, help='trusted Core binary built from this checkout')
+    parser.add_argument('--binary', type=Path, required=True, help='trusted Core binary')
     parser.add_argument('--out', type=Path, default=ROOT / 'docs/assets/shellboy-demo.gif')
+    parser.add_argument('--evidence', type=Path, help='write PNGs and terminal text here')
     args = parser.parse_args()
-    with TemporaryDirectory(prefix='shellboy-demo-') as scratch:
-        scratch = Path(scratch)
-        frames = capture(args.binary.resolve(strict=True), scratch / 'checkout-demo')
-        (scratch / 'frames.json').write_text(json.dumps(frames))
-        subprocess.run(['swift', str(Path(__file__).with_name('render-readme-demo.swift')), str(scratch)], check=True)
-        manifest = ''.join(f"file '{i}.png'\nduration {frame['seconds']}\n" for i, frame in enumerate(frames))
-        # The concat demuxer needs a final timestamp to apply the final hold.
-        (scratch / 'frames.txt').write_text(manifest + f"file '{len(frames) - 1}.png'\n")
-        seconds = sum(frame['seconds'] for frame in frames)
-        if not 20 <= seconds <= 40:
-            raise ValueError(f'GIF must run 20-40 seconds, got {seconds}')
-        output = scratch / 'demo.gif'
-        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-f', 'concat', '-safe', '1',
-                        '-i', 'frames.txt', '-filter_complex',
-                        'fps=5,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=none',
-                        '-t', str(seconds), '-loop', '0', str(output)], cwd=scratch, check=True)
-        data = output.read_bytes()
-        if len(data) > MAX_BYTES:
-            raise ValueError(f'GIF is {len(data)} bytes; maximum is {MAX_BYTES}')
-        args.out.write_bytes(data)
-        print(f'{args.out}: {len(data)} bytes, {seconds} seconds')
+    if {'SHELLBOY_SOCKET', 'SHELLBOY_INSTANCE', 'SHELLBOY_ORIGIN'} & os.environ.keys():
+        parser.error('unset SHELLBOY_SOCKET, SHELLBOY_INSTANCE and SHELLBOY_ORIGIN first')
+    binary = args.binary.resolve(strict=True)
+    if args.evidence:
+        args.evidence.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix='shop-frames-') as scratch:
+        render(capture(binary), Path(scratch), args.evidence, args.out)
 
 
 if __name__ == '__main__':
+    pty_capture.BOUNDARY = re.compile(pty_capture.BOUNDARY.pattern + rb'|\x1b\[\??6n')
     main()
