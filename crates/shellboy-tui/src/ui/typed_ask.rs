@@ -904,14 +904,7 @@ impl<H: Host> UiState<H> {
         }
         self.dirty = true;
         let language = H::language(&self.config);
-        if !target.applied {
-            self.active_view_mut().status = local!(
-                language,
-                "反映後に返信できます",
-                "Reply after the message is applied"
-            )
-            .into();
-        } else if let Some(schema) = &target.answer_schema {
+        if let Some(schema) = &target.answer_schema {
             if let Some(mut form) = serde_json::from_str::<Value>(schema)
                 .ok()
                 .and_then(|schema| Form::new(target.message_id, &schema))

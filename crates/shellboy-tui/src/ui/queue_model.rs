@@ -56,9 +56,21 @@ pub struct ReplyTarget {
     pub elapsed_ms: u64,
     pub answer_schema: Option<String>,
 }
+pub(super) enum ReplyAction {
+    Reply,
+    Status,
+}
+
 impl ReplyTarget {
     pub fn is_for_human(&self) -> bool {
         matches!(&self.recipient, ReplyRecipient::Name(name) if name == "human")
+    }
+    pub(super) fn action(&self) -> ReplyAction {
+        if self.is_for_human() && self.applied {
+            ReplyAction::Reply
+        } else {
+            ReplyAction::Status
+        }
     }
     pub(super) fn recipient_label(&self, language: UiLanguage) -> String {
         match &self.recipient {
