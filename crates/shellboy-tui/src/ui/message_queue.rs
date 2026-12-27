@@ -3,7 +3,7 @@ use super::*;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 use crate::queue_model::PendingMessage;
-use crate::queue_model::{PendingMessages, ReplyRecipient, ReplyTarget};
+use crate::queue_model::{PendingMessages, ReplyTarget};
 use crate::ui_action::UiAction;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
@@ -63,7 +63,6 @@ impl QueuePopup {
         frame: &mut Frame<'_>,
         area: Rect,
         pending: &PendingMessages,
-        browser: &threads::ThreadBrowser,
         language: UiLanguage,
     ) {
         if !self.visible {
@@ -100,13 +99,12 @@ impl QueuePopup {
                     .awaiting_replies
                     .iter()
                     .map(|item| {
-                        let label = match &item.recipient {
-                            ReplyRecipient::Thread(id) => browser
-                                .known_title(id)
-                                .unwrap_or_else(|| id.chars().take(8).collect()),
-                            ReplyRecipient::Name(_) => item.recipient_label().to_owned(),
-                        };
-                        popup::Item::new(format!("{label}  {}\n{}", item.created_at, item.excerpt))
+                        popup::Item::new(format!(
+                            "{}  {}\n{}",
+                            item.recipient_label(),
+                            item.created_at,
+                            item.excerpt
+                        ))
                     })
                     .collect()
             };
@@ -466,6 +464,7 @@ mod tests {
     }
     #[test]
     fn pending_reply_enter_opens_status_without_answering_another_recipient() {
+        use crate::queue_model::ReplyRecipient;
         for recipient in [
             ReplyRecipient::Thread("helper".into()),
             ReplyRecipient::Name("reviewer".into()),

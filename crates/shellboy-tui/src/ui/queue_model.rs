@@ -60,10 +60,11 @@ impl ReplyTarget {
     pub fn is_for_human(&self) -> bool {
         matches!(&self.recipient, ReplyRecipient::Name(name) if name == "human")
     }
-    pub(super) fn recipient_label(&self) -> &str {
+    pub(super) fn recipient_label(&self) -> String {
         match &self.recipient {
-            ReplyRecipient::Name(name) if name == "human" => "Human decision",
-            ReplyRecipient::Name(label) | ReplyRecipient::Thread(label) => label,
+            ReplyRecipient::Name(name) if name == "human" => "Human decision".into(),
+            ReplyRecipient::Name(name) => name.clone(),
+            ReplyRecipient::Thread(id) => id.chars().take(8).collect(),
         }
     }
     pub fn retained_bytes(&self) -> usize {
