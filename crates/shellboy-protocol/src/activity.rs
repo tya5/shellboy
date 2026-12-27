@@ -58,6 +58,7 @@ pub struct AutomaticRetrySnapshot {
     pub partial_response_discarded: bool,
     #[serde(default = "default_possible_duplicate_charge")]
     pub possible_duplicate_charge: bool,
+    pub reason: Option<String>,
 }
 
 // A saved retry without a charge fact must not promise that sending was safe.

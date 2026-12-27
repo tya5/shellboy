@@ -18,6 +18,7 @@ fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_
             delay_ms: 1501,
             partial_response_discarded: partial,
             possible_duplicate_charge: true,
+            reason: None,
         };
         let before = retry.clone();
         assert!(retry_label(&retry, UiLanguage::En).starts_with("Re-sending may be billed twice"));
@@ -41,6 +42,17 @@ fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_
     assert!(en.starts_with("Request not sent") && en.ends_with("Retry 5/8 in 16s"));
     let ja = retry_label(&unsent, UiLanguage::Ja);
     assert!(ja.starts_with("送信前に失敗") && ja.ends_with("16秒待機"));
+    for reason in ["thinking_binding", "future_reason"] {
+        let mut retry = AutomaticRetrySnapshot {
+            reason: Some(reason.into()),
+            ..unsent.clone()
+        };
+        assert_eq!(retry_label(&retry, UiLanguage::En), "Retry 5/8 in 16s");
+        assert!(retry_label(&retry, UiLanguage::Ja).starts_with("再試行"));
+        retry.possible_duplicate_charge = true;
+        assert!(retry_label(&retry, UiLanguage::En).starts_with("Re-sending may be billed twice"));
+        assert!(retry_label(&retry, UiLanguage::Ja).starts_with("再送は重複課金の可能性"));
+    }
 }
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]

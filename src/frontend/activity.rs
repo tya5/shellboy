@@ -269,6 +269,7 @@ pub(crate) fn prepare_in(
                         delay_ms: retry.delay_ms,
                         partial_response_discarded: retry.partial_response_discarded,
                         possible_duplicate_charge: retry.possible_duplicate_charge,
+                        reason: retry.reason,
                     });
             }
             snapshot.attachment_unavailable = attempt.attachment_unavailable;
