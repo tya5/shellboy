@@ -6,7 +6,7 @@ Shellboy is a terminal agent for everyday work. It uses your shell to read, edit
 
 [![Latest release](https://img.shields.io/github/v/release/tya5/shellboy)](https://github.com/tya5/shellboy/releases/latest) [![License: MIT](https://img.shields.io/github/license/tya5/shellboy)](LICENSE) [![macOS arm64, Linux x64, Windows x64](https://img.shields.io/badge/platforms-macOS%20arm64%20%7C%20Linux%20x64%20%7C%20Windows%20x64-informational)](#download)
 
-![Shellboy runs a failing test, delegates the investigation to a child Thread that owes a reply, then reopens the saved diagnosis after restart.](docs/assets/shellboy-demo.gif)
+![Shellboy investigates a failing checkout test, reopens the conversation with the helper reply still owed, then asks you how to charge shipping and passes the test.](docs/assets/shellboy-demo.gif)
 
 ## Quick start
 
