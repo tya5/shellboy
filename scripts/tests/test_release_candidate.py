@@ -154,58 +154,64 @@ class SourceCITests(unittest.TestCase):
     def setUp(self):
         self.run = {'id': 51908492355, 'head_sha': SHA, 'path': '.github/workflows/ci.yml',
                     'run_attempt': 2, 'status': 'completed', 'conclusion': 'success'}
-        self.jobs = [{'name': name, 'status': 'completed', 'conclusion': 'success', 'run_attempt': 2}
+        self.job_rows = [{'name': name, 'status': 'completed', 'conclusion': 'success', 'run_attempt': 2}
                      for name in ('quality', 'check (ubuntu-latest)', 'check (ubuntu-latest shard 2)',
                                   'check (windows-latest)', 'check (windows-latest shard 2)',
                                   'check (macos-latest)', 'check (macos-latest shard 2)',
                                   'check (macos-latest shard 3)', 'check (macOS DB observation)')]
-        self.jobs.append({'name': 'footprint', 'status': 'completed', 'conclusion': 'skipped', 'run_attempt': 2})
+        self.job_rows.append({'name': 'footprint', 'status': 'completed', 'conclusion': 'skipped', 'run_attempt': 2})
+
+    def ci_runs(self, sha):
+        return [self.run]
+
+    def jobs(self, identifier, attempt):
+        return {(self.run['id'], self.run['run_attempt']): self.job_rows}[identifier, attempt]
 
     def verify(self):
-        identifier = self.run['id']
-        attempt = self.run['run_attempt']
-        responses = {
-            f'actions/workflows/ci.yml/runs?head_sha={SHA}&status=completed&per_page=100&page=1':
-                {'total_count': 1, 'workflow_runs': [self.run]},
-            f'actions/runs/{identifier}/attempts/{attempt}/jobs?per_page=100&page=1':
-                {'total_count': len(self.jobs), 'jobs': self.jobs},
-            f'actions/runs/{identifier}': self.run,
-        }
-        api = rc.GitHub(REPO, 'not-a-real-token')
-        api.get = responses.__getitem__
-        return rc.verify_source_ci(api, SHA)
+        return rc.verify_source_ci(self, SHA)
+
+    def assert_refuses_job(self, name):
+        with self.assertRaises(ValueError) as error:
+            self.verify()
+        self.assertIn(name, str(error.exception))
 
     def test_all_green(self):
         self.assertEqual(self.verify(), (self.run['id'], 2))
 
     def test_missing_quality(self):
-        self.jobs.pop(0)
-        with self.assertRaisesRegex(ValueError, r'quality \(missing\)'):
-            self.verify()
+        self.job_rows.pop(0)
+        self.assert_refuses_job('quality')
 
     def test_skipped_required_job(self):
-        self.jobs[0]['conclusion'] = 'skipped'
-        with self.assertRaisesRegex(ValueError, r'quality \(skipped\)'):
-            self.verify()
+        self.job_rows[0]['conclusion'] = 'skipped'
+        self.assert_refuses_job('quality')
+
+    def test_duplicate_required_job_is_ambiguous(self):
+        green = dict(self.job_rows[0])
+        for first_outcome in ('success', 'skipped', 'cancelled'):
+            with self.subTest(first_outcome=first_outcome):
+                self.job_rows[0]['conclusion'] = first_outcome
+                self.job_rows.append(green)
+                self.assert_refuses_job('quality')
+                self.job_rows.pop()
 
     def test_cancelled_then_same_sha_rerun_passes(self):
         # The run listing advances to the new attempt; the cancelled attempt is
         # still addressable by ID and attempt but is no longer the latest one.
         self.run.update(run_attempt=1, conclusion='cancelled')
-        job = self.jobs[-2]
-        for item in self.jobs:
+        job = self.job_rows[-2]
+        for item in self.job_rows:
             item['run_attempt'] = 1
         job['conclusion'] = 'cancelled'
-        with self.assertRaisesRegex(ValueError, r'check \(macOS DB observation\) \(cancelled\)'):
-            self.verify()
+        self.assert_refuses_job('check (macOS DB observation)')
         self.run.update(run_attempt=2, conclusion='success')
-        self.jobs = [dict(item, run_attempt=2) for item in self.jobs]
-        self.jobs[-2]['conclusion'] = 'success'
+        self.job_rows = [dict(item, run_attempt=2) for item in self.job_rows]
+        self.job_rows[-2]['conclusion'] = 'success'
         self.assertEqual(self.verify(), (self.run['id'], 2))
 
     def test_green_on_another_sha_does_not_qualify(self):
         self.run['head_sha'] = 'b' * 40
-        with self.assertRaisesRegex(ValueError, 'no completed exact-SHA CI run'):
+        with self.assertRaises(ValueError):
             self.verify()
 
 

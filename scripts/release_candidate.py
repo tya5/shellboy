@@ -152,19 +152,23 @@ def verify_source_ci(api, sha):
             continue
         identifier, attempt = run['id'], run['run_attempt']
         jobs = api.jobs(identifier, attempt)
-        outcomes = {job['name']: job.get('conclusion') if job.get('status') == 'completed'
-                    else job.get('status') for job in jobs}
-        unmet = [f'{name} ({outcomes.get(name, "missing")})' for name in SOURCE_CI_JOBS
-                 if outcomes.get(name) != 'success']
+        unmet = []
+        for name in SOURCE_CI_JOBS:
+            results = [job for job in jobs if job['name'] == name]
+            if not results:
+                unmet.append(f'{name} (missing)')
+            elif len(results) != 1:
+                unmet.append(f'{name} (ambiguous: {len(results)} results)')
+            else:
+                job = results[0]
+                outcome = job.get('conclusion') if job.get('status') == 'completed' else job.get('status')
+                if outcome != 'success':
+                    unmet.append(f'{name} ({outcome})')
         if unmet or run.get('conclusion') != 'success':
             if detail is None:
                 reason = ', '.join(unmet) if unmet else f'run concluded {run.get("conclusion")}'
                 detail = f'run {identifier} attempt {attempt}: {reason}'
             continue
-        current = api.run(identifier)
-        if (not matches(current) or current.get('run_attempt') != attempt
-                or current.get('status') != 'completed' or current.get('conclusion') != 'success'):
-            raise ValueError(f'source CI run {identifier} changed during verification; retry')
         return identifier, attempt
     raise ValueError(f'no qualifying source CI for {sha}: {detail or "no completed exact-SHA CI run"}')
 

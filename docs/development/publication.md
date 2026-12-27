@@ -76,8 +76,8 @@ Before publishing, both fresh builds and reused archives pass the same
 [exact-SHA source gate](../../scripts/release_candidate.py). Its required job
 list is the source of truth: `quality`, the seven OS shards, and the macOS DB
 observation job must all succeed in the qualifying CI run attempt. The release
-records the run and attempt on both routes. A missing, skipped, or cancelled
-job does not pass; the gate names jobs that did not qualify. A successful
+records the run and attempt on both routes. A missing, duplicate, skipped, or
+cancelled job does not pass; the gate names jobs that did not qualify. A successful
 same-SHA rerun can qualify, but keep its evidence separate from the original
 failure. An older SHA, a platform-only check, and a successful archive build
 do not substitute for this gate. Release tags and publication still require
