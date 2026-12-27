@@ -3869,7 +3869,7 @@ fn recovery_reason_survives_transient_results_and_retry_targets_the_current_run(
             recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
                 shellboy::shared::content_filter::ContentFilterFacts,
             > {
-                stage: "モデル要求".into(),
+                stage: shellboy_tui::activity_model::RecoveryStage::ModelRequest,
                 message: "fixture failure".into(),
                 pending_messages: 1,
                 saved_tool_results: 2,
@@ -3944,7 +3944,7 @@ fn stopped_recovery_keeps_the_original_reason_and_requires_a_new_explicit_choice
             recovery: Some(shellboy_tui::activity_model::RecoverySnapshot::<
                 shellboy::shared::content_filter::ContentFilterFacts,
             > {
-                stage: "処理（段階の記録なし）".into(),
+                stage: shellboy_tui::activity_model::RecoveryStage::Unrecorded,
                 message: "original failure".into(),
                 stop_reason: Some("explicit_stop".into()),
                 ..Default::default()

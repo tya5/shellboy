@@ -621,7 +621,7 @@ fn activity_fixture(
     }
     if quota {
         snapshot.recovery = Some(crate::activity_model::RecoverySnapshot::<FilterFacts> {
-            stage: "request".into(),
+            stage: crate::activity_model::RecoveryStage::ModelRequest,
             message: "Synthetic limit".into(),
             usage_limit: Some(shellboy_protocol::usage_limit::UsageLimit {
                 kind: shellboy_protocol::usage_limit::LimitKind::UsageLimitReached,
