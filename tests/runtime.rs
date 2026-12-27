@@ -2898,7 +2898,7 @@ async fn assert_background_notice(has_remaining_call: bool) {
                 ref state,
                 ..
             } if thread_id == &accepted.thread_id
-                && state == shellboy_protocol::activity::ActivityPhase::Stopped =>
+                && *state == shellboy_protocol::activity::ActivityPhase::Stopped =>
             {
                 Some(update)
             }
