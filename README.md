@@ -38,14 +38,14 @@ To read the script first or install by hand, see [Download](#download). The inst
 | "The checkout test fails. Find out why and fix it." | Runs the test, looks for the cause, edits, runs it again |
 | "Run the full build in the background and tell me how it ended." | Keeps the build running and its output saved |
 | "Turn `notes.txt` into a checklist by owner." | Writes the task list from your meeting notes |
-| "Every weekday at 8:30, run the report and message me only if it fails." | Schedules your report command to send a message only on failure |
+| "Every weekday at 8:30, run the report and tell this Thread if it fails." | Schedules your report command with a failure branch that messages the owning Thread |
 | "Watch this log and wake up when an error appears." | Registers a watcher command that messages the Thread on a match |
 
 <a name="ask-and-reply"></a>
 
 ## Every Ask is owed an answer
 
-An **Ask** is more than a message. Shellboy saves the question, who owes the answer, and how it ended.
+Only an **Ask** opens a reply duty; an ordinary message does not. Shellboy saves the question, who owes the reply, and how it ended. An open Ask can still be owed when you reopen Shellboy; that does not resume a stopped Run.
 
 - **Agents and people, one record.** An agent can ask another agent or you. You can ask an agent. Who owes what is kept the same way.
 - **Forgetting is noticed.** A Thread about to finish normally with an unanswered Ask is reminded once. If it still does not answer, the Ask is marked ignored and the asking Thread is told.
