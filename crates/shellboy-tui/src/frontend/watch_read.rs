@@ -74,7 +74,7 @@ pub(super) fn prepare_native<H: Host>(
                         )
                     },
                 ),
-                state: s.state.clone(),
+                state: s.state.clone().into(),
                 elapsed_base: crate::live_work_model::age(s.started_at.as_deref(), now),
                 started_at: s.started_at.clone(),
                 output_age_base: crate::live_work_model::age(s.last_output_at.as_deref(), now),

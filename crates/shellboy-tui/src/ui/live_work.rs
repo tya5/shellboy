@@ -12,38 +12,11 @@ use crate::ui_action::UiAction;
 use crate::ui_update::UiUpdate;
 use shellboy_protocol::startup::UiLanguage;
 
-fn phase_label(state: &str, language: UiLanguage) -> Option<&'static str> {
-    use shellboy_protocol::activity::ActivityPhase::*;
-    [
-        Idle,
-        Sending,
-        Reflecting,
-        Preparing,
-        AwaitingModel,
-        Retrying,
-        Receiving,
-        Tools,
-        Running,
-        Waiting,
-        Background,
-        Continuing,
-        Stopping,
-        Recovery,
-        Failed,
-        Stopped,
-        Completed,
-    ]
-    .into_iter()
-    .find(|phase| {
-        crate::animation::phase_column_label(*phase, UiLanguage::Ja) == state
-            || crate::animation::phase_column_label(*phase, UiLanguage::En) == state
-    })
-    .map(|phase| crate::watch::phase_label(phase, language, false))
-}
+use crate::live_work_model::LiveWorkState;
 
 #[derive(Clone, Copy)]
 enum WorkMessage<'a> {
-    State(&'a str),
+    State(&'a LiveWorkState),
     Heading { empty: bool, folded: bool },
     Counts { shells: u64, waits: Option<u64> },
     More(u64),
@@ -63,24 +36,15 @@ impl<'a> WorkMessage<'a> {
     fn render(self, language: UiLanguage) -> String {
         use UiLanguage::{En, Ja};
         let rendered: String = match (language, self) {
-            (En, Self::State(state)) => phase_label(state, language)
-                .unwrap_or(match state {
-                    "starting" => "Starting",
-                    "running" | "live" => "Running",
-                    "stopping" => "Stopping",
-                    "waiting" => "Waiting",
-                    other => other,
-                })
-                .into(),
-            (Ja, Self::State(state)) => phase_label(state, language)
-                .unwrap_or(match state {
-                    "starting" => "起動中",
-                    "running" | "live" => "実行中",
-                    "stopping" => "停止中",
-                    "waiting" => "待機中",
-                    other => other,
-                })
-                .into(),
+            (En, Self::State(LiveWorkState::Starting)) => "Starting".into(),
+            (Ja, Self::State(LiveWorkState::Starting)) => "起動中".into(),
+            (En, Self::State(LiveWorkState::Running)) => "Running".into(),
+            (Ja, Self::State(LiveWorkState::Running)) => "実行中".into(),
+            (En, Self::State(LiveWorkState::Stopping)) => "Stopping".into(),
+            (Ja, Self::State(LiveWorkState::Stopping)) => "停止中".into(),
+            (En, Self::State(LiveWorkState::Waiting)) => "Waiting".into(),
+            (Ja, Self::State(LiveWorkState::Waiting)) => "待機中".into(),
+            (_, Self::State(LiveWorkState::Other(text))) => text.clone(),
             (lang, Self::Heading { empty: true, .. }) => {
                 let heading = Self::Heading {
                     empty: false,
@@ -285,7 +249,9 @@ impl LiveWorkView {
                 row.label = bounded(&row.label, 512);
                 row.description =
                     shellboy_protocol::tool_description::label(row.description.as_deref());
-                row.state = bounded(&row.state, 64);
+                if let LiveWorkState::Other(text) = &mut row.state {
+                    *text = bounded(text, 64);
+                }
             }
         }
         let changed = self.snapshot != snapshot;
@@ -815,7 +781,7 @@ pub(super) fn draw(
                 metadata: &metadata,
                 overflow: &overflow,
                 selected,
-                metadata_style: if row.state == "stopping" && !palette.plain() {
+                metadata_style: if row.state == LiveWorkState::Stopping && !palette.plain() {
                     Style::default().fg(theme::ATTENTION)
                 } else {
                     Style::default()
@@ -1082,7 +1048,7 @@ mod tests {
                         turn_id: Some("answered-turn".into()),
                     },
                     label: "printf synthetic-output".into(),
-                    state: "running".into(),
+                    state: LiveWorkState::Running,
                     started_at: Some("2026-10-31T00:00:00Z".into()),
                     elapsed_base: Some(Duration::from_secs(900)),
                     last_output_at: None,
@@ -1096,7 +1062,7 @@ mod tests {
                         execution_id: "child-thread".into(),
                     },
                     label: "child task".into(),
-                    state: "live".into(),
+                    state: LiveWorkState::Running,
                     started_at: None,
                     elapsed_base: None,
                     last_output_at: None,
@@ -1110,7 +1076,7 @@ mod tests {
                         execution_id: "execution".into(),
                     },
                     label: "saved wait".into(),
-                    state: "waiting".into(),
+                    state: LiveWorkState::Waiting,
                     started_at: None,
                     elapsed_base: None,
                     last_output_at: None,
@@ -2366,7 +2332,11 @@ mod language_tests {
                 target,
                 label: format!("Synthetic work {index}"),
                 description: None,
-                state: if index == 2 { "waiting" } else { "running" }.into(),
+                state: if index == 2 {
+                    LiveWorkState::Waiting
+                } else {
+                    LiveWorkState::Running
+                },
                 started_at: None,
                 elapsed_base: None,
                 last_output_at: None,
@@ -2421,74 +2391,19 @@ mod language_tests {
         super::super::i18n::verify_screen(empty, empty_expected);
     }
     #[test]
-    fn observed_wait_phase_projection_preserves_source_states() {
-        use shellboy_protocol::activity::ActivityPhase::*;
-        let expected = [
-            (Idle, "Idle"),
-            (Sending, "Sending"),
-            (Reflecting, "Loading saved input"),
-            (Preparing, "Preparing"),
-            (AwaitingModel, "Awaiting model"),
-            (Retrying, "Retrying"),
-            (Receiving, "Receiving"),
-            (Tools, "Running tools"),
-            (Running, "Running"),
-            (Waiting, "Waiting"),
-            (Background, "Background work"),
-            (Continuing, "Continuing"),
-            (Stopping, "Stopping"),
-            (Recovery, "Recovery needed"),
-            (Failed, "Failed"),
-            (Stopped, "Stopped"),
-            (Completed, "Completed"),
-        ];
-        let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::new());
-        populate(&mut ui);
-        let mut row = ui.view().live_work.snapshot.as_ref().unwrap().rows[1].clone();
-        assert_eq!(ui.view().live_work.language, UiLanguage::En);
-        for (phase, english) in expected {
-            row.state = crate::animation::phase_column_label(phase, UiLanguage::Ja).into();
-            let source = row.state.clone();
-            for observed in [Some(1), Some(2), None] {
-                crate::ui::text_width::set_terminal_width(observed);
-                assert_eq!(WorkMessage::state(&row).render(UiLanguage::En), english);
-                assert_eq!(WorkMessage::state(&row).render(UiLanguage::Ja), source);
-                assert_eq!(row.state.as_bytes(), source.as_bytes());
-            }
-            row.state = crate::animation::phase_column_label(phase, UiLanguage::En).into();
-            assert_eq!(WorkMessage::state(&row).render(UiLanguage::En), english);
-            assert_eq!(
-                WorkMessage::state(&row).render(UiLanguage::Ja),
-                crate::animation::phase_column_label(phase, UiLanguage::Ja)
-            );
-        }
-        crate::ui::text_width::clear_terminal_width();
-    }
-    #[test]
     fn state_projection_preserves_unknown_and_non_child_source_bytes() {
         let mut ui = UiState::<TestHost>::new(&Facts::default(), PathBuf::new());
         populate(&mut ui);
         for mut row in ui.view().live_work.snapshot.as_ref().unwrap().rows.clone() {
             for source in ["external | 値（raw） -> …", "stopping-now"] {
-                row.state = source.into();
+                row.state = LiveWorkState::Other(source.into());
                 for observed in [Some(1), Some(2), None] {
                     crate::ui::text_width::set_terminal_width(observed);
                     for language in [UiLanguage::En, UiLanguage::Ja] {
                         assert_eq!(WorkMessage::state(&row).render(language), source);
-                        assert_eq!(row.state.as_bytes(), source.as_bytes());
                     }
                 }
             }
-            row.state = crate::animation::phase_column_label(
-                shellboy_protocol::activity::ActivityPhase::Recovery,
-                UiLanguage::Ja,
-            )
-            .into();
-            assert_eq!(
-                WorkMessage::state(&row).render(UiLanguage::En),
-                "Recovery needed"
-            );
-            assert_eq!(WorkMessage::state(&row).render(UiLanguage::Ja), row.state);
         }
         crate::ui::text_width::clear_terminal_width();
     }
@@ -2510,11 +2425,7 @@ mod language_tests {
                         operation_id: format!("child-run-{index}"),
                         execution_id: format!("child-thread-{index}"),
                     };
-                    row.state = crate::animation::phase_column_label(
-                        shellboy_protocol::activity::ActivityPhase::Recovery,
-                        UiLanguage::Ja,
-                    )
-                    .into();
+                    row.state = LiveWorkState::Waiting;
                     row
                 })
                 .collect();
@@ -2525,8 +2436,8 @@ mod language_tests {
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
-                UiLanguage::En => &["Owned work", "Recovery needed"],
-                UiLanguage::Ja => &["抱えている作業", "復旧待ち"],
+                UiLanguage::En => &["Owned work", "Waiting"],
+                UiLanguage::Ja => &["抱えている作業", "待機中"],
             }
         }
         super::super::i18n::verify_screen(children::<1>, expected);
@@ -2568,7 +2479,8 @@ mod language_tests {
                         .ends_with(glyphs::ellipsis())
                 );
                 assert_eq!(
-                    WorkMessage::State("external | value").render(language),
+                    WorkMessage::State(&LiveWorkState::Other("external | value".into()))
+                        .render(language),
                     "external | value"
                 );
             }

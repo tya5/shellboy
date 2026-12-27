@@ -4,7 +4,7 @@ use crate::protocol::{ApiError, ThreadActivityErrorKind};
 use crate::shared::content_filter::ContentFilterFacts;
 use shellboy_protocol::activity::AutomaticRetrySnapshot;
 use shellboy_protocol::thread_reply::ThreadActivity;
-use shellboy_tui::activity_model::{RecoveryStage, RecoveryStageDetails};
+use shellboy_tui::activity_model::{RecoveryAuth, RecoveryStage, RecoveryStageDetails};
 use shellboy_tui::ui_update::UiUpdate;
 
 #[derive(Clone, Debug)]
@@ -144,16 +144,10 @@ pub(crate) fn prepare_in(
             let mut message = error
                 .as_ref()
                 .map(crate::config_setup::tui_error)
-                .unwrap_or_else(|| {
-                    shellboy_tui::activity_model::saved_recovery_reason_unavailable(
-                        crate::shared::startup::UiLanguage::Ja,
-                    )
-                    .into()
-                });
+                .unwrap_or_default();
             let mut guidance = Vec::new();
             let mut stage = RecoveryStage::Unrecorded;
             let mut stage_details = None;
-            let mut stage_detail_values = None;
             // The owner matched this reason to the attempt's own model error.
             if let Some(attempt) = &attempt
                 && let (Some(kind), Some(projected)) = (attempt.error_kind, &attempt.error_message)
@@ -167,18 +161,11 @@ pub(crate) fn prepare_in(
             if let Some(details) = error.as_ref().and_then(|e| e.details.as_ref()) {
                 let facts = &details["recovery"];
                 if facts.is_object() {
-                    let values = (
-                        details["automatic_retries"].clone(),
-                        details["retry_limit"].clone(),
-                        facts["protected_request"]["bytes"].clone(),
-                        facts["protected_latest_tool"]["bytes"].clone(),
-                    );
-                    stage_detail_values = Some(values.clone());
                     stage_details = Some(RecoveryStageDetails {
-                        retries: values.0,
-                        retry_limit: values.1,
-                        request_bytes: values.2,
-                        tool_bytes: values.3,
+                        retries: details["automatic_retries"].as_u64(),
+                        retry_limit: details["retry_limit"].as_u64(),
+                        request_bytes: facts["protected_request"]["bytes"].as_u64(),
+                        tool_bytes: facts["protected_latest_tool"]["bytes"].as_u64(),
                     });
                     if let Some(actions) = facts["actions"].as_array() {
                         guidance.push(
@@ -196,15 +183,16 @@ pub(crate) fn prepare_in(
                 .and_then(|e| e.details.as_ref())
                 .and_then(|d| d.get("content_filter"))
                 .and_then(|v| serde_json::from_value(v.clone()).ok());
+            let mut auth = None;
             if let Some(error) = &error {
                 if error.code == crate::protocol::ErrorCode::ModelAuth {
-                    let connection = error
-                        .details
-                        .as_ref()
-                        .and_then(|details| details["connection"].as_str());
-                    guidance.push(shellboy_tui::activity_model::check_connection_hint(
-                        connection, language,
-                    ));
+                    auth = Some(RecoveryAuth {
+                        connection: error
+                            .details
+                            .as_ref()
+                            .and_then(|details| details["connection"].as_str())
+                            .map(str::to_owned),
+                    });
                 } else if let Some(hint) = &error.hint {
                     guidance.push(hint.clone());
                 }
@@ -226,31 +214,12 @@ pub(crate) fn prepare_in(
                     .and_then(|d| d.get("usage_limit"))
                     .and_then(|v| serde_json::from_value(v.clone()).ok()),
                 content_filter,
-                stage: if let Some((retries, retry_limit, request_bytes, tool_bytes)) =
-                    stage_detail_values
-                {
-                    let separator = shellboy_tui::text_width::glyphs::separator();
-                    format!(
-                        "{}{separator}retry {retries}/{retry_limit}{separator}request {request_bytes}B{separator}tool {tool_bytes}B",
-                        stage.localized(crate::shared::startup::UiLanguage::Ja)
-                    )
-                } else {
-                    stage
-                        .localized(crate::shared::startup::UiLanguage::Ja)
-                        .into()
-                },
-                stage_kind: Some(stage),
+                stage,
                 stage_details,
-                message: if message_is_fallback {
-                    shellboy_tui::activity_model::saved_recovery_reason_unavailable(
-                        crate::shared::startup::UiLanguage::Ja,
-                    )
-                    .into()
-                } else {
-                    message
-                },
+                message,
                 message_is_fallback,
                 guidance,
+                auth,
                 pending_messages: counts.receipts,
                 saved_tool_results: counts.results,
                 live_shells: counts.active_shells,
@@ -468,7 +437,7 @@ mod tests {
         );
         let recovery = projection.snapshot.recovery.unwrap();
         assert_eq!(recovery.message, "saved reason");
-        assert_eq!(recovery.stage_kind, Some(RecoveryStage::ModelRequest));
+        assert_eq!(recovery.stage, RecoveryStage::ModelRequest);
         assert_eq!(recovery.live_shells, 0);
         assert!(
             projection.poll_running,

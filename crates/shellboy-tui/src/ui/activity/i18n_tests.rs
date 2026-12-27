@@ -177,15 +177,12 @@ fn observed_age_and_unknown_saved_age_remain_distinct_in_both_languages() {
 #[test]
 fn recovery_diagnostics_have_complete_localized_text_and_keep_raw_messages() {
     let stage = crate::activity_model::RecoverySnapshot::<()> {
-        stage: RecoveryStage::ModelContextLimit
-            .localized(UiLanguage::Ja)
-            .to_owned(),
-        stage_kind: Some(RecoveryStage::ModelContextLimit),
+        stage: RecoveryStage::ModelContextLimit,
         stage_details: Some(RecoveryStageDetails {
-            retries: serde_json::json!(2),
-            retry_limit: serde_json::json!(3),
-            request_bytes: serde_json::json!(400),
-            tool_bytes: serde_json::json!(75),
+            retries: Some(2),
+            retry_limit: Some(3),
+            request_bytes: Some(400),
+            tool_bytes: Some(75),
         }),
         message: saved_recovery_reason_unavailable(UiLanguage::Ja).into(),
         message_is_fallback: true,
@@ -209,7 +206,7 @@ fn recovery_diagnostics_have_complete_localized_text_and_keep_raw_messages() {
     assert_eq!(
         stage.stage_localized(UiLanguage::Ja),
         format!(
-            "モデル要求（入力容量超過）{separator}retry 2/3{separator}request 400B{separator}tool 75B"
+            "モデル要求（入力容量超過）{separator}再試行 2/3{separator}要求 400B{separator}ツール 75B"
         )
     );
 

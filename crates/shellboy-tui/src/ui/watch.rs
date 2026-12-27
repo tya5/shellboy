@@ -413,7 +413,9 @@ impl WatchDetail {
             work.rows.truncate(3);
             for row in &mut work.rows {
                 row.label = safe(&row.label, 512);
-                row.state = safe(&row.state, 64);
+                if let crate::live_work_model::LiveWorkState::Other(text) = &mut row.state {
+                    *text = safe(text, 64);
+                }
             }
         }
         self.project(language)
@@ -1360,7 +1362,7 @@ mod tests {
                     turn_id: Some("turn".into()),
                 },
                 label: "printf \u{1b}[32mwork".into(),
-                state: "running".into(),
+                state: crate::live_work_model::LiveWorkState::Running,
                 started_at: None,
                 elapsed_base: None,
                 last_output_at: Some("saved".into()),

@@ -99,10 +99,8 @@ impl RecoveryStage {
     }
 }
 
-fn diagnostic_value(value: &serde_json::Value) -> String {
-    value
-        .as_u64()
-        .map_or_else(|| "?".into(), |number| number.to_string())
+fn diagnostic_value(value: Option<u64>) -> String {
+    value.map_or_else(|| "?".into(), |number| number.to_string())
 }
 
 pub fn saved_recovery_reason_unavailable(language: UiLanguage) -> &'static str {
@@ -115,10 +113,15 @@ pub fn saved_recovery_reason_unavailable(language: UiLanguage) -> &'static str {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecoveryStageDetails {
-    pub retries: serde_json::Value,
-    pub retry_limit: serde_json::Value,
-    pub request_bytes: serde_json::Value,
-    pub tool_bytes: serde_json::Value,
+    pub retries: Option<u64>,
+    pub retry_limit: Option<u64>,
+    pub request_bytes: Option<u64>,
+    pub tool_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryAuth {
+    pub connection: Option<String>,
 }
 
 /// Existing saved facts for human recovery; never a new lifecycle state.
@@ -127,12 +130,12 @@ pub struct RecoverySnapshot<F> {
     pub resolved: bool,
     pub usage_limit: Option<shellboy_protocol::usage_limit::UsageLimit>,
     pub content_filter: Option<F>,
-    pub stage: String,
-    pub stage_kind: Option<RecoveryStage>,
+    pub stage: RecoveryStage,
     pub stage_details: Option<RecoveryStageDetails>,
     pub message: String,
     pub message_is_fallback: bool,
     pub guidance: Vec<String>,
+    pub auth: Option<RecoveryAuth>,
     pub pending_messages: u64,
     pub saved_tool_results: u64,
     pub live_shells: u64,
@@ -142,29 +145,26 @@ pub struct RecoverySnapshot<F> {
 }
 impl<F> RecoverySnapshot<F> {
     pub fn stage_localized(&self, language: UiLanguage) -> String {
-        let stage = self
-            .stage_kind
-            .map(|kind| kind.localized(language))
-            .unwrap_or(&self.stage);
+        let stage = self.stage.localized(language);
         let Some(details) = &self.stage_details else {
             return stage.to_owned();
         };
         match language {
             UiLanguage::En => format!(
                 "{stage} | Retry {}/{}; request: {} B; tool: {} B",
-                diagnostic_value(&details.retries),
-                diagnostic_value(&details.retry_limit),
-                diagnostic_value(&details.request_bytes),
-                diagnostic_value(&details.tool_bytes)
+                diagnostic_value(details.retries),
+                diagnostic_value(details.retry_limit),
+                diagnostic_value(details.request_bytes),
+                diagnostic_value(details.tool_bytes)
             ),
             UiLanguage::Ja => {
                 let separator = crate::text_width::glyphs::separator();
                 format!(
-                    "{stage}{separator}retry {}/{}{separator}request {}B{separator}tool {}B",
-                    diagnostic_value(&details.retries),
-                    diagnostic_value(&details.retry_limit),
-                    diagnostic_value(&details.request_bytes),
-                    diagnostic_value(&details.tool_bytes)
+                    "{stage}{separator}再試行 {}/{}{separator}要求 {}B{separator}ツール {}B",
+                    diagnostic_value(details.retries),
+                    diagnostic_value(details.retry_limit),
+                    diagnostic_value(details.request_bytes),
+                    diagnostic_value(details.tool_bytes)
                 )
             }
         }
@@ -222,20 +222,11 @@ impl<F> RecoverySnapshot<F> {
     }
 }
 pub fn check_connection_hint(connection: Option<&str>, language: UiLanguage) -> String {
-    let argument = connection
-        .filter(|name| {
-            !name.starts_with('-')
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-        })
-        .unwrap_or("NAME");
-    let command = format!("shellboy connection test --connection {argument}");
-    match (language, connection.filter(|_| argument == "NAME")) {
-        (UiLanguage::En, Some(name)) => format!("Check connection {name:?} with {command}"),
-        (UiLanguage::Ja, Some(name)) => format!("接続 {name:?} を {command} で確認してください"),
-        (UiLanguage::En, None) => format!("Check the selected connection with {command}"),
-        (UiLanguage::Ja, None) => format!("選択した接続を {command} で確認してください"),
+    match (language, connection) {
+        (UiLanguage::En, Some(name)) => format!("With shellboy connection test, pass this --connection value: {name:?}"),
+        (UiLanguage::Ja, Some(name)) => format!("shellboy connection test の --connection に接続名 {name:?} を指定してください"),
+        (UiLanguage::En, None) => "Check the selected connection with shellboy connection test; specify its name with --connection.".into(),
+        (UiLanguage::Ja, None) => "shellboy connection test の --connection に選択した接続名を指定してください".into(),
     }
 }
 

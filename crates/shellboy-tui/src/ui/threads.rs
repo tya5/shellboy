@@ -6880,7 +6880,7 @@ mod watch_integration_tests {
                                 turn_id: facts.turn_id.clone(),
                             },
                             label: format!("printf {}", "LONG_COMMAND_".repeat(80)),
-                            state: "running".into(),
+                            state: crate::live_work_model::LiveWorkState::Running,
                             started_at: None,
                             elapsed_base: Some(Duration::from_secs(123)),
                             last_output_at: None,

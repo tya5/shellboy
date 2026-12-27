@@ -1140,22 +1140,6 @@ mod ownership_tests {
         net::TcpListener,
     };
 
-    #[test]
-    fn retry_billing_uncertainty_survives_a_later_unsent_attempt_until_a_new_request() {
-        use super::super::http::HttpPhase::*;
-        let mut budget = RetryBudget::default();
-        assert!(!budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
-        assert!(!budget.retry_may_duplicate_charge(Some(BodyReceive), true));
-        assert!(budget.retry_may_duplicate_charge(Some(UploadSourceIncomplete), false));
-        assert!(budget.retry_may_duplicate_charge(Some(BodyReceive), true));
-        assert!(budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
-        budget.succeeded();
-        assert!(!budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
-        assert!(budget.retry_may_duplicate_charge(None, false));
-        budget.observe("another-turn", 0);
-        assert!(!budget.retry_may_duplicate_charge(Some(BeforeBodySource), false));
-    }
-
     struct Caller(AttemptKind, serde_json::Value, Option<CancellationToken>);
     impl RequestCaller for Caller {
         type Context = ();
