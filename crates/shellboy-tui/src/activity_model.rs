@@ -221,7 +221,34 @@ impl<F> RecoverySnapshot<F> {
         ))
     }
 }
+fn connection_test_command(name: &str) -> Option<String> {
+    // A control character is not safe to show as a pasteable terminal command.
+    if name.chars().any(char::is_control) {
+        return None;
+    }
+    #[cfg(not(windows))]
+    let argument = name.replace('\'', "'\\''");
+    #[cfg(windows)]
+    let argument = {
+        // Legacy PowerShell can change double quotes passed to a native executable.
+        if name.contains(['"', '‘', '’', '“', '”']) {
+            return None;
+        }
+        name.replace('\'', "''")
+    };
+    // The attached value also accepts a connection name beginning with a dash.
+    Some(format!(
+        "shellboy connection test --connection='{argument}'"
+    ))
+}
+
 pub fn check_connection_hint(connection: Option<&str>, language: UiLanguage) -> String {
+    if let Some(command) = connection.and_then(connection_test_command) {
+        return match language {
+            UiLanguage::En => format!("Check the selected connection: {command}"),
+            UiLanguage::Ja => format!("選択した接続を確認: {command}"),
+        };
+    }
     match (language, connection) {
         (UiLanguage::En, Some(name)) => format!("With shellboy connection test, pass this --connection value: {name:?}"),
         (UiLanguage::Ja, Some(name)) => format!("shellboy connection test の --connection に接続名 {name:?} を指定してください"),

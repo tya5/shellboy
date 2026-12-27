@@ -301,7 +301,7 @@ fn recovery_detail_localizes_only_generated_facts() {
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[test]
-fn recovery_shows_the_saved_connection_name_as_an_argument_value() {
+fn recovery_shows_a_pasteable_command_for_the_saved_connection() {
     use crate::activity_model::{ActivitySnapshot, RecoveryAuth, RecoverySnapshot};
     for name in ["Local Proxy", "接続", "-proxy"] {
         let snapshot = ActivitySnapshot::<FilterFacts> {
@@ -316,12 +316,10 @@ fn recovery_shows_the_saved_connection_name_as_an_argument_value() {
         };
         for language in [UiLanguage::En, UiLanguage::Ja] {
             let shown = plain(&test_recovery_lines(&snapshot, language, 120, 24));
-            assert!(shown.contains("shellboy connection test"), "{shown}");
             assert!(
-                shown.contains("--connection") && shown.contains(&format!("{name:?}")),
+                shown.contains(&format!("shellboy connection test --connection='{name}'")),
                 "{shown}"
             );
-            assert!(!shown.contains("--connection NAME"), "{shown}");
         }
     }
 }
