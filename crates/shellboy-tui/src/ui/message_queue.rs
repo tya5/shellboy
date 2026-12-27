@@ -100,7 +100,7 @@ impl QueuePopup {
                     .awaiting_replies
                     .iter()
                     .map(|item| {
-                        let label = item.recipient_label();
+                        let label = item.recipient_label(language);
                         let time = super::presentation::message_clock(&item.created_at, offset)
                             .map_or_else(String::new, |time| format!("  {time}"));
                         popup::Item::new(format!("{label}{time}\n{}", item.excerpt))

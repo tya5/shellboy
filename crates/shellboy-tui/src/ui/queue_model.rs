@@ -60,9 +60,11 @@ impl ReplyTarget {
     pub fn is_for_human(&self) -> bool {
         matches!(&self.recipient, ReplyRecipient::Name(name) if name == "human")
     }
-    pub(super) fn recipient_label(&self) -> String {
+    pub(super) fn recipient_label(&self, language: UiLanguage) -> String {
         match &self.recipient {
-            ReplyRecipient::Name(name) if name == "human" => "Human decision".into(),
+            ReplyRecipient::Name(name) if name == "human" => {
+                i18n::local!(language, "人の判断", "Human decision").into()
+            }
             ReplyRecipient::Name(name) => name.clone(),
             ReplyRecipient::Thread(id) => id.chars().take(8).collect(),
         }
@@ -79,7 +81,7 @@ impl ReplyTarget {
 
     pub fn caption(&self, language: UiLanguage) -> String {
         let text = shellboy_protocol::plain_text::sanitize_plain(
-            &format!("{}: {}", self.recipient_label(), self.excerpt),
+            &format!("{}: {}", self.recipient_label(language), self.excerpt),
             0,
         )
         .0
