@@ -21,6 +21,9 @@ TARGETS = {
     'Linux': ('x86_64-unknown-linux-gnu', 'tar.gz', 'shellboy'),
     'Windows': ('x86_64-pc-windows-msvc', 'zip', 'shellboy.exe'),
 }
+# What both installers tell a person after installing. The unit tests check the sources too,
+# so a rewording is caught when it lands and not first by a release candidate.
+GUIDANCE = ('PATH', 'stop the running owner and back up its data directory', 'Start Shellboy again')
 
 
 def verify_assets(assets, tag):
@@ -107,7 +110,9 @@ cp "$CANDIDATE_ASSETS/${url##*/}" "$out"
         backups = list(dest.glob(executable + '.backup-*'))
         assert len(backups) == 1 and backups[0].read_bytes() == original
         assert binary.read_bytes() == original
-        assert 'restart' in first.stdout and 'PATH' in first.stdout and 'back up' in first.stdout
+        missing = [text for text in GUIDANCE if text not in first.stdout]
+        if missing:
+            raise AssertionError(f'installer output lacks {missing}: {first.stdout}')
         # A damaged mirror must not replace an installed binary or create a fresh destination.
         bad = root / 'bad mirror'
         bad.mkdir()
