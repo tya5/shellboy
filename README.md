@@ -54,10 +54,6 @@ An **Ask** is more than a message. Shellboy saves the question, who owes the ans
 
 There is no deadline, and an answer is not guaranteed. Until one comes you can see who owes it; afterwards, whether it was answered or how it closed. [How asks work](docs/guides/user-guide.md#ask-and-reply)
 
-Agent Guide: [Reply to a request](docs/guides/agent-guide.md#reply-to-a-request),
-[Ask the human for a decision](docs/guides/agent-guide.md#ask-the-human-for-a-decision),
-and [Ask another Thread for work](docs/guides/agent-guide.md#ask-another-thread-for-work).
-
 <a name="what-makes-it-different"></a>
 
 ## Also worth knowing
@@ -65,7 +61,7 @@ and [Ask another Thread for work](docs/guides/agent-guide.md#ask-another-thread-
 - **It works while you are away.** Close the terminal and the work goes on, as long as your machine and Shellboy's background process keep running. [Schedules](docs/guides/user-guide.md#schedule-a-command) and [services](docs/guides/user-guide.md#keep-a-command-running) run your commands without calling a model.
 - **Bring the agent you already use.** Claude Code, or any terminal agent with shell access, can [ask a Shellboy Thread by ID and reply from its assigned inbox](docs/guides/external-agent.md).
 - **Go back and check.** Conversations stay in local SQLite. Read retained command output instead of running it again, search indexed history, or [branch from an earlier point](docs/guides/history-and-search.md#forks-and-request-editing).
-- **Your models, one executable.** Pick a [connection](docs/guides/configuration.md#conversation-api-dialect) with a compatible Responses, Chat Completions or Anthropic Messages endpoint. No language runtime or database server to install. In our Linux test with a fake model, one Shellboy process ran 20 conversations at once using about 82 MB of process-tree memory (median sampled peak). [How it was measured, with other agents](docs/guides/resource-usage.md).
+- **Your models, one executable.** Pick a [connection](docs/guides/configuration.md#conversation-api-dialect) with a compatible Responses, Chat Completions or Anthropic Messages endpoint. No language runtime or database server to install. In our Linux test with a fake model, one Shellboy process ran 20 conversations at once in about 82 MB. [How it was measured, with other agents](docs/guides/resource-usage.md).
 - **Made of commands.** Shellboy supplies commands the agent can call from its shell, so the agent and you can combine them with your own tools: `shellboy schedule list --thread THREAD_ID | jq '.result.items'`.
 
 ## Download
@@ -129,7 +125,7 @@ explains `[ui] language` and how to select Japanese.
 - [User Guide](docs/guides/user-guide.md) ([Japanese](docs/guides/user-guide.ja.md)) for everyday tasks.
 - [Recovery and Storage](docs/guides/recovery-and-storage.md) if a request fails or you are unsure whether it was accepted.
 - [Guide index](docs/guides/README.md) and [CLI Reference](docs/guides/cli-reference.md) for commands and examples. `shellboy docs list` works offline without an owner.
-- [Agent Guide](docs/guides/agent-guide.md) for models working inside Shellboy.
+- [Agent Guide](docs/guides/agent-guide.md) for models working inside Shellboy: [Reply to a request](docs/guides/agent-guide.md#reply-to-a-request), [Ask the human for a decision](docs/guides/agent-guide.md#ask-the-human-for-a-decision), and [Ask another Thread for work](docs/guides/agent-guide.md#ask-another-thread-for-work).
 
 - [Background shells](docs/guides/shell.md#foreground-and-background), [saved Thread state](docs/guides/user-guide.md#conversations-and-work-states), [TUI and CLI](docs/guides/user-guide.md#talking-without-the-tui), and [local storage](docs/guides/user-guide.md#storage-and-resources).
 - [Acceptance vs. completion](docs/guides/recovery-and-storage.md#distinguish-acceptance-from-completion) and [typed failures](docs/guides/recovery-and-storage.md#typed-failures-and-next-actions).
