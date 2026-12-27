@@ -4,32 +4,85 @@ use ratatui::{style::Style, text::Span};
 use shellboy_protocol::{activity::ActivityPhase, startup::UiLanguage};
 use std::time::{Duration, Instant};
 
-pub fn phase_label(
-    phase: shellboy_protocol::activity::ActivityPhase,
-    language: UiLanguage,
-) -> &'static str {
-    use shellboy_protocol::activity::ActivityPhase as P;
-    if language == UiLanguage::Ja {
-        return phase.label();
+pub fn phase_column_label(phase: ActivityPhase, language: UiLanguage) -> &'static str {
+    use ActivityPhase::*;
+    use UiLanguage::{En, Ja};
+    match (phase, language) {
+        (Idle, En) => "Idle",
+        (Idle, Ja) => "未実行",
+        (Sending, En) => "Sending",
+        (Sending, Ja) => "送信中",
+        (Reflecting, En) => "Loading",
+        (Reflecting, Ja) => "取得中",
+        (Preparing, En) => "Preparing",
+        (Preparing, Ja) => "準備中",
+        (AwaitingModel, En) => "Awaiting",
+        (AwaitingModel, Ja) => "応答待ち",
+        (Retrying, En) => "Retrying",
+        (Retrying, Ja) => "再試行",
+        (Receiving, En) => "Receiving",
+        (Receiving, Ja) => "受信中",
+        (Tools, En) => "Tools",
+        (Tools, Ja) => "ツール中",
+        (Running, En) => "Running",
+        (Running, Ja) => "処理中",
+        (Waiting, En) => "Waiting",
+        (Waiting, Ja) => "待機中",
+        (Background, En) => "Background",
+        (Background, Ja) => "背景処理",
+        (Continuing, En) => "Continuing",
+        (Continuing, Ja) => "継続中",
+        (Stopping, En) => "Stopping",
+        (Stopping, Ja) => "停止中",
+        (Recovery, En) => "Recovery",
+        (Recovery, Ja) => "復旧待ち",
+        (Failed, En) => "Failed",
+        (Failed, Ja) => "異常終了",
+        (Stopped, En) => "Stopped",
+        (Stopped, Ja) => "中断済み",
+        (Completed, En) => "Done",
+        (Completed, Ja) => "完了",
     }
-    match phase {
-        P::Idle => "Ready for input",
-        P::Sending => "Accepting input",
-        P::Reflecting => "Saved / loading",
-        P::Preparing => "Preparing",
-        P::AwaitingModel => "Waiting for model",
-        P::Retrying => "Retrying after a temporary error",
-        P::Receiving => "Receiving answer",
-        P::Tools => "Running tools",
-        P::Running => "Running",
-        P::Waiting => "Waiting",
-        P::Background => "Answered / background work",
-        P::Continuing => "Continuing",
-        P::Stopping => "Stopping",
-        P::Recovery => "Awaiting recovery",
-        P::Failed => "Failed",
-        P::Stopped => "Stopped",
-        P::Completed => "Completed",
+}
+
+pub fn phase_label(phase: ActivityPhase, language: UiLanguage) -> &'static str {
+    use ActivityPhase::*;
+    use UiLanguage::{En, Ja};
+    match (phase, language) {
+        (Idle, En) => "Ready for input",
+        (Idle, Ja) => "入力できます",
+        (Sending, En) => "Accepting input",
+        (Sending, Ja) => "送信受付中",
+        (Reflecting, En) => "Saved / loading",
+        (Reflecting, Ja) => "保存済み・取得中",
+        (Preparing, En) => "Preparing",
+        (Preparing, Ja) => "準備中",
+        (AwaitingModel, En) => "Waiting for model",
+        (AwaitingModel, Ja) => "モデル応答待ち",
+        (Retrying, En) => "Retrying after a temporary error",
+        (Retrying, Ja) => "一時的なエラーのため再試行中",
+        (Receiving, En) => "Receiving answer",
+        (Receiving, Ja) => "応答受信中",
+        (Tools, En) => "Running tools",
+        (Tools, Ja) => "ツール処理中",
+        (Running, En) => "Running",
+        (Running, Ja) => "処理中",
+        (Waiting, En) => "Waiting",
+        (Waiting, Ja) => "待機中",
+        (Background, En) => "Answered / background work",
+        (Background, Ja) => "回答済み背景処理中",
+        (Continuing, En) => "Continuing",
+        (Continuing, Ja) => "実行継続中",
+        (Stopping, En) => "Stopping",
+        (Stopping, Ja) => "停止処理中",
+        (Recovery, En) => "Awaiting recovery",
+        (Recovery, Ja) => "復旧待ち",
+        (Failed, En) => "Failed",
+        (Failed, Ja) => "異常終了",
+        (Stopped, En) => "Stopped",
+        (Stopped, Ja) => "中断済み",
+        (Completed, En) => "Completed",
+        (Completed, Ja) => "完了",
     }
 }
 
@@ -284,7 +337,11 @@ mod tests {
             ActivityPhase::Stopped,
             ActivityPhase::Completed,
         ] {
-            let before = (phase.label(), phase_motion(phase), phase.is_active());
+            let before = (
+                crate::animation::phase_label(phase, UiLanguage::Ja),
+                phase_motion(phase),
+                phase.is_active(),
+            );
             for language in [UiLanguage::En, UiLanguage::Ja] {
                 let shown = animation
                     .spans_localized(phase, Style::default(), now, language)
@@ -294,7 +351,11 @@ mod tests {
                 assert!(shown.contains(phase_label(phase, language)));
             }
             assert_eq!(
-                (phase.label(), phase_motion(phase), phase.is_active()),
+                (
+                    crate::animation::phase_label(phase, UiLanguage::Ja),
+                    phase_motion(phase),
+                    phase.is_active()
+                ),
                 before
             );
         }

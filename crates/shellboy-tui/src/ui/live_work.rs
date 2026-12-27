@@ -34,7 +34,10 @@ fn phase_label(state: &str, language: UiLanguage) -> Option<&'static str> {
         Completed,
     ]
     .into_iter()
-    .find(|phase| phase.column_label() == state || phase.column_label_for(UiLanguage::En) == state)
+    .find(|phase| {
+        crate::animation::phase_column_label(*phase, UiLanguage::Ja) == state
+            || crate::animation::phase_column_label(*phase, UiLanguage::En) == state
+    })
     .map(|phase| crate::watch::phase_label(phase, language, false))
 }
 
@@ -2424,7 +2427,7 @@ mod language_tests {
             (Background, "Background work"),
             (Continuing, "Continuing"),
             (Stopping, "Stopping"),
-            (Recovery, "Recovery needed"),
+            (Recovery, "Recovery"),
             (Failed, "Failed"),
             (Stopped, "Stopped"),
             (Completed, "Completed"),
@@ -2434,7 +2437,7 @@ mod language_tests {
         let mut row = ui.view().live_work.snapshot.as_ref().unwrap().rows[1].clone();
         assert_eq!(ui.view().live_work.language, UiLanguage::En);
         for (phase, english) in expected {
-            row.state = phase.column_label().into();
+            row.state = crate::animation::phase_column_label(phase, UiLanguage::Ja).into();
             let source = row.state.clone();
             for observed in [Some(1), Some(2), None] {
                 crate::ui::text_width::set_terminal_width(observed);
@@ -2442,11 +2445,11 @@ mod language_tests {
                 assert_eq!(WorkMessage::state(&row).render(UiLanguage::Ja), source);
                 assert_eq!(row.state.as_bytes(), source.as_bytes());
             }
-            row.state = phase.column_label_for(UiLanguage::En).into();
+            row.state = crate::animation::phase_column_label(phase, UiLanguage::En).into();
             assert_eq!(WorkMessage::state(&row).render(UiLanguage::En), english);
             assert_eq!(
                 WorkMessage::state(&row).render(UiLanguage::Ja),
-                phase.column_label()
+                crate::animation::phase_column_label(phase, UiLanguage::Ja)
             );
         }
         crate::ui::text_width::clear_terminal_width();
@@ -2466,13 +2469,12 @@ mod language_tests {
                     }
                 }
             }
-            row.state = shellboy_protocol::activity::ActivityPhase::Recovery
-                .column_label()
-                .into();
-            assert_eq!(
-                WorkMessage::state(&row).render(UiLanguage::En),
-                "Recovery needed"
-            );
+            row.state = crate::animation::phase_column_label(
+                shellboy_protocol::activity::ActivityPhase::Recovery,
+                UiLanguage::Ja,
+            )
+            .into();
+            assert_eq!(WorkMessage::state(&row).render(UiLanguage::En), "Recovery");
             assert_eq!(WorkMessage::state(&row).render(UiLanguage::Ja), row.state);
         }
         crate::ui::text_width::clear_terminal_width();
@@ -2495,9 +2497,11 @@ mod language_tests {
                         operation_id: format!("child-run-{index}"),
                         execution_id: format!("child-thread-{index}"),
                     };
-                    row.state = shellboy_protocol::activity::ActivityPhase::Recovery
-                        .column_label()
-                        .into();
+                    row.state = crate::animation::phase_column_label(
+                        shellboy_protocol::activity::ActivityPhase::Recovery,
+                        UiLanguage::Ja,
+                    )
+                    .into();
                     row
                 })
                 .collect();
@@ -2508,7 +2512,7 @@ mod language_tests {
         }
         fn expected(language: UiLanguage) -> &'static [&'static str] {
             match language {
-                UiLanguage::En => &["Owned work", "Recovery needed"],
+                UiLanguage::En => &["Owned work", "Recovery"],
                 UiLanguage::Ja => &["抱えている作業", "復旧待ち"],
             }
         }

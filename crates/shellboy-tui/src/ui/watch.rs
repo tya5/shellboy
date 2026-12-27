@@ -85,33 +85,10 @@ pub fn answer_label(
 }
 
 pub fn phase_label(phase: ActivityPhase, language: UiLanguage, full: bool) -> &'static str {
-    if language == UiLanguage::Ja {
-        return if full {
-            phase.label()
-        } else {
-            phase.column_label()
-        };
-    }
-    use ActivityPhase::*;
-    match (phase, full) {
-        (Idle, true) => "Ready for input",
-        (Idle, false) => "Idle",
-        (Sending, _) => "Sending",
-        (Reflecting, _) => "Loading saved input",
-        (Preparing, _) => "Preparing",
-        (AwaitingModel, _) => "Awaiting model",
-        (Retrying, _) => "Retrying",
-        (Receiving, _) => "Receiving",
-        (Tools, _) => "Running tools",
-        (Running, _) => "Running",
-        (Waiting, _) => "Waiting",
-        (Background, _) => "Background work",
-        (Continuing, _) => "Continuing",
-        (Stopping, _) => "Stopping",
-        (Recovery, _) => "Recovery needed",
-        (Failed, _) => "Failed",
-        (Stopped, _) => "Stopped",
-        (Completed, _) => "Completed",
+    if full {
+        crate::animation::phase_label(phase, language)
+    } else {
+        crate::animation::phase_column_label(phase, language)
     }
 }
 #[derive(Clone, Copy)]

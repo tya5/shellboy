@@ -296,6 +296,7 @@ pub(crate) struct RetryBudget {
     pub(crate) generation: i64,
     pub(crate) used: u32,
     posted: bool,
+    possible_duplicate_charge: bool,
     backoff: Option<Duration>,
     retry_wait_ms: u64,
     pub(crate) usage_limit_retry_fact: Option<crate::shared::usage_limit::UsageLimit>,
@@ -309,6 +310,7 @@ impl RetryBudget {
             self.generation = generation;
             self.used = 0;
             self.posted = false;
+            self.possible_duplicate_charge = false;
             self.backoff = None;
             self.retry_wait_ms = 0;
             self.usage_limit_retry_fact = None;
@@ -332,6 +334,7 @@ impl RetryBudget {
     pub(crate) fn succeeded(&mut self) {
         self.used = 0;
         self.posted = false;
+        self.possible_duplicate_charge = false;
         self.backoff = None;
         self.retry_wait_ms = 0;
         self.thinking_binding_retried = false;
@@ -867,7 +870,13 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                 );
             let mut body = failure_body(&attempt, failure);
             if let Some(wait) = delay.or(binding.then_some(Duration::ZERO)) {
-                body["automatic_retry"] = json!({"number":budget.used+1,"limit":limit,"delay_ms":wait.as_millis() as u64,"partial_response_discarded":partial,"possible_duplicate_charge":!binding});
+                // Binding rejections are known non-billable; all other attempts
+                // except pre-upload failures could have reached the provider.
+                budget.possible_duplicate_charge |= !binding
+                    && facts
+                        .http_observation
+                        .is_none_or(|http| http.phase != super::http::HttpPhase::BeforeBodySource);
+                body["automatic_retry"] = json!({"number":budget.used+1,"limit":limit,"delay_ms":wait.as_millis() as u64,"partial_response_discarded":partial,"possible_duplicate_charge":budget.possible_duplicate_charge});
                 if binding {
                     body["automatic_retry"]["reason"] = json!("thinking_binding");
                 }

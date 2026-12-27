@@ -71,21 +71,5 @@ mod tests {
             Running
         );
         assert_eq!(serde_json::to_value(Background).unwrap(), "background");
-        assert_eq!(
-            Idle.column_label_for(crate::shared::startup::UiLanguage::En),
-            "Idle"
-        );
-        assert_eq!(
-            Idle.label_for(crate::shared::startup::UiLanguage::En),
-            "Ready for input"
-        );
-        assert_eq!(
-            Idle.column_label_for(crate::shared::startup::UiLanguage::Ja),
-            "未実行"
-        );
-        assert_eq!(
-            Idle.label_for(crate::shared::startup::UiLanguage::Ja),
-            "入力できます"
-        );
     }
 }

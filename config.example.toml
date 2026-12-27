@@ -1,4 +1,4 @@
-# Copy to your chosen user config path, then replace the URL and model IDs.
+# Edit this file: replace the URL and model IDs.
 # Keys are read from environment variables; do not paste credentials here.
 default_connection = "proxy"
 default_model = "REPLACE_WITH_MODEL_ID"

@@ -17,6 +17,7 @@ fn retry_display_keeps_billing_consequence_before_optional_counts_and_preserves_
             limit: 3,
             delay_ms: 1501,
             partial_response_discarded: partial,
+            possible_duplicate_charge: true,
         };
         let before = retry.clone();
         assert!(retry_label(&retry, UiLanguage::En).starts_with("Re-sending may be billed twice"));

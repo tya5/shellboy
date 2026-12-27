@@ -117,10 +117,19 @@ pub(super) async fn retry_or_recover(
         });
     }
     if let Some(cause) = failure.error.transport_cause {
-        error.hint = Some(cause.next_action().into());
+        error.hint = Some(cause.next_action().into_owned());
         if let Some(details) = &mut error.details {
             details["transport_cause"] = json!(cause);
         }
+    }
+    if error.code == ErrorCode::ModelAuth {
+        if let Some(details) = &mut error.details {
+            details["connection"] = json!(snapshot.profile);
+        }
+        error.hint = Some(shellboy_tui::activity_model::check_connection_hint(
+            Some(&snapshot.profile),
+            crate::shared::startup::UiLanguage::En,
+        ));
     }
     if let Some(fact) = usage_limit {
         // The hint about resuming is chosen where the fact is saved: `usage_limit_retry::set_hint`.

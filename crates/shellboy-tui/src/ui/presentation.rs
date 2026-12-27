@@ -6767,7 +6767,10 @@ pub(super) fn recovery_lines<H: crate::host::Host>(
             "! Previous recovery wait | {}",
             crate::animation::phase_label(snapshot.phase, language)
         ),
-        (false, false) => format!("! 前回の復旧待ち | {}", snapshot.phase.label()),
+        (false, false) => format!(
+            "! 前回の復旧待ち | {}",
+            crate::animation::phase_label(snapshot.phase, language)
+        ),
     };
     let wrap = |line| hanging_wrap(vec![line], width.max(1));
     let reason = crate::presentation::sanitize_plain(&recovery.message_localized(language), 0)

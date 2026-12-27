@@ -3794,7 +3794,10 @@ mod tests {
             Completed,
         ];
         for phase in phases {
-            assert!(phase.column_label().width() <= 8, "{phase:?}");
+            assert!(
+                crate::animation::phase_column_label(phase, UiLanguage::Ja).width() <= 8,
+                "{phase:?}"
+            );
             let mut item = thread("row44", None);
             item.title = "Fixture".into();
             item.activity = phase;
@@ -3823,24 +3826,36 @@ mod tests {
                     // never selected details or a historical fixed column width.
                     let mut shown = String::new();
                     let mut col = x;
-                    while col < x + phase.column_label().width() as u16 {
+                    while col
+                        < x + crate::animation::phase_column_label(phase, UiLanguage::Ja).width()
+                            as u16
+                    {
                         let symbol = buffer[(col, y + 1)].symbol();
                         shown.push_str(symbol);
                         col += symbol.width().max(1) as u16;
                     }
                     assert_eq!(
                         shown.trim_end(),
-                        phase.column_label(),
+                        crate::animation::phase_column_label(phase, UiLanguage::Ja),
                         "{phase:?} {width}x{height}"
                     );
                     assert!(!shown.contains('.'));
                 }
             }
         }
-        assert_eq!(Background.column_label(), "背景処理");
-        assert_eq!(Idle.column_label(), "未実行");
+        assert_eq!(
+            crate::animation::phase_column_label(Background, UiLanguage::Ja),
+            "背景処理"
+        );
+        assert_eq!(
+            crate::animation::phase_column_label(Idle, UiLanguage::Ja),
+            "未実行"
+        );
         assert_eq!(Background.label(), "回答済み背景処理中");
-        assert_eq!(Idle.label(), "入力できます");
+        assert_eq!(
+            crate::animation::phase_label(Idle, UiLanguage::Ja),
+            "入力できます"
+        );
     }
 
     #[test]
@@ -6370,7 +6385,7 @@ mod watch_integration_tests {
             painted_row(&after, "task b"),
             painted_row(&before, "task b")
         );
-        let mark = Tools.column_label();
+        let mark = crate::animation::phase_column_label(Tools, UiLanguage::Ja);
         assert!(!before.lines().nth(old_position).unwrap().contains(mark));
         assert!(
             after.lines().nth(old_position).unwrap().contains(mark),
@@ -6876,7 +6891,7 @@ mod watch_integration_tests {
                 assert!(browser.apply_watch_details(generation, 11, vec![facts.prepare()], vec![]));
                 let text = paint(&browser, width, 28);
                 assert!(
-                    text.contains(phase.column_label()),
+                    text.contains(crate::animation::phase_column_label(phase, UiLanguage::Ja)),
                     "activity disappeared at width{width}: {text}"
                 );
                 if phase == ActivityPhase::Recovery {

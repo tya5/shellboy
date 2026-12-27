@@ -25,7 +25,7 @@ pub(super) async fn publish_activity<E: std::fmt::Display, F>(
                     tool_calls: projection.tool_calls,
                     cancelled_calls: projection.cancelled_calls,
                     counts_capped: projection.counts_capped,
-                    state: projection.snapshot.phase.label().into(),
+                    state: projection.snapshot.phase,
                 },
             )
             .await;

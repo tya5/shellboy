@@ -167,7 +167,9 @@ record!(ThreadActivityRetry {
     number: u64,
     limit: u64,
     delay_ms: u64,
-    partial_response_discarded: bool
+    partial_response_discarded: bool,
+    #[serde(default = "crate::activity::default_possible_duplicate_charge")]
+    possible_duplicate_charge: bool
 });
 record!(ThreadActivityRetryExhausted {
     retries: u32,

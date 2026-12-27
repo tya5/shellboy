@@ -40,7 +40,7 @@ an owner database. Use the same `--config PATH` for init, check and startup when
 choosing a custom location. Init leaves endpoint/model placeholders for you to
 edit. Do not paste credential values into TOML: keep `api_key_env` as a variable
 **name**, and set its value in the shell that will launch Shellboy. See the
-credential examples later in this guide. Restart an existing owner after edits.
+credential examples later in this guide. After correcting an environment-backed key, stop the running owner with `shellboy --data-dir "DIR" shutdown` (use its actual data directory), then run `shellboy` from the terminal with the corrected variable; reopening just the UI does not change the owner’s environment.
 
 `config check` reads the same strict TOML and reports the resolved paths, missing
 connection/model settings and credential-variable presence (never its value).

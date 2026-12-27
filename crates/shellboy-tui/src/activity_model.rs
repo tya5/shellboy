@@ -180,7 +180,7 @@ impl<F> RecoverySnapshot<F> {
 
     pub fn limit_summary_localized(&self, language: UiLanguage) -> Option<String> {
         if language == UiLanguage::Ja {
-            return self.limit_summary();
+            return self.limit_summary_ja();
         }
         let limit = self.usage_limit?;
         let at = chrono::DateTime::from_timestamp(limit.resets_at, 0)?;
@@ -202,7 +202,7 @@ impl<F> RecoverySnapshot<F> {
             ),
         })
     }
-    pub fn limit_summary(&self) -> Option<String> {
+    fn limit_summary_ja(&self) -> Option<String> {
         let limit = self.usage_limit?;
         let at = chrono::DateTime::from_timestamp(limit.resets_at, 0)?;
         let kind = match limit.kind {
@@ -221,6 +221,24 @@ impl<F> RecoverySnapshot<F> {
         ))
     }
 }
+pub fn check_connection_hint(connection: Option<&str>, language: UiLanguage) -> String {
+    let argument = connection
+        .filter(|name| {
+            !name.starts_with('-')
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        })
+        .unwrap_or("NAME");
+    let command = format!("shellboy connection test --connection {argument}");
+    match (language, connection.filter(|_| argument == "NAME")) {
+        (UiLanguage::En, Some(name)) => format!("Check connection {name:?} with {command}"),
+        (UiLanguage::Ja, Some(name)) => format!("接続 {name:?} を {command} で確認してください"),
+        (UiLanguage::En, None) => format!("Check the selected connection with {command}"),
+        (UiLanguage::Ja, None) => format!("選択した接続を {command} で確認してください"),
+    }
+}
+
 pub fn retry_label(retry: &AutomaticRetrySnapshot, language: UiLanguage) -> String {
     let wait = Message::Elapsed {
         ms: retry.delay_ms.div_ceil(1000).saturating_mul(1000),
@@ -228,6 +246,19 @@ pub fn retry_label(retry: &AutomaticRetrySnapshot, language: UiLanguage) -> Stri
     }
     .render(language);
     // Consequences precede optional progress counts in constrained footers.
+    if !retry.possible_duplicate_charge {
+        let (number, limit) = (retry.number, retry.limit);
+        return match language {
+            UiLanguage::En => crate::text_width::glyphs::formatted!(
+                "Request not sent · Retry {number}/{limit} in {wait}",
+                "Request not sent | Retry {number}/{limit} in {wait}"
+            ),
+            UiLanguage::Ja => crate::text_width::glyphs::formatted!(
+                "送信前に失敗 · 再試行（{number}/{limit}） · {wait}待機",
+                "送信前に失敗 | 再試行（{number}/{limit}） | {wait}待機"
+            ),
+        };
+    }
     match (language, retry.partial_response_discarded) {
         (UiLanguage::En, true) => crate::text_width::glyphs::formatted!(
             "Re-sending may be billed twice · Retry {}/{} in {wait} · Partial response saved; starting over",

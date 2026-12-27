@@ -6999,6 +6999,7 @@ mod layout_cache_tests {
                 limit: 2,
                 delay_ms: 60_000,
                 partial_response_discarded: true,
+                possible_duplicate_charge: true,
             }),
             1,
         ));
@@ -7249,7 +7250,7 @@ mod layout_cache_tests {
             tool_calls,
             cancelled_calls: 0,
             counts_capped: false,
-            state: "モデル応答待ち".into(),
+            state: shellboy_protocol::activity::ActivityPhase::Running,
         };
         ui.apply(update(2));
         ui.dirty = false;
@@ -7263,7 +7264,7 @@ mod layout_cache_tests {
             tool_calls: 3,
             cancelled_calls: 0,
             counts_capped: true,
-            state: "モデル応答待ち".into(),
+            state: shellboy_protocol::activity::ActivityPhase::Running,
         });
         assert!(
             ui.dirty,

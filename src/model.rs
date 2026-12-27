@@ -90,7 +90,7 @@ pub enum TransportCause {
 }
 
 impl TransportCause {
-    pub(crate) fn next_action(self) -> &'static str {
+    pub(crate) fn next_action(self) -> std::borrow::Cow<'static, str> {
         match self {
             Self::Dns => "Check the configured endpoint name and its DNS resolution.",
             Self::ConnectionRefused => {
@@ -115,9 +115,14 @@ impl TransportCause {
                 "Check the configured proxy's connectivity to the endpoint."
             }
             Self::Unknown => {
-                "Check the selected connection with shellboy connection test --connection NAME."
+                return shellboy_tui::activity_model::check_connection_hint(
+                    None,
+                    crate::shared::startup::UiLanguage::En,
+                )
+                .into();
             }
         }
+        .into()
     }
 }
 

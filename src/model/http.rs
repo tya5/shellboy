@@ -822,7 +822,7 @@ impl HttpModelClient {
         let with_transport_action = |mut error: ModelError| {
             if let Some(cause) = error.transport_cause {
                 error.message.push(' ');
-                error.message.push_str(cause.next_action());
+                error.message.push_str(&cause.next_action());
             }
             error
         };
