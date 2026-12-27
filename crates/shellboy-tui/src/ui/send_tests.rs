@@ -1230,13 +1230,17 @@ fn replies_popup_selects_only_applied_requests_and_draws_both_languages() {
                         .draw(f, f.area(), &ui.view().pending_messages, language)
                 })
                 .unwrap();
-            let text = terminal
-                .backend()
-                .buffer()
-                .content
-                .iter()
-                .map(|cell| cell.symbol())
-                .collect::<String>();
+            let buffer = terminal.backend().buffer();
+            let mut text = String::new();
+            for y in 0..buffer.area.height {
+                let mut x = 0;
+                while x < width {
+                    let symbol = buffer[(x, y)].symbol();
+                    text.push_str(symbol);
+                    x += unicode_width::UnicodeWidthStr::width(symbol).max(1) as u16;
+                }
+                text.push('\n');
+            }
             assert!(text.contains(popup_title), "{text}");
         }
         ui.event(enter);
