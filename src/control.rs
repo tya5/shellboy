@@ -1940,6 +1940,9 @@ impl Control {
         }
         if !effects.stop_runs.is_empty() {
             self.reply_grace().await;
+            if let Some(stop) = effects.stop_compaction {
+                self.cancel_bound_compaction(stop).await;
+            }
             for run_id in effects.stop_runs {
                 self.stop_run(&run_id).await;
             }
@@ -1970,9 +1973,6 @@ impl Control {
                 return;
             }
         };
-        if let Some(task) = self.compact_tasks.lock().await.get(&thread) {
-            task.token.cancel();
-        }
         let active = self.live.cancel_run(&thread, run_id).await;
         if !active {
             if !driver::stop_without_driver(self, run_id).await {

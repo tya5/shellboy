@@ -52,8 +52,19 @@ impl SummaryObservers {
 }
 
 pub(super) struct QueueTask {
-    pub(super) token: CancellationToken,
+    batch: Arc<Mutex<Option<RunningBatch>>>,
     enqueued: bool,
+}
+
+struct RunningBatch {
+    operations: Vec<String>,
+    token: CancellationToken,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct StopCompaction {
+    thread: String,
+    operations: Vec<String>,
 }
 
 struct CompactBatch {
@@ -84,18 +95,48 @@ fn saved_edit_args(
         .transpose()
 }
 
-fn take_batch(tx: &Transaction<'_>, thread: &str) -> Result<Option<CompactBatch>, StorageError> {
-    let key = CompactionKeys::new(thread).pending();
+fn saved_operations(tx: &Transaction<'_>, key: &str) -> Result<Vec<String>, StorageError> {
     let body: Option<String> = tx
-        .query_row("SELECT value FROM app_meta WHERE key=?1", [&key], |row| {
+        .query_row("SELECT value FROM app_meta WHERE key=?1", [key], |row| {
             row.get(0)
         })
         .optional()?;
-    let mut pending: Vec<String> = match body {
+    match body {
         Some(body) => serde_json::from_str(&body)
-            .map_err(|_| StorageError::Schema("Pending compaction metadata is malformed".into()))?,
-        None => Vec::new(),
-    };
+            .map_err(|_| StorageError::Schema("Compaction operation list is malformed".into())),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn queued_stop_error() -> ApiError {
+    ApiError::new(
+        ErrorCode::InvalidState,
+        "Queued compaction cancelled by stop",
+    )
+}
+
+pub(super) fn bind_stop_tx(
+    tx: &Transaction<'_>,
+    thread: &str,
+    now: &str,
+) -> Result<Option<StopCompaction>, StorageError> {
+    let pending = CompactionKeys::new(thread).pending();
+    let queued = saved_operations(tx, &pending)?;
+    if !queued.is_empty() {
+        let outcome = json!({"kind":"compact","state":"failed","outcome":{"error":queued_stop_error()},"ended_at":now});
+        save_operation_outcomes(tx, &queued, &outcome)?;
+        tx.execute("DELETE FROM app_meta WHERE key=?1", [pending])?;
+    }
+    let operations = saved_operations(tx, &CompactionKeys::new(thread).inflight())?;
+    Ok((!operations.is_empty()).then(|| StopCompaction {
+        thread: thread.into(),
+        operations,
+    }))
+}
+
+fn take_batch(tx: &Transaction<'_>, thread: &str) -> Result<Option<CompactBatch>, StorageError> {
+    let key = CompactionKeys::new(thread).pending();
+    let mut pending = saved_operations(tx, &key)?;
     let Some(first) = pending.first() else {
         tx.execute("DELETE FROM app_meta WHERE key=?1", [key])?;
         return Ok(None);
@@ -141,6 +182,14 @@ fn save_batch_outcome(
         "DELETE FROM app_meta WHERE key=?1",
         [CompactionKeys::new(thread).inflight()],
     )?;
+    save_operation_outcomes(tx, operations, downstream)
+}
+
+fn save_operation_outcomes(
+    tx: &Transaction<'_>,
+    operations: &[String],
+    downstream: &Value,
+) -> rusqlite::Result<()> {
     let body = downstream.to_string();
     for operation in operations {
         tx.execute(
@@ -152,6 +201,21 @@ fn save_batch_outcome(
 }
 
 impl Control {
+    pub(super) async fn cancel_bound_compaction(&self, stop: StopCompaction) {
+        let slot = self
+            .compact_tasks
+            .lock()
+            .await
+            .get(&stop.thread)
+            .map(|task| task.batch.clone());
+        if let Some(slot) = slot
+            && let Some(batch) = slot.lock().await.as_ref()
+            && batch.operations == stop.operations
+        {
+            batch.token.cancel();
+        }
+    }
+
     pub(super) fn queue_compact(
         self: &Arc<Self>,
         thread: String,
@@ -167,16 +231,20 @@ impl Control {
                 return;
             }
             let token = control.stop.child_token();
+            let batch = Arc::new(Mutex::new(None));
             tasks.insert(
                 thread.clone(),
                 QueueTask {
-                    token: token.clone(),
+                    batch: batch.clone(),
                     enqueued: false,
                 },
             );
             drop(tasks);
             tokio::spawn(async move {
-                let aborted = control.clone().run_compact_queue(&thread, token).await;
+                let aborted = control
+                    .clone()
+                    .run_compact_queue(&thread, token, &batch)
+                    .await;
                 let enqueued = control
                     .compact_tasks
                     .lock()
@@ -214,26 +282,43 @@ impl Control {
     }
 
     // True for an aborted take, which must not use the normal drain handoff.
-    async fn run_compact_queue(self: Arc<Self>, thread: &str, token: CancellationToken) -> bool {
+    async fn run_compact_queue(
+        self: Arc<Self>,
+        thread: &str,
+        token: CancellationToken,
+        slot: &Mutex<Option<RunningBatch>>,
+    ) -> bool {
         let boundary = self.boundary(thread).await;
         loop {
-            let guard = tokio::select! {biased; _=token.cancelled()=>None, guard=boundary.lock()=>Some(guard)};
-            let mut guard =
-                guard.map(|guard| crate::compaction::boundary::Boundary::new(&boundary, guard));
             if let Some(task) = self.compact_tasks.lock().await.get_mut(thread) {
                 task.enqueued = false;
             }
-            let target = thread.to_owned();
-            let next = self
-                .store
-                .database
-                .call(move |db| {
-                    let tx = db.transaction()?;
-                    let batch = take_batch(&tx, &target)?;
-                    tx.commit()?;
-                    Ok(batch)
-                })
-                .await;
+            let batch_token = token.child_token();
+            let next = {
+                // Stop may capture the persisted IDs as soon as take commits.
+                // It cannot compare them until this guard publishes the token.
+                let mut running = slot.lock().await;
+                let target = thread.to_owned();
+                let next = self
+                    .store
+                    .database
+                    .call(move |db| {
+                        let tx = db.transaction()?;
+                        let batch = take_batch(&tx, &target)?;
+                        tx.commit()?;
+                        Ok(batch)
+                    })
+                    .await;
+                *running = next
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .map(|batch| RunningBatch {
+                        operations: batch.operations.clone(),
+                        token: batch_token.clone(),
+                    });
+                next
+            };
             let CompactBatch {
                 operations,
                 edit: args,
@@ -252,17 +337,16 @@ impl Control {
                     break;
                 }
             };
+            let guard = tokio::select! {biased; _=batch_token.cancelled()=>None, guard=boundary.lock()=>Some(guard)};
+            let mut guard =
+                guard.map(|guard| crate::compaction::boundary::Boundary::new(&boundary, guard));
             self.changed(thread);
             let result = if guard.is_none() {
-                Err(ApiError::new(
-                    ErrorCode::InvalidState,
-                    "Queued compaction cancelled by stop",
-                ))
+                Err(queued_stop_error())
             } else if let Err(error) = self.gc.require_capacity().await {
                 Err(error)
             } else {
-                let work =
-                    self.perform_compact(thread, args.as_ref(), token.clone(), guard.as_mut());
+                let work = self.perform_compact(thread, args.as_ref(), batch_token, guard.as_mut());
                 #[cfg(test)]
                 let work = {
                     let mut observers = self.summary_observers.rate_wait.lock().unwrap();
@@ -315,8 +399,6 @@ impl Control {
             SummaryObservers::publish(&self.summary_observers.settled, &observed.0, observed.1);
             drop(guard);
             self.changed(thread);
-            // A cancelled queue still consumes all pending intents as failed.
-            // It must not respawn them under a fresh token after a Run stop.
         }
         false
     }
@@ -578,7 +660,10 @@ mod tests {
         }
         let cancel = CancellationToken::new();
         cancel.cancel();
-        control.clone().run_compact_queue("thread", cancel).await;
+        control
+            .clone()
+            .run_compact_queue("thread", cancel, &Mutex::new(None))
+            .await;
         owner
             .db
             .call(move |db| {

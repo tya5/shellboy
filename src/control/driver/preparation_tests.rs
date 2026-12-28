@@ -4623,3 +4623,137 @@ async fn mid_turn_assignment_is_the_message_cancel_cutoff() {
     );
     close(control, owner).await;
 }
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test]
+async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
+    use crate::protocol::{
+        ContextEditAction, ContextEditArgs, OperationTarget, RunStopTarget, ThreadTarget,
+    };
+    let (_root, owner, control, accepted) = fixture("http://127.0.0.1:1/v1").await;
+    let thread = accepted.thread_id;
+    let run = accepted.run_id.unwrap();
+    let stop = || {
+        Request::new(
+            owner.operation_epoch.mint(),
+            Command::RunStop(RunStopTarget::exact(run.clone())),
+        )
+    };
+    let compact = || {
+        Request::new(
+            owner.operation_epoch.mint(),
+            Command::Compact(ThreadTarget {
+                thread_id: Some(thread.clone()),
+            }),
+        )
+    };
+    let read = |operation: String| {
+        Request::new(
+            owner.operation_epoch.mint(),
+            Command::OperationGet(OperationTarget {
+                operation_id: operation,
+            }),
+        )
+    };
+    let queued = compact();
+    let covered = queued.operation_id.clone();
+    control.store.execute(queued, None).await.unwrap();
+
+    let mut changed = control
+        .waits
+        .keyed
+        .observe_publication(Key::Changed(Some(thread.clone())));
+    let first = control.store.execute(stop(), None).await.unwrap();
+    let late = control.store.execute(stop(), None).await.unwrap();
+    assert_eq!(late.result["state"], "stopping");
+    assert_eq!(late.stop_runs, vec![run.clone()]);
+    assert!(changed.try_recv().is_ok());
+    let result = control
+        .store
+        .execute(read(covered), None)
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(
+        result["downstream"]["outcome"]["error"]["message"],
+        "Queued compaction cancelled by stop"
+    );
+
+    // This compact would have coalesced with the covered operation. Its
+    // admission is after both Stops, but before the first effect drains R1.
+    let between = compact();
+    let between_id = between.operation_id.clone();
+    let between_effect = control.store.execute(between, None).await.unwrap();
+    control.apply_effects(Some(first)).await;
+    let target = run.clone();
+    let state: String = control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row("SELECT state FROM run WHERE id=?1", [target], |r| r.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(state, "stopped");
+
+    let boundary = control.boundary(&thread).await;
+    let hold = boundary.lock().await;
+    let edit_id = owner.operation_epoch.mint();
+    let edit = control
+        .store
+        .execute(
+            Request::new(
+                edit_id.clone(),
+                Command::ContextEdit(ContextEditArgs {
+                    max_chars: None,
+                    thread_id: Some(thread.clone()),
+                    action: ContextEditAction::Spill,
+                    from_node_id: Some(accepted.message_id.clone()),
+                    to_node_id: Some(accepted.message_id),
+                }),
+            ),
+            None,
+        )
+        .await
+        .unwrap();
+    let after = compact();
+    let after_id = after.operation_id.clone();
+    let after_effect = control.store.execute(after, None).await.unwrap();
+    let settled = [between_id, edit_id, after_id].map(|operation| {
+        let receiver = control
+            .summary_observers
+            .settlement_committed(operation.clone());
+        (operation, receiver)
+    });
+    let ended = control.store.execute(stop(), None).await.unwrap();
+    assert!(ended.stop_runs.is_empty());
+    assert!(ended.stop_compaction.is_none());
+
+    control.apply_effects(Some(between_effect)).await;
+    control.apply_effects(Some(edit)).await;
+    control.apply_effects(Some(after_effect)).await;
+    control.apply_effects(Some(late)).await;
+    drop(hold);
+    for (operation, receiver) in settled {
+        crate::test_watchdog::watchdog("later operation settles", receiver)
+            .await
+            .unwrap()
+            .unwrap();
+        let result = control
+            .store
+            .execute(read(operation), None)
+            .await
+            .unwrap()
+            .result;
+        let downstream = &result["downstream"];
+        assert!(
+            matches!(downstream["state"].as_str(), Some("completed" | "failed")),
+            "{downstream}"
+        );
+        assert_ne!(
+            downstream["outcome"]["error"]["message"], "Queued compaction cancelled by stop",
+            "old Run was stopped before this operation: {downstream}"
+        );
+    }
+    close(control, owner).await;
+}
