@@ -485,6 +485,8 @@ async fn real_tui_draws_box_borders_after_wezterm_cursor_reports() {
     let config = root.path().join("config.toml");
     let data = root.path().join("data");
     std::fs::write(&config, "").unwrap();
+    let _owner =
+        crate::pty_session::ServeFixture::start(&binary, root.path(), &config, &data).await;
     let (mut terminal, slave) = open_test_pty();
     let mut command = tokio::process::Command::new(&binary);
     crate::pty_session::isolate_child(&mut command);

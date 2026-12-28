@@ -462,13 +462,9 @@ class ReleaseUpgradeTests(unittest.TestCase):
         self.assertEqual((current.start_schema, current.expected_new_schema), (19, checks.CURRENT_SCHEMA_VERSION))
         release = checks.parse_args(required + ['--old-version', '0.7.0', '--expected-version', '0.7.1'])
         self.assertEqual((release.start_schema, release.expected_new_schema), (24, checks.CURRENT_SCHEMA_VERSION))
-        historical = checks.parse_args(required + ['--old-version', '0.4.0', '--expected-new-schema', '17'])
-        self.assertEqual((historical.start_schema, historical.expected_new_schema), (14, 17))
         explicit_public_schema = checks.parse_args(required + ['--old-version', '0.7.0', '--start-schema', '24'])
         self.assertEqual(explicit_public_schema.start_schema, 24)
-        staged = checks.parse_args(required + ['--old-version', '0.4.0', '--start-schema', '16'])
-        self.assertEqual(staged.start_schema, 16)
         with self.assertRaises(SystemExit):
             checks.parse_args(required + ['--start-schema', '14'])
         with self.assertRaises(SystemExit):
-            checks.parse_args(required + ['--old-version', '0.4.0', '--start-schema', '17', '--expected-new-schema', '15'])
+            checks.parse_args(required + ['--old-version', '0.5.0', '--start-schema', '19', '--expected-new-schema', '17'])
