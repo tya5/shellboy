@@ -15,7 +15,6 @@ from pathlib import Path
 import shlex
 import signal
 import sqlite3
-import struct
 import subprocess
 import threading
 import time
@@ -47,7 +46,7 @@ if SPILL_OVERRIDE_SCHEMA_VERSION not in REGISTERED_MIGRATION_VERSIONS:
     raise ValueError('spill override schema version is not registered')
 # The standalone RAG store's schema comes from its owner, the same checkout as the migrations.
 RAG_SCHEMA_VERSION = int(re.search(r'^const SCHEMA_VERSION: i64 = ([0-9]+);', (ROOT / 'src/rag/store.rs').read_text(encoding='utf-8'), re.M)[1])
-PUBLIC_SCHEMA = {'0.3.0': 14, '0.4.0': 14, '0.5.0': 17, '0.6.0': 19, '0.6.1': 19, '0.7.0': 24, '0.7.1': 25, '0.7.2': 27, '0.8.0': 27, '0.8.1': 28, '0.8.2': 28, '0.8.3': 29, '0.9.0': 31, '0.10.0': 32, '0.11.0': 39, '0.30.1': 105, '0.31.0': 105}
+PUBLIC_SCHEMA = {'0.5.0': 17, '0.6.0': 19, '0.6.1': 19, '0.7.0': 24, '0.7.1': 25, '0.7.2': 27, '0.8.0': 27, '0.8.1': 28, '0.8.2': 28, '0.8.3': 29, '0.9.0': 31, '0.10.0': 32, '0.11.0': 39, '0.30.1': 105, '0.31.0': 105}
 
 
 def read_only_uri(path, stopped=False):
@@ -381,12 +380,18 @@ def prepare_schema(db, target):
     preserved(db, records)
 
 
+def public_version(value):
+    if value not in PUBLIC_SCHEMA:
+        raise argparse.ArgumentTypeError('expected a supported release with serve: ' + ', '.join(PUBLIC_SCHEMA))
+    return value
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--old', type=Path, required=True)
     parser.add_argument('--new', type=Path, required=True)
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('--old-version', choices=tuple(PUBLIC_SCHEMA), required=True)
+    parser.add_argument('--old-version', type=public_version, required=True)
     parser.add_argument('--start-schema', type=int, choices=(14, *range(16, CURRENT_SCHEMA_VERSION + 1)), default=None,
                         help='defaults to the public old schema; 16/17 can stage derived indexes on a stopped schema 14 copy')
     parser.add_argument('--expected-version', default=CARGO_VERSION, help='defaults to the Cargo.toml package version')
@@ -418,7 +423,6 @@ def main():
     data, upgraded = root / 'old-data', root / 'upgraded-data'
     config = root / 'fixture.toml'
     env = {key: value for key, value in os.environ.items() if not key.startswith('SHELLBOY_')}
-    env.update(TERM='xterm-256color', NO_COLOR='1')
     state = {'recovery_thread': None, 'response_calls': 0, 'embedding_calls': 0}
 
     def response(text):
@@ -464,46 +468,25 @@ def main():
 
     class Owner:
         def __init__(self, binary, store):
-            import fcntl
-            import pty
-            import termios
-            master, slave = pty.openpty()
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
-            def setup():
-                os.setsid()
-                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-            self.process = subprocess.Popen([str(binary), '--data-dir', str(store), '--config', str(config)], stdin=slave, stdout=slave, stderr=slave, cwd=work, env=env, preexec_fn=setup)
-            os.close(slave)
-            self.master = master
-            self.output = bytearray()
-            def drain():
-                while True:
-                    try:
-                        part = os.read(master, 65536)
-                        if not part:
-                            break
-                        if len(self.output) < 2_000_000:
-                            self.output.extend(part)
-                    except OSError:
-                        break
-            self.reader = threading.Thread(target=drain, daemon=True)
-            self.reader.start()
+            self.binary, self.store = binary, store
+            self.events = root / f'{store.name}-serve.jsonl'
+            with self.events.open('w', encoding='utf-8') as stdout, self.events.with_suffix('.stderr').open('w') as stderr:
+                self.process = subprocess.Popen(
+                    [str(binary), '--data-dir', str(store), '--config', str(config), 'serve'],
+                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, cwd=work, env=env)
 
-        def close(self, hard=False):
-            if self.process.poll() is None:
-                if hard:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                else:
-                    os.write(self.master, b'\x11')
-                    try:
-                        self.process.wait(timeout=60)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(self.process.pid, signal.SIGKILL)
-                        raise
-            self.process.wait(timeout=60)
-            os.close(self.master)
-            self.reader.join(timeout=5)
-            return self.process.returncode
+        def reap(self, hard=False):
+            if hard:
+                self.process.kill()
+            return self.process.wait(timeout=60)
+
+        def close(self):
+            cli(self.binary, self.store, 'shutdown')
+            exit_code = self.reap()
+            frames = [json.loads(line) for line in self.events.read_text(encoding='utf-8').splitlines()]
+            final = frames[-1] if frames else None
+            assert exit_code == 0 and final and final.get('event') == 'stopped' and final.get('ok') is True, (exit_code, final)
+            return exit_code
 
     def cli(binary, store, *words):
         process = subprocess.run([str(binary), '--data-dir', str(store), '--config', str(config), *map(str, words)], cwd=work, env=env, capture_output=True, text=True, timeout=90)
@@ -527,13 +510,12 @@ def main():
                 raise AssertionError('fixture watchdog: ' + label)
             time.sleep(.03)
 
-    def ready(binary, store):
+    def ready(owner):
         def probe():
-            try:
-                return cli(binary, store, 'status')['ok']
-            except (OSError, ValueError, AssertionError):
-                return False
-        wait_for(probe, 'owner IPC ready')
+            assert owner.process.poll() is None, (owner.process.returncode, owner.events)
+            with owner.events.open(encoding='utf-8') as stream:
+                return any(line.endswith('\n') and json.loads(line).get('event') == 'ready' for line in stream)
+        wait_for(probe, 'owner ready frame')
 
     def thread(binary, store):
         return cli(binary, store, 'thread', 'create')['result']['thread_id']
@@ -545,7 +527,7 @@ def main():
     try:
         previous = Owner(old, data)
         owners.append(previous)
-        ready(old, data)
+        ready(previous)
         assert sql(data, 'PRAGMA user_version') == [(public_schema,)]
         seed = thread(old, data)
         first = cli(old, data, 'message', 'send', '--thread', seed, '--text', 'SYNTHETIC_SEED')['result']['message_id']
@@ -570,7 +552,10 @@ def main():
         original_sender = cli(old, data, 'message', 'get', '--message', first)['result']['sender']
         original_usage = cli(old, data, 'usage', 'get', '--thread', seed)['result']['model_attempts']['completed']
         before_nodes = sql(data, 'SELECT count(*) FROM node')[0][0]
-        previous.close(hard=True)
+        crash_exit = previous.reap(hard=True)
+        assert crash_exit == -signal.SIGKILL, crash_exit
+        crash_wal = data / 'shellboy.db-wal'
+        crash_wal_bytes = crash_wal.stat().st_size if crash_wal.exists() else 0
         owners.remove(previous)
         upgraded.mkdir()
         for filename in ['shellboy.db', 'rag.db']:
@@ -590,7 +575,7 @@ def main():
             before_ledger, before_records = ledger(fixture), snapshot(fixture)
         current = Owner(new, upgraded)
         owners.append(current)
-        ready(new, upgraded)
+        ready(current)
         with closing(sqlite3.connect((upgraded / 'shellboy.db').as_uri() + '?mode=ro', uri=True)) as fixture:
             check_migration(fixture, before_ledger, args.start_schema, args.expected_new_schema)
             preserved(fixture, before_records)
@@ -644,24 +629,24 @@ def main():
                       old_external_sender=old_sender, old_model_sender='model',
                       pending_preserved=saved_pending['delivery_status'], new_exec_sender=added,
                       old_and_new_usage='pass', conversation_search='pass', standalone_rag='pass',
-                      mock_exec='pass', owner_shutdown_exit=exit_code,
+                      mock_exec='pass', old_owner_crash_exit=crash_exit, crash_wal_bytes=crash_wal_bytes,
+                      owner_shutdown_exit=exit_code,
                       mock_response_calls=state['response_calls'], mock_embedding_calls=state['embedding_calls'],
                       old_reported=reported, new_reported=new_reported,
-                      environment='native Unix PTY; temporary synthetic stores, public old executable, loopback only',
+                      environment='native Unix serve; temporary synthetic stores, public old executable, loopback only',
                       not_covered=['Threads on an external agent connection and the session envelope they save',
                                    'real providers, real user data and an installed Core',
-                                   'Windows and Linux (the fixture needs a Unix PTY)',
+                                   'platforms other than the tested one',
                                    'a client of one version talking to an owner of the other'])
         (root / 'upgrade-result.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
         print(json.dumps(result, indent=2))
     finally:
-        for owner in owners:
-            try:
-                owner.close(hard=True)
-            except (OSError, subprocess.SubprocessError):
-                pass
-        server.shutdown()
-        server.server_close()
+        try:
+            for owner in owners:
+                owner.reap(hard=True)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == '__main__':

@@ -135,13 +135,14 @@ generator, and both files are replaced only after both were built.
 
 ## Synthetic upgrade check (#766)
 
-`scripts/check-release-upgrade.py` starts the published old executable on a
-temporary store, saves synthetic conversations, a pending message, usage and a
-standalone RAG source, stops it, copies the store, and opens the copy with the new
-executable. It checks the migration ledger and indexes, the saved rows, senders,
-usage, conversation search, RAG search, a mock `exec` and a clean stop. It
-needs a Unix PTY, loopback only, an empty fixture path, and no build: the old
-executable is the published archive's, the new one the candidate archive's.
+`scripts/check-release-upgrade.py` starts `serve` explicitly, saves synthetic
+conversations, a pending message, usage and a standalone RAG source, then kills
+and reaps the published old owner before copying its store. It opens the copy
+with the new executable and checks the migration ledger and indexes, saved rows,
+senders, usage, conversation search, RAG search, and a mock `exec`. It requests
+shutdown and verifies the new owner's final `stopped` frame and exit. It needs a
+fresh fixture path, loopback only, and no build: use the published old archive
+and the new candidate or published archive. The old release must support `serve`.
 
 ```sh
 python3 scripts/check-release-upgrade.py --old OLD_PUBLISHED_BINARY \
