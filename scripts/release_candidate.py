@@ -20,14 +20,6 @@ MAX_ARCHIVE = 512 * 1024 * 1024
 RELEASE_TARGETS = json.loads(
     (Path(__file__).resolve().parents[1] / ".github/core-release-targets.json").read_text(encoding="utf-8")
 )["include"]
-ASSEMBLE_JOB = 'Assemble validated archives, installers and SHA256SUMS'
-REQUIRED_JOBS = {f"Build {row['target']}" for row in RELEASE_TARGETS} | {
-    ASSEMBLE_JOB,
-    'Candidate installer ubuntu-22.04 sh', 'Candidate installer macos-15 sh',
-    'Candidate installer windows-latest powershell',
-    'Candidate installer windows-latest pwsh',
-}
-
 SOURCE_CI_PATH = '.github/workflows/ci.yml'
 SOURCE_CI_JOBS = (
     'quality',
@@ -36,6 +28,18 @@ SOURCE_CI_JOBS = (
     'check (macos-latest)', 'check (macos-latest shard 2)',
     'check (macos-latest shard 3)', 'check (macOS DB observation)',
 )
+
+INSTALLER_CHECKS = ('ubuntu-22.04-sh', 'macos-15-sh', 'windows-latest-powershell', 'windows-latest-pwsh')
+
+
+def evidence(api, artifact, member):
+    files = unzip(api.download(artifact['id']), max_size=65536)
+    if set(files) != {member}:
+        raise ValueError(f'invalid candidate evidence: {artifact["name"]}')
+    result = json.loads(files[member])
+    if not isinstance(result, dict) or not re.fullmatch(r'[0-9a-f]{64}', result.get('sums_sha256', '')):
+        raise ValueError(f'invalid manifest digest in candidate evidence: {artifact["name"]}')
+    return result
 
 
 def digest(data):
@@ -209,65 +213,56 @@ def verify_candidate(api, sha, tag, identifier, sums_digest):
     if (not SHA.fullmatch(sha) or not TAG.fullmatch(tag) or not re.fullmatch(r'[0-9a-f]{64}', sums_digest)
             or not 0 < identifier < 10**20):
         raise ValueError('expected exact commit SHA, stable tag, candidate run ID and SHA256SUMS digest')
+
     run = api.run(identifier)
-    if (run.get('id') != identifier or run.get('event') != 'workflow_dispatch'
-            or run.get('path') != '.github/workflows/release.yml' or run.get('head_branch') != 'main'
+    if (run.get('id') != identifier or run.get('path') != '.github/workflows/release.yml'
+            or run.get('repository', {}).get('full_name') != api.repo
             or run.get('head_repository', {}).get('full_name') != api.repo
-            or run.get('repository', {}).get('full_name') != api.repo):
+            or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'):
         raise ValueError(f'candidate run {identifier}: not a release workflow dispatch from this repository main')
-    if run.get('status') != 'completed' or run.get('conclusion') != 'success':
-        raise ValueError(f'candidate run {identifier}: not completed successfully')
-    attempt = run['run_attempt']
-    jobs = api.jobs(identifier, attempt)
-    for name in sorted(REQUIRED_JOBS):
-        rows = [job for job in jobs if job['name'] == name]
-        if len(rows) != 1 or rows[0].get('status') != 'completed' or rows[0].get('conclusion') != 'success':
-            raise ValueError(f'candidate run {identifier} attempt {attempt}: {name} must have one completed success')
-    assembly = next(job for job in jobs if job['name'] == ASSEMBLE_JOB)
-    artifacts = api.artifacts(identifier)
-    live = [item for item in artifacts if item['name'] == 'candidate-assets' and item.get('expired') is False]
-    if len(live) != 1:
-        raise ValueError(f'candidate run {identifier}: expected one live candidate-assets artifact, found {len(live)}')
-
-    # GitHub carries successful jobs forward with their original execution times.
-    # The proof upload must belong to the assembly that the latest attempt records.
-    def from_assembly(item):
-        timestamps = (assembly.get('started_at'), item.get('created_at'), assembly.get('completed_at'))
-        return (all(isinstance(t, str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', t) for t in timestamps)
-                and timestamps[0] <= timestamps[1] <= timestamps[2])
-
-    prefix = f'candidate-proof-{sha}-{tag}-a'
-    proofs = [(int(match[1]), item) for item in artifacts
-              if (match := re.fullmatch(re.escape(prefix) + r'([1-9][0-9]{0,8})', item['name']))
-              and int(match[1]) <= attempt and from_assembly(item)]
-    if len(proofs) != 1 or proofs[0][1].get('expired') is not False or not from_assembly(live[0]):
-        raise ValueError(f'candidate run {identifier}: missing, expired or ambiguous proof/assets for current assembly')
-    proof_attempt, proof_artifact = proofs[0]
-    proof_files = unzip(api.download(proof_artifact['id']), max_size=65536)
-    if set(proof_files) != {'candidate-proof.json'}:
-        raise ValueError('invalid candidate provenance artifact')
-    proof = json.loads(proof_files['candidate-proof.json'])
-    if (proof.get('repository') != api.repo or proof.get('sha') != sha or proof.get('tag') != tag
-            or proof.get('run_id') != identifier or proof.get('attempt') != proof_attempt
-            or proof.get('asset_id') != live[0]['id']):
-        raise ValueError('candidate proof does not match the selected run, source, tag and live assets')
-    files = unzip(api.download(live[0]['id']))
-    sums = verify_assets(files, tag, proof.get('sums_sha256'))
-    if digest(files['SHA256SUMS']) != sums_digest:
-        raise ValueError('verified SHA256SUMS digest does not match the requested digest')
-    current = api.run(identifier)
-    if (current.get('run_attempt') != attempt or current.get('status') != 'completed'
-            or current.get('conclusion') != 'success'):
-        raise ValueError(f'candidate run {identifier} changed during verification')
-    return {'run_id': identifier, 'attempt': attempt, 'sha': sha, 'tag': tag,
-            'sums_digest': sums_digest, 'sums': sums}, files
-
-
-def verify_tag(api, tag):
-    object_sha, sha, run, sums = tag_candidate(api, tag)
-    result, files = verify_candidate(api, sha, tag, run, sums)
+    artifacts = [item for item in api.artifacts(identifier) if item.get('expired') is False]
+    matching = []
+    for item in artifacts:
+        if not re.fullmatch(r'candidate-proof-[0-9a-f]{32}', item['name']):
+            continue
+        proof = evidence(api, item, 'candidate-proof.json')
+        if (proof.get('sums_sha256'), proof.get('sha'), proof.get('tag')) == (sums_digest, sha, tag):
+            if proof.get('repository') != api.repo or proof.get('run_id') != identifier:
+                raise ValueError(f'candidate run {identifier}: assembly proof has the wrong repository or run')
+            matching.append(proof)
+    if len(matching) != 1:
+        raise ValueError(f'candidate run {identifier}: expected one live assembly proof matching SHA, tag and sums; found {len(matching)}')
+    assets = [item for item in artifacts if item['id'] == matching[0].get('asset_id')
+              and re.fullmatch(r'candidate-assets-[0-9a-f]{32}', item['name'])]
+    if len(assets) != 1:
+        raise ValueError(f'candidate run {identifier}: assembly asset missing or expired')
+    files = unzip(api.download(assets[0]['id']))
+    sums = verify_assets(files, tag, sums_digest)
+    for check in INSTALLER_CHECKS:
+        pattern = rf'candidate-installer-{re.escape(check)}-[0-9a-f]{{32}}'
+        for item in artifacts:
+            if not re.fullmatch(pattern, item['name']):
+                continue
+            report = evidence(api, item, 'candidate-installer-result.json')
+            if report['sums_sha256'] != sums_digest:
+                continue
+            if report.get('tag') != tag:
+                raise ValueError(f'candidate run {identifier}: installer report for {check} has the wrong tag')
+            break
+        else:
+            platform, shell = check.rsplit("-", 1)
+            raise ValueError(f'candidate run {identifier}: no installer report for {platform} {shell} with these sums')
     ci_run, ci_attempt = verify_source_ci(api, sha)
-    return dict(result, tag_object=object_sha, ci_run=ci_run, ci_attempt=ci_attempt), files
+    return {'run_id': identifier, 'sha': sha, 'tag': tag, 'sums_digest': sums_digest,
+            'sums': sums, 'ci_run': ci_run, 'ci_attempt': ci_attempt}, files
+
+
+def verify_tag(api, tag, event_sha=None):
+    object_sha, sha, run, sums = tag_candidate(api, tag)
+    if event_sha is not None and event_sha != sha:
+        raise ValueError(f'{tag}: annotated tag commit differs from the tag push commit')
+    result, files = verify_candidate(api, sha, tag, run, sums)
+    return dict(result, tag_object=object_sha), files
 
 
 def main():
@@ -278,6 +273,7 @@ def main():
     dry.add_argument('--run', required=True, type=int)
     dry.add_argument('--sums', required=True)
     tagged = commands.add_parser('verify-tag', help='verify the candidate named by an existing tag')
+    tagged.add_argument('--event-sha')
     tagged.add_argument('--output', required=True, type=Path)
     guard = commands.add_parser('check-tag-ref', help='refuse if the verified tag object moved')
     guard.add_argument('--object', required=True)
@@ -291,7 +287,7 @@ def main():
     if args.command == 'verify':
         result, _ = verify_candidate(api, args.sha, args.tag, args.run, args.sums)
     else:
-        result, files = verify_tag(api, args.tag)
+        result, files = verify_tag(api, args.tag, args.event_sha)
         args.output.mkdir()
         for name, data in files.items():
             (args.output / name).write_bytes(data)

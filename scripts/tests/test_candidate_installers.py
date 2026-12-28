@@ -31,7 +31,9 @@ class CandidateAssetChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tag = self.fixture(root)
-            self.assertEqual(len(checks.verify_assets(root, tag)), 5)
+            entries, sums_digest = checks.verify_assets(root, tag)
+            self.assertEqual(len(entries), 5)
+            self.assertEqual(sums_digest, hashlib.sha256((root / 'SHA256SUMS').read_bytes()).hexdigest())
             (root / 'install.sh').write_text('tampered', encoding='utf-8')
             with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
                 checks.verify_assets(root, tag)

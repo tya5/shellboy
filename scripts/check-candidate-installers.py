@@ -29,7 +29,8 @@ def verify_assets(assets, tag):
     expected = {f'shellboy-{tag}-{target}.{suffix}' for target, suffix, _ in TARGETS.values()}
     expected.update(['install.sh', 'install.ps1'])
     entries = {}
-    for line in (assets / 'SHA256SUMS').read_text(encoding='utf-8').splitlines():
+    sums = (assets / 'SHA256SUMS').read_bytes()
+    for line in sums.decode('utf-8').splitlines():
         match = re.fullmatch(r'([0-9a-f]{64})  ([^/\\\s]+)', line)
         if not match or match[2] in entries:
             raise ValueError('invalid/duplicate checksum entry')
@@ -45,12 +46,12 @@ def verify_assets(assets, tag):
         raise ValueError('installer template marker survived assembly')
     if f'version=${{SHELLBOY_VERSION:-{tag}}}' not in unix or f"if (-not $version) {{ $version = '{tag}' }}" not in windows:
         raise ValueError('installer is not bound to the candidate version')
-    return entries
+    return entries, hashlib.sha256(sums).hexdigest()
 
 
 def check(assets, tag, schema, powershell=None):
     import platform
-    entries = verify_assets(assets, tag)
+    entries, sums_digest = verify_assets(assets, tag)
     target, suffix, executable = TARGETS[platform.system()]
     archive = f'shellboy-{tag}-{target}.{suffix}'
     with tempfile.TemporaryDirectory(prefix='shellboy-candidate-install-') as tmp:
@@ -126,7 +127,7 @@ cp "$CANDIDATE_ASSETS/${url##*/}" "$out"
         failed = run()
         assert failed.returncode != 0 and not absent.exists()
         return {'tag': tag, 'target': target, 'shell': powershell or 'sh', 'version': version,
-                'archive_sha256': entries[archive], 'binary_sha256': hashlib.sha256(original).hexdigest(),
+                'sums_sha256': sums_digest, 'archive_sha256': entries[archive], 'binary_sha256': hashlib.sha256(original).hexdigest(),
                 'fresh': 'pass', 'replacement_backup': 'pass', 'checksum_failure_preserves_state': 'pass',
                 'transport': 'strict local candidate asset mirror; unpublished public URLs not claimed tested',
                 'temporary_install_directory': True, 'version_environment_override': False}

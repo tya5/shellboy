@@ -189,12 +189,15 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+          overwrite: true
 
   assemble:
     name: Assemble validated archives, installers and SHA256SUMS
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      assets: ${{ steps.identity.outputs.assets }}
     env:
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
       SELECTED_SHA: ${{ inputs.candidate_ref }}
@@ -231,10 +234,15 @@ jobs:
           Path('dist/SHA256SUMS').write_text(''.join(lines), encoding='utf-8')
           PY
           (cd dist && sha256sum --check SHA256SUMS)
+      - name: Name immutable assembly artifacts
+        id: identity
+        run: |
+          key=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+          printf 'key=%s\nassets=candidate-assets-%s\n' "$key" "$key" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         id: assets
         with:
-          name: candidate-assets
+          name: ${{ steps.identity.outputs.assets }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0
@@ -252,14 +260,13 @@ jobs:
           assert sha == os.environ['CANDIDATE_REF']
           proof = {'repository': os.environ['GITHUB_REPOSITORY'], 'sha': sha,
                    'tag': os.environ['RELEASE_TAG'], 'run_id': int(os.environ['GITHUB_RUN_ID']),
-                   'attempt': int(os.environ['GITHUB_RUN_ATTEMPT']),
                    'asset_id': int(os.environ['ASSET_ID']),
                    'sums_sha256': hashlib.sha256(Path('dist/SHA256SUMS').read_bytes()).hexdigest()}
           Path('candidate-proof.json').write_text(json.dumps(proof, sort_keys=True), encoding='utf-8')
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: candidate-proof-${{ inputs.candidate_ref }}-${{ inputs.release_tag }}-a${{ github.run_attempt }}
+          name: candidate-proof-${{ steps.identity.outputs.key }}
           path: candidate-proof.json
           if-no-files-found: error
           retention-days: 90
@@ -294,7 +301,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: candidate-assets
+          name: ${{ needs.assemble.outputs.assets }}
           path: candidate-dist
       - name: Check out release verification tools
         uses: actions/checkout@v4
@@ -304,6 +311,7 @@ jobs:
           sparse-checkout: scripts
           persist-credentials: false
       - name: Verify stamped scripts and isolated native installation
+        id: verified
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
@@ -315,9 +323,10 @@ jobs:
           else
             python .release-workflow/scripts/check-candidate-installers.py --assets candidate-dist --tag "$RELEASE_TAG" --schema docs/reference/protocol.schema.json --powershell "$INSTALLER_SHELL" --report candidate-installer-result.json
           fi
+          echo "report_key=$(python -c 'import uuid; print(uuid.uuid4().hex)')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: candidate-installer-${{ matrix.os }}-${{ matrix.shell }}
+          name: candidate-installer-${{ matrix.os }}-${{ matrix.shell }}-${{ steps.verified.outputs.report_key }}
           path: candidate-installer-result.json
           if-no-files-found: error
           retention-days: 30
@@ -340,7 +349,16 @@ jobs:
           persist-credentials: false
       - name: Verify annotated tag, checked assets, and exact source CI
         id: verified
-        run: python3 scripts/release_candidate.py verify-tag --tag "$RELEASE_TAG" --output dist > candidate.json
+        shell: bash
+        env:
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            args+=(--event-sha "$EVENT_SHA")
+          fi
+          python3 scripts/release_candidate.py verify-tag --tag "$RELEASE_TAG" --output dist "${args[@]}" > candidate.json
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.verified.outputs.sha }}
@@ -362,7 +380,7 @@ jobs:
               raise SystemExit(f"Cannot publish: {source} is empty")
 
           v = json.loads(Path('candidate.json').read_text())
-          evidence = (f"Candidate run: {v['run_id']} (attempt {v['attempt']})\n"
+          evidence = (f"Candidate run: {v['run_id']}\n"
                       f"Candidate sums digest: {v['sums_digest']}\nTag object: {v['tag_object']}\n"
                       f"Commit: {v['sha']}\nThree-OS CI run: {v['ci_run']} (attempt {v['ci_attempt']})\n"
                       f"\nSHA256SUMS:\n```\n{v['sums']}```\n")
