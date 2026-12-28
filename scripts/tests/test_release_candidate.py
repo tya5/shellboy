@@ -144,15 +144,21 @@ class CandidateTests(unittest.TestCase):
         _, files = rc.verify_candidate(self.api, SHA, TAG, self.api.run_id, new_sums)
         self.assertEqual(files, new_files)
 
-    def test_expired_asset_refuses(self):
+    def test_no_live_assembly_copy_refuses(self):
         self.api.artifact_rows[0]['expired'] = True
         with self.assertRaises(ValueError):
             self.dry_run()
 
-    def test_multiple_assembly_records_for_same_sums_refuse(self):
+    def test_two_live_assembly_copies_pass(self):
         self.api.add_assembly(self.api.files)
-        with self.assertRaises(ValueError):
-            self.dry_run()
+        _, files = self.dry_run()
+        self.assertEqual(files, self.api.files)
+
+    def test_live_assembly_copy_passes_after_older_copy_expires(self):
+        self.api.add_assembly(self.api.files)
+        self.api.artifact_rows[0]['expired'] = True
+        _, files = self.dry_run()
+        self.assertEqual(files, self.api.files)
 
     def test_red_source_ci_refuses_before_tagging(self):
         self.api.source_green = False
@@ -164,7 +170,8 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rc.verify_tag(self.api, TAG, event_sha='d' * 40)
 
-    def test_asset_check_detects_corrupt_file(self):
+    def test_corrupt_live_copy_refuses_without_trying_another(self):
+        self.api.add_assembly(self.api.files)
         asset_id = self.api.artifact_rows[0]['id']
         self.api.downloads[asset_id] = archive(dict(self.api.files, **{'install.sh': b'changed'}))
         with self.assertRaises(ValueError):
