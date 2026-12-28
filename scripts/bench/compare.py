@@ -798,6 +798,8 @@ def measure_startup(argv, cwd, env, timeout=60):
 
 
 def measure_startups(agent, runs):
+    if isinstance(agent, Shellboy) and sys.platform != 'linux':
+        raise RuntimeError('Shellboy cold startup requires Linux for owner exit observation')
     samples = []
     for _ in range(runs):
         with tempfile.TemporaryDirectory(prefix=f'startup-{agent.name}-') as scratch:
@@ -807,7 +809,11 @@ def measure_startups(agent, runs):
             try:
                 samples.append(measure_startup(agent.tui_argv(root), workspace, env))
             finally:
-                agent.clean()
+                try:
+                    if isinstance(agent, Shellboy):
+                        footprint.stop_cold_owner(agent.binary, root, workspace, env)
+                finally:
+                    agent.clean()
     return samples
 
 

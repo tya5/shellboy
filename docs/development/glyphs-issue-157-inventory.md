@@ -76,7 +76,7 @@ Baseline: `ee731ad^..ee731ad`; compared with 0.6.0 base `358ed63`. Counts below 
 | `–` | `src/ui/presentation.rs` old lines 3428 (1 occurrences) |
 | `×` | `src/ui/presentation.rs` old lines 4742 (2 occurrences) |
 | `≥` | `src/ui/watch.rs` old lines 1581 (2 occurrences) |
-| `┌` | `scripts/check-composer.py` old lines 41 (1 occurrences); `scripts/check-input-bands.py` old lines 108,128 (2 occurrences); `scripts/check-work-observability.py` old lines 155 (1 occurrences) |
+| `┌` | `scripts/check-composer.py` old lines 41 (1 occurrences); `scripts/check-input-bands.py` old lines 108,128 (2 occurrences) |
 
 ## Docs Locations
 
