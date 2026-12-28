@@ -23,6 +23,14 @@ their saved session envelopes, real providers, real user data or an installed
 Core, Windows or Linux upgrades, or a client of one version talking to an owner
 of the other. It did not exercise rollback.
 
+**Correction (2026-12-28, after the tag):** The original synthetic run proved
+migration 105 to 106, the subsequent reads, and the client's exit. It did not
+prove a copy after a confirmed owner crash or a clean owner shutdown. A later
+macOS arm64 run at `64f8fc0e` used the digest-verified public v0.31.0 and v0.32.0
+archives. The old owner was killed and reaped before backup, with a 4,185,952-byte
+SQLite WAL present. Migration 106 was the only ledger addition; saved rows and
+held input survived. The new owner emitted `stopped` with `ok: true` and exited 0.
+
 Earlier candidates were not used:
 
 - [52159423981](https://github.com/tya5/shellboy/actions/runs/52159423981) on the

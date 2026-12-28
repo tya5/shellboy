@@ -334,13 +334,60 @@ def input_ready(text):
     return '\u5165\u529b\u3067\u304d\u307e\u3059' in text or 'Ready for input' in text
 
 
+def stop_cold_owner(binary, root, cwd, env):
+    data, config = root / 'data', root / 'config.toml'
+    command = [str(binary.resolve()), '--data-dir', str(data), '--config', str(config)]
+    expected = b'\0'.join(os.fsencode(word) for word in command + ['serve']) + b'\0'
+    try:
+        holder = json.loads((data / 'owner.lock').read_bytes())
+        pid = holder['pid']
+        if holder['mode'] != 'serve' or type(pid) is not int or pid <= 1:
+            raise ValueError('not a serve holder')
+        cmdline = Path(f'/proc/{pid}/cmdline')
+        if cmdline.read_bytes() != expected:
+            raise ValueError('holder does not match the disposable profile')
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f'Owner not observed; an owner may still be running for {data}') from exc
+
+    def still_running():
+        try:
+            # A zombie has an empty cmdline. A recycled PID is not this owner.
+            return cmdline.read_bytes() == expected
+        except (ProcessLookupError, FileNotFoundError):
+            return False
+
+    def wait_for_exit(deadline):
+        while still_running():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(.03)
+        return True
+
+    deadline = time.monotonic() + 10
+    try:
+        result = subprocess.run(command + ['shutdown'], cwd=cwd, env=env,
+                                capture_output=True, timeout=10)
+        if result.returncode or json.loads(result.stdout).get('ok') is not True:
+            raise RuntimeError('Cold owner did not accept shutdown')
+        if not wait_for_exit(deadline):
+            raise TimeoutError('Cold owner did not exit after shutdown')
+    finally:
+        if still_running():
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if not wait_for_exit(time.monotonic() + 10):
+                raise TimeoutError(f'Cold owner did not exit after SIGKILL: {data}')
+
+
 def measure_startup(binary):
     import fcntl
     import pty
     import struct
     import termios
     with tempfile.TemporaryDirectory(prefix='shellboy-startup-') as scratch:
-        root = Path(scratch)
+        root = Path(scratch).resolve()
         env = isolated_env(root)
         config = configure(root, 'http://127.0.0.1:9/v1')
         master, slave = pty.openpty()
@@ -376,23 +423,28 @@ def measure_startup(binary):
                                 'cols': 100, 'rows': 36, 'cold_data_dir': True}
             raise TimeoutError('PTY startup/input watchdog: ' + frames.completed_text)
         finally:
-            if slave is not None:
-                os.close(slave)
-            if process is not None and process.poll() is None:
-                os.write(master, b'\x11')
-                deadline = time.monotonic() + 10
-                while process.poll() is None and time.monotonic() < deadline:
-                    if select.select([master], [], [], .05)[0]:
-                        try:
-                            os.read(master, 65536)
-                        except OSError:
-                            break
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=10)
-            os.close(master)
-            if process is not None and process.returncode != 0:
-                raise RuntimeError('TUI did not shut down cleanly')
+            try:
+                if slave is not None:
+                    os.close(slave)
+                if process is not None and process.poll() is None:
+                    try:
+                        os.write(master, b'\x11')
+                        deadline = time.monotonic() + 10
+                        while process.poll() is None and time.monotonic() < deadline:
+                            if select.select([master], [], [], .05)[0]:
+                                os.read(master, 65536)
+                    except OSError:
+                        pass
+                    finally:
+                        if process.poll() is None:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        process.wait(timeout=10)
+                if process is not None and process.returncode != 0:
+                    raise RuntimeError('TUI did not shut down cleanly')
+            finally:
+                os.close(master)
+                if process is not None:
+                    stop_cold_owner(binary, root, root, env)
 
 
 def main():
@@ -436,7 +488,8 @@ def main():
     with args.out.open('x') as output:
         json.dump(result, output, indent=2)
         output.write('\n')
-    print(json.dumps({'status': result['status'], 'out': str(args.out)}))
+    print(json.dumps({'status': result['status'], 'out': str(args.out),
+                      **({'error': result['error']} if result['status'] == 'error' else {})}))
     return 0 if result['status'] == 'complete' else 1
 
 

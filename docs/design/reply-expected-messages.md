@@ -824,7 +824,7 @@ text. `message get` `answer_node_id` stays until step 2.
   `src/frontend/inspection_tests.rs`, `src/control/driver/preparation_tests.rs`,
   `src/control/driver/revisit_tests.rs`, `src/tui_client_operations.rs`
   tests.
-- Scripts: `scripts/check-observability-cli.py`, `scripts/bench/footprint.py`.
+- Benchmark: `scripts/bench/footprint.py`.
 - Guides: `cli-reference.md`, `delegation.md`, `agent-guide.md`,
   `recovery-and-storage.md`.
 - Designs: `thread-observation.md`, `protocol.md`, `cli.md` (#65 sections and
