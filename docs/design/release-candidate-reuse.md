@@ -1,8 +1,10 @@
 # Release Candidate Reuse
 
-Status: **expiry policy A approved**; implementation and non-publishing tests
-are authorized. Issue #161 applies after the 0.6.1 publication. Actual release
-publication is not authorized by this decision.
+Status: **superseded by #789.** For the binding procedure, see
+[publication: installer assets](../development/publication.md#installer-assets-63-releases-after-v030).
+An annotated tag names a single verified candidate; publication does not search,
+build replacement assets, or reuse a pushed tag after its checked assets expire.
+The prior #161 decision below is retained for historical reference only.
 
 ## Existing Behavior And Constraints
 
