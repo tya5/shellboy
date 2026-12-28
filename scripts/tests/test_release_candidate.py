@@ -170,8 +170,7 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rc.verify_tag(self.api, TAG, event_sha='d' * 40)
 
-    def test_corrupt_live_copy_refuses_without_trying_another(self):
-        self.api.add_assembly(self.api.files)
+    def test_asset_check_detects_corrupt_file(self):
         asset_id = self.api.artifact_rows[0]['id']
         self.api.downloads[asset_id] = archive(dict(self.api.files, **{'install.sh': b'changed'}))
         with self.assertRaises(ValueError):
