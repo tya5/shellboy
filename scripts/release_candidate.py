@@ -118,10 +118,7 @@ class GitHub:
             result.extend(items)
             if len(items) < 100:
                 return result
-        raise ValueError('candidate search reached pagination bound; cannot prove absence')
-
-    def runs(self):
-        return self.pages('actions/workflows/release.yml/runs?event=workflow_dispatch&status=success', 'workflow_runs')
+        raise ValueError('GitHub listing reached pagination bound')
 
     def ci_runs(self, sha):
         return self.pages(f'actions/workflows/ci.yml/runs?head_sha={sha}&status=completed', 'workflow_runs')
@@ -174,137 +171,139 @@ def verify_source_ci(api, sha):
     raise ValueError(f'no qualifying source CI for {sha}: {detail or "no completed exact-SHA CI run"}')
 
 
-def candidate_run(api, run):
-    return (run.get('status') == 'completed' and run.get('conclusion') == 'success'
-            and run.get('event') == 'workflow_dispatch' and run.get('path') == '.github/workflows/release.yml'
-            and run.get('head_branch') == 'main' and run.get('head_repository', {}).get('full_name') == api.repo)
+
+def tag_ref(api, tag):
+    if not TAG.fullmatch(tag):
+        raise ValueError('expected stable vX.Y.Z tag')
+    ref = api.get(f'git/ref/tags/{tag}')
+    obj = ref['object']
+    if ref.get('ref') != f'refs/tags/{tag}' or obj.get('type') != 'tag' or not SHA.fullmatch(obj.get('sha', '')):
+        raise ValueError(f'{tag} must name an annotated tag object')
+    return obj['sha']
 
 
-def candidate_matches(api, run, artifacts, sha, tag):
-    title = re.fullmatch(r'Candidate ([0-9a-f]{40}) (v[0-9]+\.[0-9]+\.[0-9]+)',
-                         run.get('display_title') or '')
-    if title:
-        return title.groups() == (sha, tag)
-    identities = {match.groups()[:2] for item in artifacts
-                  if (match := re.fullmatch(r'candidate-proof-([0-9a-f]{40})-(v[0-9]+\.[0-9]+\.[0-9]+)-a([1-9][0-9]{0,8})',
-                                            item['name'])) and int(match[3]) <= run['run_attempt']}
-    if len(identities) == 1:
-        return (sha, tag) in identities
-    if not identities:
-        # Legacy run titles did not expose dispatch inputs. A skipped assembly
-        # or identity step proves this was not a candidate dispatch.
-        assembly = [job for job in api.jobs(run['id'], run['run_attempt']) if job['name'] == ASSEMBLE_JOB]
-        if len(assembly) == 1:
-            steps = [step for step in assembly[0].get('steps', []) if step['name'] == 'Record candidate identity']
-            if assembly[0].get('conclusion') == 'skipped' or (len(steps) == 1 and steps[0].get('conclusion') == 'skipped'):
-                return False
-    raise ValueError(f'legacy release run {run["id"]}: cannot establish candidate identity for {sha} {tag}; '
-                     f'validate a new candidate before publishing')
+def require_tag_ref(api, tag, expected):
+    if tag_ref(api, tag) != expected:
+        raise ValueError(f'{tag}: tag object changed before publication')
 
 
-def newest_proof(run, artifacts, sha, tag):
+def tag_candidate(api, tag):
+    object_sha = tag_ref(api, tag)
+    obj = api.get(f'git/tags/{object_sha}')
+    target = obj['object']
+    if (obj.get('sha') != object_sha or obj.get('tag') != tag or target.get('type') != 'commit'
+            or not SHA.fullmatch(target.get('sha', ''))):
+        raise ValueError(f'{tag}: annotated tag must have the same name and directly target a commit')
+
+    def field(name, pattern):
+        rows = [line for line in obj['message'].splitlines() if re.match(rf'^\s*{name}\s*:', line, re.I)]
+        match = re.fullmatch(rf'{name}: ({pattern})', rows[0]) if len(rows) == 1 else None
+        if not match:
+            raise ValueError(f'{tag}: expected exactly one valid {name} line')
+        return match[1]
+
+    return object_sha, target['sha'], int(field('Candidate-Run', r'[1-9][0-9]{0,19}')), field('Candidate-Sums', r'[0-9a-f]{64}')
+
+
+def verify_candidate(api, sha, tag, identifier, sums_digest):
+    if (not SHA.fullmatch(sha) or not TAG.fullmatch(tag) or not re.fullmatch(r'[0-9a-f]{64}', sums_digest)
+            or not 0 < identifier < 10**20):
+        raise ValueError('expected exact commit SHA, stable tag, candidate run ID and SHA256SUMS digest')
+    run = api.run(identifier)
+    if (run.get('id') != identifier or run.get('event') != 'workflow_dispatch'
+            or run.get('path') != '.github/workflows/release.yml' or run.get('head_branch') != 'main'
+            or run.get('head_repository', {}).get('full_name') != api.repo
+            or run.get('repository', {}).get('full_name') != api.repo):
+        raise ValueError(f'candidate run {identifier}: not a release workflow dispatch from this repository main')
+    if run.get('status') != 'completed' or run.get('conclusion') != 'success':
+        raise ValueError(f'candidate run {identifier}: not completed successfully')
+    attempt = run['run_attempt']
+    jobs = api.jobs(identifier, attempt)
+    for name in sorted(REQUIRED_JOBS):
+        rows = [job for job in jobs if job['name'] == name]
+        if len(rows) != 1 or rows[0].get('status') != 'completed' or rows[0].get('conclusion') != 'success':
+            raise ValueError(f'candidate run {identifier} attempt {attempt}: {name} must have one completed success')
+    assembly = next(job for job in jobs if job['name'] == ASSEMBLE_JOB)
+    artifacts = api.artifacts(identifier)
+    live = [item for item in artifacts if item['name'] == 'candidate-assets' and item.get('expired') is False]
+    if len(live) != 1:
+        raise ValueError(f'candidate run {identifier}: expected one live candidate-assets artifact, found {len(live)}')
+
+    # GitHub carries successful jobs forward with their original execution times.
+    # The proof upload must belong to the assembly that the latest attempt records.
+    def from_assembly(item):
+        timestamps = (assembly.get('started_at'), item.get('created_at'), assembly.get('completed_at'))
+        return (all(isinstance(t, str) and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', t) for t in timestamps)
+                and timestamps[0] <= timestamps[1] <= timestamps[2])
+
     prefix = f'candidate-proof-{sha}-{tag}-a'
-    eligible = [(int(suffix), item) for item in artifacts if item['name'].startswith(prefix)
-                and re.fullmatch(r'[1-9][0-9]{0,8}', suffix := item['name'][len(prefix):])
-                and int(suffix) <= run['run_attempt']]
-    if not eligible:
-        raise ValueError(f'candidate run {run["id"]}: no eligible provenance artifact for {sha} {tag}')
-    attempt = max(attempt for attempt, _ in eligible)
-    latest = [item for number, item in eligible if number == attempt]
-    if len(latest) != 1:
-        raise ValueError(f'candidate run {run["id"]}: duplicate candidate provenance for attempt {attempt}')
-    return attempt, latest[0]
-
-
-def read_proof(api, run, selection, sha, tag):
-    attempt, artifact = selection
-    try:
-        proof_files = unzip(api.download(artifact['id']), max_size=65536)
-    except urllib.error.URLError as error:
-        raise ValueError(f'candidate run {run["id"]}: provenance unavailable') from error
+    proofs = [(int(match[1]), item) for item in artifacts
+              if (match := re.fullmatch(re.escape(prefix) + r'([1-9][0-9]{0,8})', item['name']))
+              and int(match[1]) <= attempt and from_assembly(item)]
+    if len(proofs) != 1 or proofs[0][1].get('expired') is not False or not from_assembly(live[0]):
+        raise ValueError(f'candidate run {identifier}: missing, expired or ambiguous proof/assets for current assembly')
+    proof_attempt, proof_artifact = proofs[0]
+    proof_files = unzip(api.download(proof_artifact['id']), max_size=65536)
     if set(proof_files) != {'candidate-proof.json'}:
-        raise ValueError(f'candidate run {run["id"]}: invalid candidate provenance artifact')
+        raise ValueError('invalid candidate provenance artifact')
     proof = json.loads(proof_files['candidate-proof.json'])
     if (proof.get('repository') != api.repo or proof.get('sha') != sha or proof.get('tag') != tag
-            or proof.get('run_id') != run['id'] or proof.get('attempt') != attempt
-            or not re.fullmatch(r'[0-9a-f]{64}', proof.get('sums_sha256', ''))):
-        raise ValueError(f'candidate run {run["id"]}: candidate provenance does not match selected run and tag')
-    return proof
+            or proof.get('run_id') != identifier or proof.get('attempt') != proof_attempt
+            or proof.get('asset_id') != live[0]['id']):
+        raise ValueError('candidate proof does not match the selected run, source, tag and live assets')
+    files = unzip(api.download(live[0]['id']))
+    sums = verify_assets(files, tag, proof.get('sums_sha256'))
+    if digest(files['SHA256SUMS']) != sums_digest:
+        raise ValueError('verified SHA256SUMS digest does not match the requested digest')
+    current = api.run(identifier)
+    if (current.get('run_attempt') != attempt or current.get('status') != 'completed'
+            or current.get('conclusion') != 'success'):
+        raise ValueError(f'candidate run {identifier} changed during verification')
+    return {'run_id': identifier, 'attempt': attempt, 'sha': sha, 'tag': tag,
+            'sums_digest': sums_digest, 'sums': sums}, files
 
 
-def available_assets(artifacts, proof):
-    return [item for item in artifacts if item['id'] == proof.get('asset_id')
-            and item['name'] == 'candidate-assets' and not item.get('expired')]
-
-
-def plan(api, sha, tag):
-    if not SHA.fullmatch(sha) or not TAG.fullmatch(tag):
-        raise ValueError('expected exact 40-digit SHA and stable vX.Y.Z tag')
-    runs = sorted((run for run in api.runs() if candidate_run(api, run)),
-                  key=lambda run: (run['created_at'], run['id']), reverse=True)
-    for index, run in enumerate(runs):
-        artifacts = api.artifacts(run['id'])
-        if not candidate_matches(api, run, artifacts, sha, tag):
-            continue
-        selection = newest_proof(run, artifacts, sha, tag)
-        if selection[1].get('expired'):
-            raise ValueError(f'candidate run {run["id"]}: provenance expired; rerun candidate.sh {sha}, validate the candidate, then rerun release workflow without retagging')
-        proof = read_proof(api, run, selection, sha, tag)
-        jobs = api.jobs(run['id'], run['run_attempt'])
-        passed = {job['name'] for job in jobs if job.get('conclusion') == 'success'}
-        if not REQUIRED_JOBS <= passed:
-            raise ValueError(f'candidate run {run["id"]}: native build or installer checks not successful')
-        if len(available_assets(artifacts, proof)) != 1:
-            raise ValueError(f'candidate run {run["id"]}: candidate-assets missing or expired; rerun candidate.sh {sha}, validate the candidate, then rerun release workflow without retagging')
-        try:
-            files = unzip(api.download(proof['asset_id']))
-        except (urllib.error.HTTPError, urllib.error.URLError) as error:
-            raise ValueError(f'candidate run {run["id"]}: candidate-assets unavailable; rerun candidate.sh {sha}, validate the candidate, then rerun release workflow without retagging') from error
-        sums = verify_assets(files, tag, proof['sums_sha256'])
-        for older in runs[index + 1:]:
-            older_artifacts = api.artifacts(older['id'])
-            if not any(item['name'] == 'candidate-assets' and not item.get('expired') for item in older_artifacts):
-                continue
-            if not candidate_matches(api, older, older_artifacts, sha, tag):
-                continue
-            older_selection = newest_proof(older, older_artifacts, sha, tag)
-            if older_selection[1].get('expired'):
-                raise ValueError(f'candidate run {older["id"]}: available assets have expired provenance')
-            older_proof = read_proof(api, older, older_selection, sha, tag)
-            if not available_assets(older_artifacts, older_proof):
-                raise ValueError(f'candidate run {older["id"]}: cannot resolve available assets to provenance')
-            raise ValueError('multiple available candidates match; resolve ambiguity before release')
-        current = api.run(run['id'])
-        if (current.get('run_attempt') != run['run_attempt'] or current.get('status') != 'completed'
-                or current.get('conclusion') != 'success'):
-            raise ValueError(f'run {run["id"]} changed during candidate verification; retry')
-        return {'route': 'reuse', 'run_id': run['id'], 'attempt': run['run_attempt'],
-                'sha': sha, 'tag': tag, 'sums': sums, 'files': files}
-    return {'route': 'build', 'sha': sha, 'tag': tag}
+def verify_tag(api, tag):
+    object_sha, sha, run, sums = tag_candidate(api, tag)
+    result, files = verify_candidate(api, sha, tag, run, sums)
+    ci_run, ci_attempt = verify_source_ci(api, sha)
+    return dict(result, tag_object=object_sha, ci_run=ci_run, ci_attempt=ci_attempt), files
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sha', required=True)
-    parser.add_argument('--tag', required=True)
-    parser.add_argument('--output', type=Path, required=True)
+    commands = parser.add_subparsers(dest='command', required=True)
+    dry = commands.add_parser('verify', help='verify one candidate before tagging')
+    dry.add_argument('--sha', required=True)
+    dry.add_argument('--run', required=True, type=int)
+    dry.add_argument('--sums', required=True)
+    tagged = commands.add_parser('verify-tag', help='verify the candidate named by an existing tag')
+    tagged.add_argument('--output', required=True, type=Path)
+    guard = commands.add_parser('check-tag-ref', help='refuse if the verified tag object moved')
+    guard.add_argument('--object', required=True)
+    for command in (dry, tagged, guard):
+        command.add_argument('--tag', required=True)
     args = parser.parse_args()
-    result = plan(GitHub(os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN']), args.sha, args.tag)
-    args.output.mkdir(parents=True, exist_ok=True)
-    files = result.pop('files', {})
-    for name, data in files.items():
-        (args.output / name).write_bytes(data)
+    api = GitHub(os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN'])
+    if args.command == 'check-tag-ref':
+        require_tag_ref(api, args.tag, args.object)
+        return
+    if args.command == 'verify':
+        result, _ = verify_candidate(api, args.sha, args.tag, args.run, args.sums)
+    else:
+        result, files = verify_tag(api, args.tag)
+        args.output.mkdir()
+        for name, data in files.items():
+            (args.output / name).write_bytes(data)
+        if os.environ.get('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+                print(f"sha={result['sha']}\ntag_object={result['tag_object']}", file=out)
     print(json.dumps(result, sort_keys=True))
-    if os.environ.get('GITHUB_OUTPUT'):
-        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
-            print(f"route={result['route']}", file=out)
-            print(f"candidate_run={result.get('run_id', '')}", file=out)
-            print(f"candidate_attempt={result.get('attempt', '')}", file=out)
 
 
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, KeyError, OSError, urllib.error.URLError, zipfile.BadZipFile) as error:
-        print(f'release candidate selection failed: {error}', file=sys.stderr)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, zipfile.BadZipFile) as error:
+        print(f'release candidate verification failed: {error}', file=sys.stderr)
         sys.exit(1)

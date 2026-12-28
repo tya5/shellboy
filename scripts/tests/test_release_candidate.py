@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import sys
 import unittest
-import urllib.error
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -22,189 +21,152 @@ def archive(files):
     return buffer.getvalue()
 
 
-def run(identifier):
-    return {'id': identifier, 'created_at': f'2026-01-{identifier:02}T00:00:00Z',
-            'run_attempt': 1, 'status': 'completed', 'conclusion': 'success',
-            'event': 'workflow_dispatch', 'path': '.github/workflows/release.yml',
-            'head_branch': 'main', 'head_repository': {'full_name': REPO}}
-
-
 class FakeGitHub:
     repo = REPO
+    tag_object = 'b' * 40
+    run_id = 52184839300
+    started = '2026-12-27T23:29:27Z'
+    completed = '2026-12-27T23:29:43Z'
 
     def __init__(self):
-        self.runs_data = [run(2)]
         self.files = {name: name.encode() for name in rc.expected_files(TAG)}
         self.files['SHA256SUMS'] = ''.join(
             f'{rc.digest(data)}  {name}\n' for name, data in sorted(self.files.items())
         ).encode()
-        self.data = {}
-        self.artifacts_data = {}
-        self.add_candidate(2)
+        self.sums = rc.digest(self.files['SHA256SUMS'])
+        self.ref = {'ref': f'refs/tags/{TAG}', 'object': {'type': 'tag', 'sha': self.tag_object}}
+        self.tag = {'sha': self.tag_object, 'tag': TAG, 'object': {'type': 'commit', 'sha': SHA},
+                    'message': f'Release {TAG}\n\nCandidate-Run: {self.run_id}\nCandidate-Sums: {self.sums}\n'}
+        self.current = {'id': self.run_id, 'event': 'workflow_dispatch', 'head_branch': 'main',
+                        'path': '.github/workflows/release.yml',
+                        'repository': {'full_name': REPO}, 'head_repository': {'full_name': REPO},
+                        'run_attempt': 3, 'status': 'completed', 'conclusion': 'success'}
+        self.job_rows = [{'name': name, 'status': 'completed', 'conclusion': 'success',
+                          'started_at': self.started, 'completed_at': self.completed} for name in rc.REQUIRED_JOBS]
+        self.artifact_rows = []
+        self.downloads = {}
         self.changed = False
-        self.legacy_identity = "success"
+        self.add_assembly(1, self.files)
 
-    def add_candidate(self, identifier, expired=False, *, attempt=1, files=None):
-        proof_id = identifier * 10 if attempt == 1 else identifier * 100 + 2 * attempt
-        asset_id = proof_id + 1
-        files = self.files if files is None else files
-        proof = {'repository': REPO, 'sha': SHA, 'tag': TAG, 'run_id': identifier,
-                 'attempt': attempt, 'asset_id': asset_id,
-                 'sums_sha256': rc.digest(files['SHA256SUMS'])}
-        self.data[proof_id] = archive({'candidate-proof.json': json.dumps(proof)})
-        self.data[asset_id] = archive(files)
-        self.artifacts_data.setdefault(identifier, []).extend([
-            {'id': proof_id, 'name': f'candidate-proof-{SHA}-{TAG}-a{attempt}', 'expired': False},
-            {'id': asset_id, 'name': 'candidate-assets', 'expired': expired},
+    def add_assembly(self, attempt, files, created='2026-12-27T23:29:40Z'):
+        proof_id, asset_id = attempt * 10, attempt * 10 + 1
+        proof = {'repository': REPO, 'sha': SHA, 'tag': TAG, 'run_id': self.run_id,
+                 'attempt': attempt, 'asset_id': asset_id, 'sums_sha256': rc.digest(files['SHA256SUMS'])}
+        self.downloads[proof_id] = archive({'candidate-proof.json': json.dumps(proof)})
+        self.downloads[asset_id] = archive(files)
+        self.artifact_rows.extend([
+            {'id': proof_id, 'name': f'candidate-proof-{SHA}-{TAG}-a{attempt}', 'expired': False, 'created_at': created},
+            {'id': asset_id, 'name': 'candidate-assets', 'expired': False, 'created_at': created},
         ])
 
-    def runs(self): return self.runs_data
-    def artifacts(self, identifier): return self.artifacts_data[identifier]
-    def download(self, identifier): return self.data[identifier]
-    def jobs(self, identifier, attempt):
-        candidate = next(r for r in self.runs_data if r['id'] == identifier)
-        if attempt != candidate['run_attempt']:
-            return []
-        return [dict(name=name, conclusion='success', steps=
-                     [{'name': 'Record candidate identity', 'conclusion': self.legacy_identity}]
-                     if name == rc.ASSEMBLE_JOB else []) for name in rc.REQUIRED_JOBS]
+    def get(self, path):
+        return {f'git/ref/tags/{TAG}': self.ref, f'git/tags/{self.tag_object}': self.tag}[path]
+
     def run(self, identifier):
-        current = dict(next(r for r in self.runs_data if r['id'] == identifier))
+        return {self.run_id: self.current}[identifier]
+
+    def artifacts(self, identifier):
+        return {self.run_id: self.artifact_rows}[identifier]
+
+    def jobs(self, identifier, attempt):
+        if identifier == self.run_id and attempt == 3:
+            return self.job_rows
+        if identifier == 20 and attempt == 1:
+            return [{'name': name, 'status': 'completed', 'conclusion': 'success'} for name in rc.SOURCE_CI_JOBS]
+        return []
+
+    def ci_runs(self, sha):
+        return [{'id': 20, 'head_sha': SHA, 'path': '.github/workflows/ci.yml', 'run_attempt': 1,
+                 'status': 'completed', 'conclusion': 'success'}]
+
+    def download(self, identifier):
         if self.changed:
-            current['run_attempt'] = 2
-        return current
+            self.current['run_attempt'] = 4
+        return self.downloads[identifier]
 
 
-class PlanTests(unittest.TestCase):
-    def setUp(self): self.api = FakeGitHub()
+class CandidateTests(unittest.TestCase):
+    def setUp(self):
+        self.api = FakeGitHub()
 
-    def plan(self): return rc.plan(self.api, SHA, TAG)
+    def dry_run(self):
+        return rc.verify_candidate(self.api, SHA, TAG, self.api.run_id, self.api.sums)
 
-    def test_reuse_is_byte_identical(self):
-        result = self.plan()
-        self.assertEqual(result['route'], 'reuse')
-        self.assertEqual(result['files'], self.api.files)
+    def test_partial_installer_rerun_accepts_original_bytes(self):
+        result, files = self.dry_run()
+        self.assertEqual((result['run_id'], result['attempt']), (self.api.run_id, 3))
+        self.assertEqual(files, self.api.files)
 
-    def test_partial_rerun_reuses_original_checked_files(self):
-        self.api.runs_data[0]['run_attempt'] = 3
-        result = self.plan()
-        self.assertEqual(result['route'], 'reuse')
-        self.assertEqual(result['attempt'], 3)
-        self.assertEqual(result['files'], self.api.files)
+    def test_tagged_publication_uses_the_annotated_object(self):
+        result, files = rc.verify_tag(self.api, TAG)
+        self.assertEqual((result['tag_object'], result['sha'], result['ci_run']), (self.api.tag_object, SHA, 20))
+        self.assertEqual(files, self.api.files)
+        self.api.tag['object']['type'] = 'tag'
+        with self.assertRaises(ValueError):
+            rc.verify_tag(self.api, TAG)
 
-    def test_rerun_assembly_uses_newer_proof(self):
-        self.api.runs_data[0]['run_attempt'] = 3
+    def test_missing_duplicate_and_malformed_tag_lines_refuse(self):
+        message = self.api.tag['message']
+        for key in ('Candidate-Run', 'Candidate-Sums'):
+            original = next(line for line in message.splitlines() if line.startswith(key))
+            for replacement in ('', original + '\n' + original, f'{key}: invalid'):
+                with self.subTest(key=key, replacement=replacement):
+                    self.api.tag['message'] = message.replace(original, replacement)
+                    with self.assertRaises(ValueError) as error:
+                        rc.verify_tag(self.api, TAG)
+                    self.assertIn(key, str(error.exception))
+
+    def test_tag_digest_mismatch_refuses(self):
+        self.api.tag['message'] = self.api.tag['message'].replace(self.api.sums, 'c' * 64)
+        with self.assertRaises(ValueError):
+            rc.verify_tag(self.api, TAG)
+
+    def test_new_assembly_cannot_publish_other_bytes(self):
         new_files = dict(self.api.files)
         del new_files['SHA256SUMS']
-        new_files['install.sh'] = b'reassembled installer'
+        new_files['install.sh'] = b'new installer'
         new_files['SHA256SUMS'] = ''.join(
             f'{rc.digest(data)}  {name}\n' for name, data in sorted(new_files.items())
         ).encode()
-        self.api.add_candidate(2, attempt=2, files=new_files)
-        self.assertEqual(self.plan()['files'], new_files)
-
-    def test_known_candidate_without_provenance_refuses_build(self):
-        self.api.runs_data[0]['display_title'] = f'Candidate {SHA} {TAG}'
-        self.api.artifacts_data[2].pop(0)
-        with self.assertRaises(ValueError) as error:
-            self.plan()
-        self.assertIn('provenance', str(error.exception))
-
-    def test_legacy_candidate_without_proof_refuses_build(self):
-        self.api.runs_data[0]['display_title'] = 'Release binaries'
-        self.api.artifacts_data[2] = []
-        with self.assertRaises(ValueError) as error:
-            self.plan()
-        self.assertIn(str(self.api.runs_data[0]['id']), str(error.exception))
-
-    def test_legacy_non_candidate_without_proof_allows_build(self):
-        self.api.runs_data[0]['display_title'] = 'Release binaries'
-        self.api.artifacts_data[2] = []
-        self.api.legacy_identity = 'skipped'
-        self.assertEqual(self.plan()['route'], 'build')
-
-    def test_older_matching_run_without_remaining_assets_does_not_block(self):
-        self.api.runs_data.append(dict(run(1), display_title=f'Candidate {SHA} {TAG}'))
-        self.api.artifacts_data[1] = []
-        self.assertEqual(self.plan()['run_id'], 2)
-
-    def test_older_matching_assets_without_proof_refuse(self):
-        self.api.runs_data.append(dict(run(1), display_title=f'Candidate {SHA} {TAG}'))
-        self.api.add_candidate(1)
-        self.api.artifacts_data[1].pop(0)
+        assembly = next(job for job in self.api.job_rows if job['name'] == rc.ASSEMBLE_JOB)
+        assembly.update(started_at='2026-12-27T23:39:27Z', completed_at='2026-12-27T23:39:43Z')
+        self.api.artifact_rows[1]['expired'] = True
+        self.api.add_assembly(3, new_files, created='2026-12-27T23:39:40Z')
         with self.assertRaises(ValueError):
-            self.plan()
+            rc.verify_tag(self.api, TAG)
+        _, files = rc.verify_candidate(self.api, SHA, TAG, self.api.run_id, rc.digest(new_files['SHA256SUMS']))
+        self.assertEqual(files, new_files)
 
-    def test_no_match_builds(self):
-        self.api.runs_data = []
-        self.assertEqual(self.plan()['route'], 'build')
-
-    def test_expired_asset_fails_with_recovery(self):
-        self.api.runs_data[0]['run_attempt'] = 3
-        self.api.artifacts_data[2][1]['expired'] = True
+    def test_expired_asset_refuses(self):
+        self.api.artifact_rows[1]['expired'] = True
         with self.assertRaises(ValueError):
-            self.plan()
+            self.dry_run()
 
-    def test_missing_asset_fails(self):
-        self.api.artifacts_data[2].pop()
-        with self.assertRaisesRegex(ValueError, 'missing or expired'):
-            self.plan()
+    def test_multiple_live_asset_sets_refuse(self):
+        self.api.add_assembly(3, self.api.files)
+        with self.assertRaises(ValueError):
+            self.dry_run()
 
-    def test_unavailable_asset_fails(self):
-        old = self.api.download
-        def download(identifier):
-            if identifier == 21:
-                raise urllib.error.HTTPError('https://example.com', 410, 'expired', {}, None)
-            return old(identifier)
-        self.api.download = download
-        with self.assertRaisesRegex(ValueError, 'unavailable; rerun candidate.sh'):
-            self.plan()
+    def test_asset_check_detects_corrupt_file(self):
+        self.api.downloads[11] = archive(dict(self.api.files, **{'install.sh': b'changed'}))
+        with self.assertRaises(ValueError):
+            self.dry_run()
 
-    def test_proof_expired_fails(self):
-        self.api.artifacts_data[2][0]['expired'] = True
-        with self.assertRaisesRegex(ValueError, 'provenance expired'):
-            self.plan()
-
-    def test_checksum_corruption_fails(self):
-        self.api.files['install.sh'] = b'corrupt'
-        self.api.data[21] = archive(self.api.files)
-        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
-            self.plan()
-
-    def test_wrong_provenance_fails(self):
-        self.api.data[20] = archive({'candidate-proof.json': '{}'})
-        with self.assertRaisesRegex(ValueError, 'provenance does not match'):
-            self.plan()
-
-    def test_rerun_race_fails(self):
+    def test_attempt_changed_during_verification_refuses(self):
         self.api.changed = True
-        with self.assertRaisesRegex(ValueError, 'changed during'):
-            self.plan()
-
-    def test_multiple_available_candidates_fail(self):
-        self.api.runs_data.append(dict(run(1), run_attempt=3))
-        self.api.add_candidate(1)
         with self.assertRaises(ValueError):
-            self.plan()
+            self.dry_run()
 
-    def test_replacement_after_expiry_succeeds(self):
-        self.api.runs_data.append(run(1))
-        self.api.add_candidate(1, expired=True)
-        self.assertEqual(self.plan()['run_id'], 2)
-
-    def test_non_main_run_cannot_assert_candidate(self):
-        self.api.runs_data[0]['head_branch'] = 'untrusted'
-        self.assertEqual(self.plan()['route'], 'build')
+    def test_ref_changed_before_write_refuses(self):
+        result, _ = rc.verify_tag(self.api, TAG)
+        rc.require_tag_ref(self.api, TAG, result['tag_object'])
+        self.api.ref['object']['sha'] = 'd' * 40
+        with self.assertRaises(ValueError):
+            rc.require_tag_ref(self.api, TAG, result['tag_object'])
 
     def test_zip_path_traversal_fails(self):
-        with self.assertRaisesRegex(ValueError, 'member path'):
+        with self.assertRaises(ValueError):
             rc.unzip(archive({'../file': b'x'}))
-
-    def test_api_error_fails(self):
-        def fail(): raise OSError('API unavailable')
-        self.api.runs = fail
-        with self.assertRaisesRegex(OSError, 'API unavailable'):
-            self.plan()
 
 
 class SourceCITests(unittest.TestCase):

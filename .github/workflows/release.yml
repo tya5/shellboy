@@ -1,5 +1,4 @@
 name: Release binaries
-run-name: ${{ inputs.candidate_ref && format('Candidate {0} {1}', inputs.candidate_ref, inputs.release_tag) || 'Release binaries' }}
 
 on:
   push:
@@ -23,84 +22,17 @@ on:
         default: ''
         type: string
 
-      dry_run:
-        description: Select and verify candidate without building or publishing
-        required: false
-        default: false
-        type: boolean
-
-      dry_run_sha:
-        description: Exact SHA to inspect in dry-run mode (no tag required)
-        required: false
-        default: ''
-        type: string
-
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ${{ inputs.dry_run && format('release-dry-{0}', github.run_id) || format('release-{0}', inputs.candidate_ref || inputs.release_tag || github.ref_name) }}
+  group: ${{ format('release-{0}', inputs.candidate_ref || inputs.release_tag || github.ref_name) }}
   cancel-in-progress: false
 
 jobs:
-  select:
-    name: Select verified candidate or build
-    if: ${{ !inputs.installer_checks }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      route: ${{ steps.route.outputs.route }}
-      sha: ${{ steps.route.outputs.sha }}
-      candidate_run: ${{ steps.route.outputs.candidate_run }}
-      candidate_attempt: ${{ steps.route.outputs.candidate_attempt }}
-    steps:
-      - name: Validate non-publishing mode
-        env:
-          DRY_RUN: ${{ inputs.dry_run }}
-          DRY_RUN_SHA: ${{ inputs.dry_run_sha }}
-          CANDIDATE_REF: ${{ inputs.candidate_ref }}
-        run: |
-          if [[ "$DRY_RUN" == "true" ]]; then
-            [[ "$DRY_RUN_SHA" =~ ^[0-9a-f]{40}$ && -z "$CANDIDATE_REF" ]] || { echo 'dry_run requires dry_run_sha and no candidate_ref' >&2; exit 1; }
-          elif [[ -n "$DRY_RUN_SHA" ]]; then
-            echo 'dry_run_sha is allowed only in dry_run mode' >&2; exit 1
-          fi
-      - uses: actions/checkout@v4
-        if: ${{ !inputs.candidate_ref }}
-        with:
-          ref: ${{ inputs.dry_run_sha || format('refs/tags/{0}', inputs.release_tag || github.ref_name) }}
-          persist-credentials: false
-      - name: Resolve candidate
-        id: route
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-          CANDIDATE_REF: ${{ inputs.candidate_ref }}
-          DRY_RUN_SHA: ${{ inputs.dry_run_sha }}
-        run: |
-          set -euo pipefail
-          if [[ -n "$CANDIDATE_REF" ]]; then
-            echo 'route=build' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          sha=$(git rev-parse HEAD)
-          [[ -z "$DRY_RUN_SHA" || "$sha" == "$DRY_RUN_SHA" ]]
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          python3 scripts/release_candidate.py --sha "$sha" --tag "$RELEASE_TAG" --output selected-dist
-      - uses: actions/upload-artifact@v4
-        if: ${{ steps.route.outputs.route == 'reuse' && !inputs.dry_run }}
-        with:
-          name: selected-release-assets
-          path: selected-dist/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-
   notices:
-    needs: select
-    if: ${{ !inputs.installer_checks && !inputs.dry_run && needs.select.outputs.route == 'build' }}
+    if: ${{ !inputs.installer_checks && inputs.candidate_ref != '' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     outputs:
@@ -108,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.candidate_ref || needs.select.outputs.sha }}
+          ref: ${{ inputs.candidate_ref }}
           persist-credentials: false
       - name: Read the Core release matrix
         id: targets
@@ -127,8 +59,8 @@ jobs:
           overwrite: true
 
   build:
-    needs: [select, notices]
-    if: ${{ !inputs.installer_checks && !inputs.dry_run && needs.select.outputs.route == 'build' }}
+    needs: notices
+    if: ${{ !inputs.installer_checks && inputs.candidate_ref != '' }}
     name: Build ${{ matrix.target }}
     strategy:
       fail-fast: false
@@ -141,14 +73,13 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
       CANDIDATE_REF: ${{ inputs.candidate_ref }}
-      SELECTED_SHA: ${{ needs.select.outputs.sha }}
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_EXECUTABLE: ${{ matrix.executable }}
       RELEASE_ARCHIVE: ${{ matrix.archive }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.candidate_ref || format('refs/tags/{0}', inputs.release_tag || github.ref_name) }}
+          ref: ${{ inputs.candidate_ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -161,7 +92,6 @@ jobs:
           cache-on-failure: true
       - name: Check tag version and native build host
         run: |
-          [[ -z "$SELECTED_SHA" || "$(git rev-parse HEAD)" == "$SELECTED_SHA" ]]
           python - <<'PY'
           import json, os, re, subprocess
           tag = os.environ['RELEASE_TAG']
@@ -170,9 +100,8 @@ jobs:
           assert re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag), 'Use a stable vX.Y.Z version tag'
           assert tag == f'v{version}', 'Tag must match the Cargo package version'
           candidate = os.environ.get('CANDIDATE_REF', '')
-          if candidate:
-              assert re.fullmatch(r'[0-9a-f]{40}', candidate), 'Candidate must be an exact SHA'
-              assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == candidate
+          assert re.fullmatch(r'[0-9a-f]{40}', candidate), 'Candidate must be an exact SHA'
+          assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == candidate
           rustc = subprocess.check_output(['rustc', '+1.99.1', '-vV'], text=True)
           assert f"host: {os.environ['RELEASE_TARGET']}" in rustc, rustc
           PY
@@ -263,16 +192,16 @@ jobs:
 
   assemble:
     name: Assemble validated archives, installers and SHA256SUMS
-    needs: [build, select]
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-      SELECTED_SHA: ${{ needs.select.outputs.sha || inputs.candidate_ref }}
+      SELECTED_SHA: ${{ inputs.candidate_ref }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.candidate_ref || format('refs/tags/{0}', inputs.release_tag || github.ref_name) }}
+          ref: ${{ inputs.candidate_ref }}
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -311,7 +240,6 @@ jobs:
           compression-level: 0
           retention-days: 30
       - name: Record candidate identity
-        if: ${{ inputs.candidate_ref }}
         shell: bash
         env:
           CANDIDATE_REF: ${{ inputs.candidate_ref }}
@@ -330,7 +258,6 @@ jobs:
           Path('candidate-proof.json').write_text(json.dumps(proof, sort_keys=True), encoding='utf-8')
           PY
       - uses: actions/upload-artifact@v4
-        if: ${{ inputs.candidate_ref }}
         with:
           name: candidate-proof-${{ inputs.candidate_ref }}-${{ inputs.release_tag }}-a${{ github.run_attempt }}
           path: candidate-proof.json
@@ -338,12 +265,11 @@ jobs:
           retention-days: 90
 
 
-  # Every assembled asset set, a candidate's or a tag's own build, runs the
-  # installers before anything can publish it (#771).
+  # Candidate installers must pass before the tag can publish their assets (#771).
   candidate-installers:
     name: Candidate installer ${{ matrix.os }} ${{ matrix.shell }}
-    if: ${{ !inputs.installer_checks && !inputs.dry_run && needs.select.outputs.route == 'build' }}
-    needs: [select, assemble]
+    if: ${{ !inputs.installer_checks && inputs.candidate_ref != '' }}
+    needs: assemble
     strategy:
       fail-fast: false
       matrix:
@@ -361,7 +287,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.candidate_ref || format('refs/tags/{0}', inputs.release_tag || github.ref_name) }}
+          ref: ${{ inputs.candidate_ref }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -397,11 +323,8 @@ jobs:
           retention-days: 30
 
   publish:
-    name: Publish release and checksums
-    # Reuse: the candidate's own installer jobs passed (release_candidate.py).
-    # Build: this run's installer jobs must pass; skipped, cancelled or failed stops it.
-    if: ${{ always() && !inputs.installer_checks && !inputs.candidate_ref && !inputs.dry_run && needs.select.result == 'success' && (needs.select.outputs.route == 'reuse' || (needs.assemble.result == 'success' && needs.candidate-installers.result == 'success')) }}
-    needs: [select, assemble, candidate-installers]
+    name: Publish the candidate named by the tag
+    if: ${{ !inputs.installer_checks && inputs.candidate_ref == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -411,81 +334,58 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
-      SELECTED_SHA: ${{ needs.select.outputs.sha }}
-      RELEASE_ROUTE: ${{ needs.select.outputs.route }}
-      CANDIDATE_RUN: ${{ needs.select.outputs.candidate_run }}
-      CANDIDATE_ATTEMPT: ${{ needs.select.outputs.candidate_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ format('refs/tags/{0}', inputs.release_tag || github.ref_name) }}
           persist-credentials: false
-      - name: Verify tag remains on selected commit
-        run: test "$(git rev-parse HEAD)" = "$SELECTED_SHA"
-      - name: Recheck candidate attempt
-        if: ${{ needs.select.outputs.route == 'reuse' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" --jq '[.run_attempt, .status, .conclusion] | @tsv' | grep -Fx "$CANDIDATE_ATTEMPT"$'\tcompleted\tsuccess'
-      - uses: actions/download-artifact@v4
+      - name: Verify annotated tag, checked assets, and exact source CI
+        id: verified
+        run: python3 scripts/release_candidate.py verify-tag --tag "$RELEASE_TAG" --output dist > candidate.json
+      - uses: actions/checkout@v4
         with:
-          name: ${{ needs.select.outputs.route == 'reuse' && 'selected-release-assets' || 'candidate-assets' }}
-          path: dist
-      - name: Verify tagged source CI and publication assets, then record provenance
-        shell: bash
+          ref: ${{ steps.verified.outputs.sha }}
+          path: tagged-source
+          persist-credentials: false
+      - name: Prepare release notes and provenance
         run: |
-          set -euo pipefail
-          (cd dist && sha256sum --check SHA256SUMS)
           python3 - <<'PY'
-          import hashlib, os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from release_candidate import GitHub, verify_assets, verify_source_ci
-          try:
-              ci_run, ci_attempt = verify_source_ci(
-                  GitHub(os.environ['GITHUB_REPOSITORY'], os.environ['GH_TOKEN']), os.environ['SELECTED_SHA'])
-          except (ValueError, KeyError, OSError) as error:
-              raise SystemExit(f'Cannot publish: {error}') from None
-          assets = {p.name: p.read_bytes() for p in Path('dist').iterdir() if p.is_file()}
-          verify_assets(assets, os.environ['RELEASE_TAG'], hashlib.sha256(assets['SHA256SUMS']).hexdigest())
-          route = os.environ['RELEASE_ROUTE']
-          origin = (f"Candidate run: {os.environ['CANDIDATE_RUN']} (attempt {os.environ['CANDIDATE_ATTEMPT']})"
-                    if route == 'reuse' else f"Publication build run: {os.environ['GITHUB_RUN_ID']} (no candidate reused)")
-          origin += f"\nThree-OS CI run: {ci_run} (attempt {ci_attempt})"
-          evidence = f"{origin}\nCommit: {os.environ['SELECTED_SHA']}\n\nSHA256SUMS:\n```\n{assets['SHA256SUMS'].decode()}```\n"
-          Path('release-evidence.txt').write_text(evidence, encoding='utf-8')
-          print(evidence)
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
-              summary.write(evidence)
-          PY
-      - name: Upload all assets before publishing
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os, re
+          import json, os, re
           from pathlib import Path
 
-          source = Path('docs', f"release-{os.environ['RELEASE_TAG']}.md")
+          source = Path('tagged-source/docs', f"release-{os.environ['RELEASE_TAG']}.md")
           if not source.is_file():
               raise SystemExit(f"Cannot publish: missing release notes {source} in the tagged commit")
           notes = source.read_bytes()
           if re.search(rb'^[ \t]*Held:', notes, re.IGNORECASE | re.MULTILINE):
               raise SystemExit(f"Cannot publish: {source} is marked Held:")
           if not notes.strip():
-              raise SystemExit(f"Cannot publish: release notes {source} are empty")
+              raise SystemExit(f"Cannot publish: {source} is empty")
 
+          v = json.loads(Path('candidate.json').read_text())
+          evidence = (f"Candidate run: {v['run_id']} (attempt {v['attempt']})\n"
+                      f"Candidate sums digest: {v['sums_digest']}\nTag object: {v['tag_object']}\n"
+                      f"Commit: {v['sha']}\nThree-OS CI run: {v['ci_run']} (attempt {v['ci_attempt']})\n"
+                      f"\nSHA256SUMS:\n```\n{v['sums']}```\n")
           separator = b'\n' if notes.endswith(b'\n') else b'\n\n'
           marker = b'<!-- shellboy-release-provenance -->\n'
-          evidence = Path('release-evidence.txt').read_bytes()
-          Path('release-notes.txt').write_bytes(notes + separator + marker + evidence)
+          Path('release-notes.txt').write_bytes(notes + separator + marker + evidence.encode())
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write(evidence)
           PY
-          # A failed upload leaves a draft, which a rerun may safely resume.
-          # Published releases are immutable here; never silently replace their binaries.
+      - name: Upload all assets before publishing
+        env:
+          TAG_OBJECT: ${{ steps.verified.outputs.tag_object }}
+        run: |
+          set -euo pipefail
+          # A failed upload leaves a draft. A published release is immutable.
           if gh release view "$RELEASE_TAG" --json isDraft > release-state.json; then
-            python -c 'import json; assert json.load(open("release-state.json"))["isDraft"], "Release is already published"'
+            python3 -c 'import json; assert json.load(open("release-state.json"))["isDraft"], "Release is already published"'
+            create=false
           else
+            create=true
+          fi
+          python3 scripts/release_candidate.py check-tag-ref --tag "$RELEASE_TAG" --object "$TAG_OBJECT"
+          if [[ "$create" == true ]]; then
             gh release create "$RELEASE_TAG" --verify-tag --draft --title "Shellboy $RELEASE_TAG"
           fi
           gh release upload "$RELEASE_TAG" dist/* --clobber
