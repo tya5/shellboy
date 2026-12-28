@@ -1,8 +1,10 @@
 # Development status
 
-## Core v0.32.0 preparation (#788)
+## Core v0.32.0 publication (#788)
 
-- **Feature release:** Based on main `3b1ec28c`; the version and the README recording and text (#782, #783) land together. Changes include clearer terminal setup, recovery and pending replies (#786, #787), retained recovery waits (#767), reviewed index revert and paused-resume preview (#777), and the December resource comparison (#784). Native IPC moves from 136 to 142, owner DB schema from 105 to 106, and CLI contract stays at 2. See [release notes](../release-v0.32.0.md) and [readiness](../validation/acceptance.md#core-v0320-release-readiness). This is preparation, not a tag or publication.
+- **Feature release:** Based on main `3b1ec28c`; the version and the README recording and text (#782, #783) landed together. Changes include clearer terminal setup, recovery and pending replies (#786, #787), retained recovery waits (#767), reviewed index revert and paused-resume preview (#777), and the December resource comparison (#784). Native IPC moves from 136 to 142, owner DB schema from 105 to 106, and CLI contract stays at 2. See [release notes](../release-v0.32.0.md) and [readiness](../validation/acceptance.md#core-v0320-release-readiness).
+
+- **Published:** [v0.32.0](https://github.com/tya5/shellboy/releases/tag/v0.32.0) tags `86deb0f6`. Exact-cut CI passed on attempt 3; publication reused candidate `52197976690`. Anonymous assets matched the checked candidate, all four published installer jobs passed, and the synthetic Apple Silicon macOS v0.31.0 upgrade passed. No installed Core on a real data directory was checked.
 
 ## Core v0.31.0 preparation
 

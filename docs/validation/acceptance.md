@@ -2,17 +2,43 @@
 
 ## Core v0.32.0 release readiness
 
-The approved product baseline is `3b1ec28c9f93c5341d5b25c9179e6b054377a143`.
-The version preparation and README changes land together; the final release SHA
-is not yet recorded. Follow the [publication policy](../development/publication.md#release-validation-gates-57).
+[Core v0.32.0](https://github.com/tya5/shellboy/releases/tag/v0.32.0) was published
+on 2026-12-28 UTC. Annotated tag object `ee4b71e7b2a6984a454594c39d43a3489e4f8067`
+points to source cut `86deb0f65c2f7e28a9edbe65dccd87e562f99d62`. The approved
+product baseline was `3b1ec28c9f93c5341d5b25c9179e6b054377a143`. See the
+[publication policy](../development/publication.md#release-validation-gates-57).
 
 | Check | Status | Evidence |
 | --- | --- | --- |
-| Source cut | Open | Native IPC 142, owner DB schema 106, CLI contract 2 (v0.31.0: 136, 105, 2). |
-| Hosted CI on the source cut | Not done | The landing batch qualifies its exact SHA; earlier runs do not qualify it. |
-| Notices, archives and publication | Not done | No third-party notices, release archives, tag or publication are recorded. |
-| Upgrade and rollback | Not done on source cut | `scripts/check-release-upgrade.py` runs a synthetic macOS 105-to-106 witness; real owner data and rollback are not checked. |
-| Physical-host and real-provider checks | Not done | No live-provider or release qualification beyond the planned gates is recorded. |
+| Source cut | Tagged and published | Native IPC 142, owner DB schema 106, CLI contract 2 (v0.31.0: 136, 105, 2). |
+| Hosted CI on the source cut | Passed | [Run 52171835403, attempt 3](https://github.com/tya5/shellboy/actions/runs/52171835403/attempts/3) reports all nine qualifying jobs green: quality, two Ubuntu and two Windows native shards, three macOS native shards, and macOS DB observation. Two macOS shards in attempt 1 and one in attempt 2 were cancelled without a runner. |
+| Notices, archives and candidate installers | Passed | [Candidate 52197976690, attempt 1](https://github.com/tya5/shellboy/actions/runs/52197976690/attempts/1) passed notices, all three archive builds, assembly, and four installer jobs (macOS and Ubuntu `sh`, Windows PowerShell and `pwsh`). |
+| Publication and public downloads | Verified | [Run 52204651278](https://github.com/tya5/shellboy/actions/runs/52204651278) selected `reuse` of that exact candidate, not a rebuild. Anonymous downloads of the three archives, two installers, and `SHA256SUMS` matched the candidate artifact byte for byte; all five listed checksums passed. The SHA-256 of `SHA256SUMS` is `e609fda9d54703abaa8fc61c79a322ba1959a6fa74e0583d3c6bca879be45a65`. |
+| Published installers | Passed | [Run 52204798251, attempt 1](https://github.com/tya5/shellboy/actions/runs/52204798251/attempts/1) passed on macOS 15, Ubuntu 22.04, Windows PowerShell, and Windows `pwsh`. All four had runners. These were disposable install, replacement, and failure-path checks, not an upgrade of an installed Core on real data. |
+| Upgrade and rollback | Synthetic macOS upgrade passed; rollback not done | `scripts/check-release-upgrade.py` used the checksum-verified published v0.31.0 and the selected candidate's Apple Silicon macOS archive. On temporary stores and loopback only, IPC changed 136 to 142 and DB schema 105 to 106. The ledger appended only migration 106; database integrity, foreign keys, saved fixture rows and held input, conversation search, standalone RAG, usage reads, mock exec, and clean owner shutdown passed. |
+| Installed Core on a real data directory | Not done | No installed-owner migration or real-provider qualification was performed. |
+
+The upgrade witness did not cover Threads on an external agent connection or
+their saved session envelopes, real providers, real user data or an installed
+Core, Windows or Linux upgrades, or a client of one version talking to an owner
+of the other. It did not exercise rollback.
+
+Earlier candidates were not used:
+
+- [52159423981](https://github.com/tya5/shellboy/actions/runs/52159423981) on the
+  earlier cut built and assembled, but three installer jobs failed on a stale
+  `restart` wording assertion. The queued macOS installer did not run. The
+  check was corrected to verify the printed link to the exact release
+  ([#788](https://github.com/tya5/shellboy/issues/788#issuecomment-8130386535)).
+- [52184839300](https://github.com/tya5/shellboy/actions/runs/52184839300) on the
+  final cut became green on attempt 3 after the macOS installer had no runner
+  on attempt 1. Assembly proof existed only for attempt 1; the selector looked
+  for attempt 3 and [the dry run](https://github.com/tya5/shellboy/actions/runs/52194060276)
+  returned `build` rather than `reuse` ([#789](https://github.com/tya5/shellboy/issues/789#issuecomment-8134195204)).
+- [52194243707](https://github.com/tya5/shellboy/actions/runs/52194243707) on the
+  final cut had a cancelled macOS archive build with no runner. Assembly and
+  the candidate installer jobs were skipped, so there was no checked asset set
+  to publish.
 
 ## Core v0.31.0 release readiness
 
