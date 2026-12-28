@@ -521,16 +521,19 @@ pub(super) async fn admit_mid_turn_input(
                 // A question before it still waits for its answer.
                 return Ok(Some(false));
             }
+            let transitioned = tx.execute(
+                "UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted' AND message_node_id=?3 AND target_thread_id=?4 AND run_id=?5 AND turn_id=?6 AND json_extract(result_json,'$.delivery_context.reason')='mid_turn_input'",
+                params![receipt, at, node, current.thread, current.run, current.turn],
+            )?;
+            if transitioned != 1 {
+                return Err(invalid("Mid-turn input lost its accepted receipt before path admission").into());
+            }
             crate::control::message_delivery::append_admission_plan_tx(
                 &tx,
                 &current.thread,
                 revision,
                 &plan,
                 &at,
-            )?;
-            tx.execute(
-                "UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted'",
-                params![receipt, at],
             )?;
             let single = (plan.admitted_nodes == [node.clone()]).then_some(cut);
             let mutation = clock.prepare_selected_path(&tx, &current.thread)?;

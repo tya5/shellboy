@@ -77,6 +77,11 @@ DB lane serializes this race with driver/attachment adoption; the first commit
 wins. Cancellation changes the receipt only, saves actor/reason through existing
 facts, never appends the unread node to model history, and emits ordinary Changed.
 No cancellation wakes the model. Admitted-but-rewound messages are too late.
+For mid-turn agent input, the committed assignment is the cutoff even before
+path admission. Cancellation then returns `already_admitted`, or
+`reply_cancelled` if it ends a pending reply duty, without removing input.
+If the Turn gives the unjoined message back as held input, it can be cancelled
+again. The join must transition the exact accepted receipt before appending.
 
 Archive each newly cancelled message independently using an existing archived
 draft source reference. Preserve original content/attachment order and immutable
