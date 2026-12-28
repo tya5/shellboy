@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthetic public-release -> candidate upgrade on an owned Unix PTY.
+"""Synthetic public-release -> candidate upgrade with owned Unix serve processes.
 
 Only supplied binaries, an empty fixture directory and loopback endpoints are
 used. This never locates or modifies a user's owner/store/installed executable.
@@ -388,16 +388,17 @@ def public_version(value):
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser()
+    schemas = range(min(PUBLIC_SCHEMA.values()), CURRENT_SCHEMA_VERSION + 1)
     parser.add_argument('--old', type=Path, required=True)
     parser.add_argument('--new', type=Path, required=True)
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--old-version', type=public_version, required=True)
-    parser.add_argument('--start-schema', type=int, choices=(14, *range(16, CURRENT_SCHEMA_VERSION + 1)), default=None,
-                        help='defaults to the public old schema; 16/17 can stage derived indexes on a stopped schema 14 copy')
+    parser.add_argument('--start-schema', type=int, choices=schemas, default=None,
+                        help='defaults to the public old schema')
     parser.add_argument('--expected-version', default=CARGO_VERSION, help='defaults to the Cargo.toml package version')
     parser.add_argument('--protocol-schema', type=Path, default=ROOT / 'docs/reference/protocol.schema.json',
                         help='protocol schema from the new binary source (defaults to this checkout)')
-    parser.add_argument('--expected-new-schema', type=int, choices=(14, 15, *range(17, CURRENT_SCHEMA_VERSION + 1)), default=CURRENT_SCHEMA_VERSION,
+    parser.add_argument('--expected-new-schema', type=int, choices=schemas, default=CURRENT_SCHEMA_VERSION,
                         help='defaults to the current registered schema; each version is named by its migrations/ file')
     args = parser.parse_args(argv)
     public_schema = PUBLIC_SCHEMA[args.old_version]

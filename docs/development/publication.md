@@ -140,7 +140,7 @@ conversations, a pending message, usage and a standalone RAG source, then kills
 and reaps the published old owner before copying its store. It opens the copy
 with the new executable and checks the migration ledger and indexes, saved rows,
 senders, usage, conversation search, RAG search, and a mock `exec`. It requests
-shutdown and verifies the new owner's final `stopped` frame and exit. It needs a
+shutdown and verifies the new owner's final `stopped` frame and exit. It needs Unix (for the SIGKILL crash check), a
 fresh fixture path, loopback only, and no build: use the published old archive
 and the new candidate or published archive. The old release must support `serve`.
 
