@@ -4419,3 +4419,207 @@ impl SelectedHoldWitness {
         self.server.shutdown().await.unwrap();
     }
 }
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test]
+async fn mid_turn_assignment_is_the_message_cancel_cutoff() {
+    use crate::protocol::{Deliver, MessageAskArgs, MessageCancelArgs, RunStopTarget};
+    let handler = serde_json::to_string(&[std::env::current_exe().unwrap()]).unwrap();
+    let config = format!("[connections.agent]\nkind='agent'\nhandler.command={handler}\n");
+    let (_root, owner, control, _) = fixture_with_config("http://127.0.0.1:1/v1", &config).await;
+    let thread = control
+        .store
+        .execute(
+            Request::new(
+                owner.operation_epoch.mint(),
+                Command::ThreadCreate(ThreadCreateArgs {
+                    agents: None,
+                    connection: Some("agent".into()),
+                    cwd: None,
+                    model: Some("fixture".into()),
+                    effort: None,
+                    parent_thread_id: None,
+                }),
+            ),
+            None,
+        )
+        .await
+        .unwrap()
+        .result["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let send = |text: &str| {
+        Request::new(
+            owner.operation_epoch.mint(),
+            Command::MessageSend(MessageSendArgs {
+                max_model_requests: None,
+                resume_recovery: false,
+                human: false,
+                sender_label: None,
+                deliver: Deliver::Next,
+                thread_id: Some(thread.clone()),
+                text: text.into(),
+            }),
+        )
+    };
+    let initial = control.store.execute(send("initial"), None).await.unwrap();
+    let accepted = serde_json::from_value(initial.result).unwrap();
+    let snapshot = ready(&control, &accepted).await;
+    let cancel = |message: String| {
+        Request::new(
+            owner.operation_epoch.mint(),
+            Command::MessageCancel(MessageCancelArgs {
+                message_ids: vec![message],
+            }),
+        )
+    };
+    let outcome = |result: Value| result["items"][0]["outcome"].as_str().unwrap().to_owned();
+
+    let ordinary = control
+        .store
+        .execute(send("cancelled before assignment"), None)
+        .await
+        .unwrap()
+        .result;
+    // This one is held by the open agent Turn. Cancellation before assignment wins.
+    assert_eq!(ordinary["delivery_status"], "held");
+    let message = ordinary["message_id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        outcome(
+            control
+                .store
+                .execute(cancel(message.clone()), None)
+                .await
+                .unwrap()
+                .result
+        ),
+        "cancelled"
+    );
+    assert!(
+        adoption::assign_mid_turn_input(&control, &snapshot, vec![message])
+            .await
+            .is_err()
+    );
+
+    // Once assignment wins, cancellation cannot withdraw the input. A pending
+    // reply duty can still be cancelled, and admission retains the message.
+    let ask = control
+        .store
+        .execute(
+            Request::new(
+                owner.operation_epoch.mint(),
+                Command::MessageAsk(MessageAskArgs {
+                    answer_schema: None,
+                    human: false,
+                    sender_label: None,
+                    thread_id: Some(thread.clone()),
+                    to: None,
+                    deliver: Deliver::Next,
+                    text: "assigned question".into(),
+                }),
+            ),
+            None,
+        )
+        .await
+        .unwrap()
+        .result;
+    let question = ask["message_id"].as_str().unwrap().to_owned();
+    let held = control
+        .store
+        .execute(send("assigned message"), None)
+        .await
+        .unwrap()
+        .result;
+    let message = held["message_id"].as_str().unwrap().to_owned();
+    let assigned = adoption::assign_mid_turn_input(
+        &control,
+        &snapshot,
+        vec![question.clone(), message.clone()],
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        outcome(
+            control
+                .store
+                .execute(cancel(question), None)
+                .await
+                .unwrap()
+                .result
+        ),
+        "reply_cancelled"
+    );
+    assert_eq!(
+        outcome(
+            control
+                .store
+                .execute(cancel(message.clone()), None)
+                .await
+                .unwrap()
+                .result
+        ),
+        "already_admitted"
+    );
+    assert!(
+        adoption::admit_mid_turn_input(&control, &snapshot, &assigned[1].0, &assigned[0].1)
+            .await
+            .is_err()
+    );
+    for (receipt, node) in assigned {
+        assert_eq!(
+            adoption::admit_mid_turn_input(&control, &snapshot, &receipt, &node)
+                .await
+                .unwrap(),
+            Some(true)
+        );
+    }
+    assert_eq!(
+        outcome(
+            control
+                .store
+                .execute(cancel(message), None)
+                .await
+                .unwrap()
+                .result
+        ),
+        "already_admitted"
+    );
+
+    let held = control
+        .store
+        .execute(send("returned by stop"), None)
+        .await
+        .unwrap()
+        .result;
+    let message = held["message_id"].as_str().unwrap().to_owned();
+    adoption::assign_mid_turn_input(&control, &snapshot, vec![message.clone()])
+        .await
+        .unwrap()
+        .unwrap();
+    let stop = control
+        .store
+        .execute(
+            Request::new(
+                owner.operation_epoch.mint(),
+                Command::RunStop(RunStopTarget::exact(snapshot.run.clone())),
+            ),
+            None,
+        )
+        .await
+        .unwrap();
+    control.apply_effects(Some(stop)).await;
+    assert_eq!(
+        outcome(
+            control
+                .store
+                .execute(cancel(message), None)
+                .await
+                .unwrap()
+                .result
+        ),
+        "cancelled"
+    );
+    close(control, owner).await;
+}
