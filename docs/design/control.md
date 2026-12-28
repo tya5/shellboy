@@ -482,6 +482,12 @@ saved causes and observed prerequisites; neither change authorizes replay of
 OS side effects or a new automatic foreground timeout.
 
 
+An explicit Stop of a live or stopping Run settles the [manual compaction
+queue](compaction.md#stop-and-the-manual-queue) covered by that admission. After
+reply grace, Control compares the captured in-flight operation list, cancels
+only the matching batch, then drains the exact Run. A Stop of an ended Run does
+not touch compaction.
+
 ## Pending Input And Human Turn Interruption (#52)
 
 Follow [pending messages](pending-messages.md) for receipt-backed cancellation,

@@ -136,6 +136,7 @@ pub struct MutationResult {
     /// Notify a driver without interrupting its foreground shell/tool group.
     pub quiet_wake_threads: Vec<String>,
     pub stop_runs: Vec<String>,
+    pub(super) stop_compaction: Option<super::compact::StopCompaction>,
     pub(super) hold_retirement_threads: Vec<String>,
     /// Cancel Thread-owned background jobs only after a committed deletion.
     pub deleted_threads: Vec<String>,
@@ -4266,6 +4267,8 @@ fn stop_run(tx: &Transaction<'_>, id: &str, now: &str) -> Result<MutationResult>
     let mut result = MutationResult::default();
     if matches!(details.state, RunState::Live | RunState::Stopping) {
         result.stop_runs = vec![id.to_owned()];
+        result.stop_compaction = super::compact::bind_stop_tx(tx, &details.thread_id, now)
+            .map_err(StorageError::into_api_error)?;
         let retired = super::state::admit_run_stop_tx(
             tx,
             id,
@@ -4338,6 +4341,7 @@ fn retry_run(
         execution_threads: details.thread_id.clone().into(),
         quiet_wake_threads: vec![details.thread_id],
         stop_runs: vec![],
+        stop_compaction: None,
         deleted_threads: vec![],
         compact_threads: vec![],
         named_requests: Default::default(),

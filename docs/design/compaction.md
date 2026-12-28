@@ -26,6 +26,19 @@ replaying cancellation effects. The operation does not publish a result after
 cancellation. Source, protection, pruning and tool-closure checks remain
 mandatory even when outside-R state changes.
 
+## Stop and the manual queue
+
+A Stop of a live or stopping Run settles the Thread's pending operation IDs in
+its admission transaction and captures the exact in-flight operation list.
+Queued cancellation keeps the normal saved outcome and publishes Thread Changed
+after commit. After reply grace, Control cancels only the batch whose published
+operation list matches. A batch takes its IDs and publishes a fresh token before
+waiting on the Thread boundary. The queue's lifetime token is not a Run Stop
+target: later operations remain pending, even if they would have coalesced with
+an older operation. Receipt replay does not reapply Stop. On restart, cancelled
+pending operations already have outcomes; in-flight work follows the existing
+startup recovery rule.
+
 ## Other path edits
 
 Spill, restore and failure-memory bookkeeping are distinct operations; none is converted to a summary merely to reuse its payload writer.
