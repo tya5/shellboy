@@ -260,9 +260,10 @@ exact candidate SHA and `release_tag` set to the proposed tag. Leave
 do not replace ordinary three-OS Rust CI. Publication never builds; it verifies
 and uploads only the candidate named by the annotated tag.
 
-Before creating the tag, verify the chosen candidate with the same verifier
-used at publication. `GH_TOKEN` must have Actions and Contents read access;
-`SUMS` is the SHA-256 digest of the `SHA256SUMS` file, not an archive digest.
+Before creating the tag, verify the chosen candidate and exact-SHA source CI
+with the same verifier used at publication. `GH_TOKEN` must have Actions and
+Contents read access; `SUMS` is the SHA-256 digest of the `SHA256SUMS` file,
+not an archive digest.
 
 ```sh
 GITHUB_REPOSITORY=tya5/shellboy GH_TOKEN="$(gh auth token)" \
@@ -278,12 +279,13 @@ Candidate-Sums: <SHA-256 of SHA256SUMS>
 ```
 
 Both a tag push and manual publication of an existing tag read its annotated
-object, verify the selected run's latest attempt and current assembly, and
-check that the ref still names that object before the first release write.
-An installer-only rerun may keep the earlier assembly and its proof. If the
-candidate is unfinished, retry publication only after it finishes; if its
-checked bytes can no longer be published, use a new version and candidate. Do
-not move or reuse a pushed tag.
+object, verify the assembly proof and all four installer reports for the named
+manifest digest, and check the tag ref again before the first release write.
+A tag push also checks that its event commit matches the annotated object's
+commit; manual publication resolves the existing tag. An installer rerun may
+add a missing report to the same candidate run. Reports for different bytes
+do not qualify. If the checked assets expire, use a new version and candidate.
+Do not move or reuse a pushed tag.
 
 **After publication:** Run **Release binaries** with `installer_checks=true`
 and `release_tag` set to the published tag under test (for example, `v0.18.0`).

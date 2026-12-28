@@ -25,8 +25,6 @@ class FakeGitHub:
     repo = REPO
     tag_object = 'b' * 40
     run_id = 52184839300
-    started = '2026-12-27T23:29:27Z'
-    completed = '2026-12-27T23:29:43Z'
 
     def __init__(self):
         self.files = {name: name.encode() for name in rc.expected_files(TAG)}
@@ -39,25 +37,31 @@ class FakeGitHub:
                     'message': f'Release {TAG}\n\nCandidate-Run: {self.run_id}\nCandidate-Sums: {self.sums}\n'}
         self.current = {'id': self.run_id, 'event': 'workflow_dispatch', 'head_branch': 'main',
                         'path': '.github/workflows/release.yml',
-                        'repository': {'full_name': REPO}, 'head_repository': {'full_name': REPO},
-                        'run_attempt': 3, 'status': 'completed', 'conclusion': 'success'}
-        self.job_rows = [{'name': name, 'status': 'completed', 'conclusion': 'success',
-                          'started_at': self.started, 'completed_at': self.completed} for name in rc.REQUIRED_JOBS]
+                        'repository': {'full_name': REPO}, 'head_repository': {'full_name': REPO}}
         self.artifact_rows = []
         self.downloads = {}
-        self.changed = False
-        self.add_assembly(1, self.files)
+        self.source_green = True
+        self.add_assembly(self.files)
+        for check in rc.INSTALLER_CHECKS:
+            self.add_report(check, self.sums)
 
-    def add_assembly(self, attempt, files, created='2026-12-27T23:29:40Z'):
-        proof_id, asset_id = attempt * 10, attempt * 10 + 1
+    def add_artifact(self, name, files):
+        identifier = len(self.downloads) + 1
+        token = f'{identifier:032x}'
+        self.downloads[identifier] = archive(files)
+        self.artifact_rows.append({'id': identifier, 'name': f'{name}-{token}', 'expired': False})
+        return identifier
+
+    def add_assembly(self, files):
+        asset_id = self.add_artifact('candidate-assets', files)
         proof = {'repository': REPO, 'sha': SHA, 'tag': TAG, 'run_id': self.run_id,
-                 'attempt': attempt, 'asset_id': asset_id, 'sums_sha256': rc.digest(files['SHA256SUMS'])}
-        self.downloads[proof_id] = archive({'candidate-proof.json': json.dumps(proof)})
-        self.downloads[asset_id] = archive(files)
-        self.artifact_rows.extend([
-            {'id': proof_id, 'name': f'candidate-proof-{SHA}-{TAG}-a{attempt}', 'expired': False, 'created_at': created},
-            {'id': asset_id, 'name': 'candidate-assets', 'expired': False, 'created_at': created},
-        ])
+                 'asset_id': asset_id, 'sums_sha256': rc.digest(files['SHA256SUMS'])}
+        self.add_artifact('candidate-proof', {'candidate-proof.json': json.dumps(proof)})
+        return asset_id
+
+    def add_report(self, check, sums):
+        report = json.dumps({'tag': TAG, 'sums_sha256': sums})
+        return self.add_artifact(f'candidate-installer-{check}', {'candidate-installer-result.json': report})
 
     def get(self, path):
         return {f'git/ref/tags/{TAG}': self.ref, f'git/tags/{self.tag_object}': self.tag}[path]
@@ -69,19 +73,15 @@ class FakeGitHub:
         return {self.run_id: self.artifact_rows}[identifier]
 
     def jobs(self, identifier, attempt):
-        if identifier == self.run_id and attempt == 3:
-            return self.job_rows
         if identifier == 20 and attempt == 1:
             return [{'name': name, 'status': 'completed', 'conclusion': 'success'} for name in rc.SOURCE_CI_JOBS]
         return []
 
     def ci_runs(self, sha):
         return [{'id': 20, 'head_sha': SHA, 'path': '.github/workflows/ci.yml', 'run_attempt': 1,
-                 'status': 'completed', 'conclusion': 'success'}]
+                 'status': 'completed', 'conclusion': 'success' if self.source_green else 'failure'}]
 
     def download(self, identifier):
-        if self.changed:
-            self.current['run_attempt'] = 4
         return self.downloads[identifier]
 
 
@@ -92,9 +92,14 @@ class CandidateTests(unittest.TestCase):
     def dry_run(self):
         return rc.verify_candidate(self.api, SHA, TAG, self.api.run_id, self.api.sums)
 
-    def test_partial_installer_rerun_accepts_original_bytes(self):
+    def test_partial_rerun_adds_the_missing_report_for_original_bytes(self):
+        self.api.artifact_rows.pop()
+        with self.assertRaises(ValueError) as error:
+            self.dry_run()
+        self.assertIn('windows-latest pwsh', str(error.exception))
+        self.api.add_report('windows-latest-pwsh', self.api.sums)
         result, files = self.dry_run()
-        self.assertEqual((result['run_id'], result['attempt']), (self.api.run_id, 3))
+        self.assertEqual(result['run_id'], self.api.run_id)
         self.assertEqual(files, self.api.files)
 
     def test_tagged_publication_uses_the_annotated_object(self):
@@ -128,32 +133,40 @@ class CandidateTests(unittest.TestCase):
         new_files['SHA256SUMS'] = ''.join(
             f'{rc.digest(data)}  {name}\n' for name, data in sorted(new_files.items())
         ).encode()
-        assembly = next(job for job in self.api.job_rows if job['name'] == rc.ASSEMBLE_JOB)
-        assembly.update(started_at='2026-12-27T23:39:27Z', completed_at='2026-12-27T23:39:43Z')
-        self.api.artifact_rows[1]['expired'] = True
-        self.api.add_assembly(3, new_files, created='2026-12-27T23:39:40Z')
+        self.api.add_assembly(new_files)
+        _, files = self.dry_run()
+        self.assertEqual(files, self.api.files)
+        new_sums = rc.digest(new_files['SHA256SUMS'])
         with self.assertRaises(ValueError):
-            rc.verify_tag(self.api, TAG)
-        _, files = rc.verify_candidate(self.api, SHA, TAG, self.api.run_id, rc.digest(new_files['SHA256SUMS']))
+            rc.verify_candidate(self.api, SHA, TAG, self.api.run_id, new_sums)
+        for check in rc.INSTALLER_CHECKS:
+            self.api.add_report(check, new_sums)
+        _, files = rc.verify_candidate(self.api, SHA, TAG, self.api.run_id, new_sums)
         self.assertEqual(files, new_files)
 
     def test_expired_asset_refuses(self):
-        self.api.artifact_rows[1]['expired'] = True
+        self.api.artifact_rows[0]['expired'] = True
         with self.assertRaises(ValueError):
             self.dry_run()
 
-    def test_multiple_live_asset_sets_refuse(self):
-        self.api.add_assembly(3, self.api.files)
+    def test_multiple_assembly_records_for_same_sums_refuse(self):
+        self.api.add_assembly(self.api.files)
         with self.assertRaises(ValueError):
             self.dry_run()
+
+    def test_red_source_ci_refuses_before_tagging(self):
+        self.api.source_green = False
+        with self.assertRaises(ValueError):
+            self.dry_run()
+
+    def test_tag_push_refuses_if_tag_moved_before_verification(self):
+        rc.verify_tag(self.api, TAG, event_sha=SHA)
+        with self.assertRaises(ValueError):
+            rc.verify_tag(self.api, TAG, event_sha='d' * 40)
 
     def test_asset_check_detects_corrupt_file(self):
-        self.api.downloads[11] = archive(dict(self.api.files, **{'install.sh': b'changed'}))
-        with self.assertRaises(ValueError):
-            self.dry_run()
-
-    def test_attempt_changed_during_verification_refuses(self):
-        self.api.changed = True
+        asset_id = self.api.artifact_rows[0]['id']
+        self.api.downloads[asset_id] = archive(dict(self.api.files, **{'install.sh': b'changed'}))
         with self.assertRaises(ValueError):
             self.dry_run()
 
