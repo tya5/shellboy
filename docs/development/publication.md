@@ -259,7 +259,10 @@ exact candidate SHA and `release_tag` set to the proposed tag. Leave
 `SHA256SUMS` covering all five. Candidate checks do not publish a release and
 do not replace ordinary three-OS Rust CI. A tag builds its own assets only
 when no matching successful candidate is recorded. If a matching candidate
-cannot be reused, selection fails rather than building replacement assets.
+cannot be reused, selection fails rather than building replacement assets. A
+legacy dispatch with no proof also blocks a fresh build if its job record cannot
+rule out a candidate. An older run without available assets cannot make reuse
+of a newer valid candidate ambiguous.
 An installer-only rerun can reuse an earlier assembly proof when its assets
 are still available and the latest attempt records all required jobs as
 successful. Fresh builds run the same installer jobs before publication (#771).

@@ -20,8 +20,9 @@ MAX_ARCHIVE = 512 * 1024 * 1024
 RELEASE_TARGETS = json.loads(
     (Path(__file__).resolve().parents[1] / ".github/core-release-targets.json").read_text(encoding="utf-8")
 )["include"]
+ASSEMBLE_JOB = 'Assemble validated archives, installers and SHA256SUMS'
 REQUIRED_JOBS = {f"Build {row['target']}" for row in RELEASE_TARGETS} | {
-    'Assemble validated archives, installers and SHA256SUMS',
+    ASSEMBLE_JOB,
     'Candidate installer ubuntu-22.04 sh', 'Candidate installer macos-15 sh',
     'Candidate installer windows-latest powershell',
     'Candidate installer windows-latest pwsh',
@@ -179,16 +180,35 @@ def candidate_run(api, run):
             and run.get('head_branch') == 'main' and run.get('head_repository', {}).get('full_name') == api.repo)
 
 
+def candidate_matches(api, run, artifacts, sha, tag):
+    title = re.fullmatch(r'Candidate ([0-9a-f]{40}) (v[0-9]+\.[0-9]+\.[0-9]+)',
+                         run.get('display_title') or '')
+    if title:
+        return title.groups() == (sha, tag)
+    identities = {match.groups()[:2] for item in artifacts
+                  if (match := re.fullmatch(r'candidate-proof-([0-9a-f]{40})-(v[0-9]+\.[0-9]+\.[0-9]+)-a([1-9][0-9]{0,8})',
+                                            item['name'])) and int(match[3]) <= run['run_attempt']}
+    if len(identities) == 1:
+        return (sha, tag) in identities
+    if not identities:
+        # Legacy run titles did not expose dispatch inputs. A skipped assembly
+        # or identity step proves this was not a candidate dispatch.
+        assembly = [job for job in api.jobs(run['id'], run['run_attempt']) if job['name'] == ASSEMBLE_JOB]
+        if len(assembly) == 1:
+            steps = [step for step in assembly[0].get('steps', []) if step['name'] == 'Record candidate identity']
+            if assembly[0].get('conclusion') == 'skipped' or (len(steps) == 1 and steps[0].get('conclusion') == 'skipped'):
+                return False
+    raise ValueError(f'legacy release run {run["id"]}: cannot establish candidate identity for {sha} {tag}; '
+                     f'validate a new candidate before publishing')
+
+
 def newest_proof(run, artifacts, sha, tag):
     prefix = f'candidate-proof-{sha}-{tag}-a'
-    matching = [item for item in artifacts if item['name'].startswith(prefix)]
-    eligible = [(int(suffix), item) for item in matching
-                if re.fullmatch(r'[1-9][0-9]{0,8}', suffix := item['name'][len(prefix):])
+    eligible = [(int(suffix), item) for item in artifacts if item['name'].startswith(prefix)
+                and re.fullmatch(r'[1-9][0-9]{0,8}', suffix := item['name'][len(prefix):])
                 and int(suffix) <= run['run_attempt']]
     if not eligible:
-        if matching or run.get('display_title') == f'Candidate {sha} {tag}':
-            raise ValueError(f'candidate run {run["id"]}: no eligible provenance artifact for {sha} {tag}')
-        return None
+        raise ValueError(f'candidate run {run["id"]}: no eligible provenance artifact for {sha} {tag}')
     attempt = max(attempt for attempt, _ in eligible)
     latest = [item for number, item in eligible if number == attempt]
     if len(latest) != 1:
@@ -224,9 +244,9 @@ def plan(api, sha, tag):
                   key=lambda run: (run['created_at'], run['id']), reverse=True)
     for index, run in enumerate(runs):
         artifacts = api.artifacts(run['id'])
-        selection = newest_proof(run, artifacts, sha, tag)
-        if selection is None:
+        if not candidate_matches(api, run, artifacts, sha, tag):
             continue
+        selection = newest_proof(run, artifacts, sha, tag)
         if selection[1].get('expired'):
             raise ValueError(f'candidate run {run["id"]}: provenance expired; rerun candidate.sh {sha}, validate the candidate, then rerun release workflow without retagging')
         proof = read_proof(api, run, selection, sha, tag)
@@ -241,15 +261,19 @@ def plan(api, sha, tag):
         except (urllib.error.HTTPError, urllib.error.URLError) as error:
             raise ValueError(f'candidate run {run["id"]}: candidate-assets unavailable; rerun candidate.sh {sha}, validate the candidate, then rerun release workflow without retagging') from error
         sums = verify_assets(files, tag, proof['sums_sha256'])
-        # A replacement is unambiguous only when older matching assets have expired.
         for older in runs[index + 1:]:
             older_artifacts = api.artifacts(older['id'])
-            older_selection = newest_proof(older, older_artifacts, sha, tag)
-            if older_selection is None or older_selection[1].get('expired'):
+            if not any(item['name'] == 'candidate-assets' and not item.get('expired') for item in older_artifacts):
                 continue
+            if not candidate_matches(api, older, older_artifacts, sha, tag):
+                continue
+            older_selection = newest_proof(older, older_artifacts, sha, tag)
+            if older_selection[1].get('expired'):
+                raise ValueError(f'candidate run {older["id"]}: available assets have expired provenance')
             older_proof = read_proof(api, older, older_selection, sha, tag)
-            if available_assets(older_artifacts, older_proof):
-                raise ValueError('multiple available candidates match; resolve ambiguity before release')
+            if not available_assets(older_artifacts, older_proof):
+                raise ValueError(f'candidate run {older["id"]}: cannot resolve available assets to provenance')
+            raise ValueError('multiple available candidates match; resolve ambiguity before release')
         current = api.run(run['id'])
         if (current.get('run_attempt') != run['run_attempt'] or current.get('status') != 'completed'
                 or current.get('conclusion') != 'success'):
