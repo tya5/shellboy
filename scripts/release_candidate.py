@@ -221,7 +221,7 @@ def verify_candidate(api, sha, tag, identifier, sums_digest):
             or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'):
         raise ValueError(f'candidate run {identifier}: not a release workflow dispatch from this repository main')
     artifacts = [item for item in api.artifacts(identifier) if item.get('expired') is False]
-    matching = []
+    matching_asset_ids = set()
     for item in artifacts:
         if not re.fullmatch(r'candidate-proof-[0-9a-f]{32}', item['name']):
             continue
@@ -229,14 +229,12 @@ def verify_candidate(api, sha, tag, identifier, sums_digest):
         if (proof.get('sums_sha256'), proof.get('sha'), proof.get('tag')) == (sums_digest, sha, tag):
             if proof.get('repository') != api.repo or proof.get('run_id') != identifier:
                 raise ValueError(f'candidate run {identifier}: assembly proof has the wrong repository or run')
-            matching.append(proof)
-    if len(matching) != 1:
-        raise ValueError(f'candidate run {identifier}: expected one live assembly proof matching SHA, tag and sums; found {len(matching)}')
-    assets = [item for item in artifacts if item['id'] == matching[0].get('asset_id')
-              and re.fullmatch(r'candidate-assets-[0-9a-f]{32}', item['name'])]
-    if len(assets) != 1:
-        raise ValueError(f'candidate run {identifier}: assembly asset missing or expired')
-    files = unzip(api.download(assets[0]['id']))
+            matching_asset_ids.add(proof.get('asset_id'))
+    asset = next((item for item in artifacts if item['id'] in matching_asset_ids
+                  and re.fullmatch(r'candidate-assets-[0-9a-f]{32}', item['name'])), None)
+    if asset is None:
+        raise ValueError(f'candidate run {identifier}: no matching assembly proof with a live asset')
+    files = unzip(api.download(asset['id']))
     sums = verify_assets(files, tag, sums_digest)
     for check in INSTALLER_CHECKS:
         pattern = rf'candidate-installer-{re.escape(check)}-[0-9a-f]{{32}}'
