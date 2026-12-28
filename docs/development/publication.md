@@ -257,10 +257,12 @@ exact candidate SHA and `release_tag` set to the proposed tag. Leave
 `installer_checks` off. The candidate installer jobs test the unpublished
 `candidate-assets` artifact: three archives, two version-bound scripts, and
 `SHA256SUMS` covering all five. Candidate checks do not publish a release and
-do not replace ordinary three-OS Rust CI. A tag with no reusable candidate
-builds its own assets and runs the same installer jobs on them; publication
-needs all four to succeed (#771). A candidate whose installer jobs did not all
-succeed is never reused.
+do not replace ordinary three-OS Rust CI. A tag builds its own assets only
+when no matching successful candidate is recorded. If a matching candidate
+cannot be reused, selection fails rather than building replacement assets.
+An installer-only rerun can reuse an earlier assembly proof when its assets
+are still available and the latest attempt records all required jobs as
+successful. Fresh builds run the same installer jobs before publication (#771).
 
 **After publication:** Run **Release binaries** with `installer_checks=true`
 and `release_tag` set to the published tag under test (for example, `v0.18.0`).

@@ -43,23 +43,27 @@ class FakeGitHub:
         self.add_candidate(2)
         self.changed = False
 
-    def add_candidate(self, identifier, expired=False):
-        proof_id, asset_id = identifier * 10, identifier * 10 + 1
+    def add_candidate(self, identifier, expired=False, *, attempt=1, files=None):
+        proof_id = identifier * 10 if attempt == 1 else identifier * 100 + 2 * attempt
+        asset_id = proof_id + 1
+        files = self.files if files is None else files
         proof = {'repository': REPO, 'sha': SHA, 'tag': TAG, 'run_id': identifier,
-                 'attempt': 1, 'asset_id': asset_id,
-                 'sums_sha256': rc.digest(self.files['SHA256SUMS'])}
+                 'attempt': attempt, 'asset_id': asset_id,
+                 'sums_sha256': rc.digest(files['SHA256SUMS'])}
         self.data[proof_id] = archive({'candidate-proof.json': json.dumps(proof)})
-        self.data[asset_id] = archive(self.files)
-        self.artifacts_data[identifier] = [
-            {'id': proof_id, 'name': f'candidate-proof-{SHA}-{TAG}-a1', 'expired': False},
+        self.data[asset_id] = archive(files)
+        self.artifacts_data.setdefault(identifier, []).extend([
+            {'id': proof_id, 'name': f'candidate-proof-{SHA}-{TAG}-a{attempt}', 'expired': False},
             {'id': asset_id, 'name': 'candidate-assets', 'expired': expired},
-        ]
+        ])
 
     def runs(self): return self.runs_data
     def artifacts(self, identifier): return self.artifacts_data[identifier]
     def download(self, identifier): return self.data[identifier]
     def jobs(self, identifier, attempt):
-        return [{'name': name, 'conclusion': 'success'} for name in rc.REQUIRED_JOBS]
+        candidate = next(r for r in self.runs_data if r['id'] == identifier)
+        return [{'name': name, 'conclusion': 'success'} for name in rc.REQUIRED_JOBS
+                if attempt == candidate['run_attempt']]
     def run(self, identifier):
         current = dict(next(r for r in self.runs_data if r['id'] == identifier))
         if self.changed:
@@ -77,11 +81,37 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(result['route'], 'reuse')
         self.assertEqual(result['files'], self.api.files)
 
+    def test_partial_rerun_reuses_original_checked_files(self):
+        self.api.runs_data[0]['run_attempt'] = 3
+        result = self.plan()
+        self.assertEqual(result['route'], 'reuse')
+        self.assertEqual(result['attempt'], 3)
+        self.assertEqual(result['files'], self.api.files)
+
+    def test_rerun_assembly_uses_newer_proof(self):
+        self.api.runs_data[0]['run_attempt'] = 3
+        new_files = dict(self.api.files)
+        del new_files['SHA256SUMS']
+        new_files['install.sh'] = b'reassembled installer'
+        new_files['SHA256SUMS'] = ''.join(
+            f'{rc.digest(data)}  {name}\n' for name, data in sorted(new_files.items())
+        ).encode()
+        self.api.add_candidate(2, attempt=2, files=new_files)
+        self.assertEqual(self.plan()['files'], new_files)
+
+    def test_known_candidate_without_provenance_refuses_build(self):
+        self.api.runs_data[0]['display_title'] = f'Candidate {SHA} {TAG}'
+        self.api.artifacts_data[2].pop(0)
+        with self.assertRaises(ValueError) as error:
+            self.plan()
+        self.assertIn('provenance', str(error.exception))
+
     def test_no_match_builds(self):
         self.api.runs_data = []
         self.assertEqual(self.plan()['route'], 'build')
 
     def test_expired_asset_fails_with_recovery(self):
+        self.api.runs_data[0]['run_attempt'] = 3
         self.api.artifacts_data[2][1]['expired'] = True
         with self.assertRaisesRegex(ValueError, 'rerun candidate.sh .*without retagging'):
             self.plan()
@@ -123,7 +153,7 @@ class PlanTests(unittest.TestCase):
             self.plan()
 
     def test_multiple_available_candidates_fail(self):
-        self.api.runs_data.append(run(1))
+        self.api.runs_data.append(dict(run(1), run_attempt=3))
         self.api.add_candidate(1)
         with self.assertRaisesRegex(ValueError, 'multiple available'):
             self.plan()

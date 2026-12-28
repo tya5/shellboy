@@ -1,4 +1,5 @@
 name: Release binaries
+run-name: ${{ inputs.candidate_ref && format('Candidate {0} {1}', inputs.candidate_ref, inputs.release_tag) || 'Release binaries' }}
 
 on:
   push:
