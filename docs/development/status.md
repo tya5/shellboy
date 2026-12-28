@@ -1,8 +1,14 @@
 # Development status
 
-## Core v0.32.0 preparation (#788)
+## Core v0.32.0 publication (#788)
 
-- **Feature release:** Based on main `3b1ec28c`; the version and the README recording and text (#782, #783) land together. Changes include clearer terminal setup, recovery and pending replies (#786, #787), retained recovery waits (#767), reviewed index revert and paused-resume preview (#777), and the December resource comparison (#784). Native IPC moves from 136 to 142, owner DB schema from 105 to 106, and CLI contract stays at 2. See [release notes](../release-v0.32.0.md) and [readiness](../validation/acceptance.md#core-v0320-release-readiness). This is preparation, not a tag or publication.
+Core v0.32.0 was published on 2026-12-28 at tag `86deb0f6`. See the [Core v0.32.0 acceptance record](../validation/acceptance.md#core-v0320-release-readiness). No installed Core on a real data directory was checked.
+
+## Recent main landings (#790-#792)
+
+- **Candidate copies (#790):** Equivalent live release-candidate copies are accepted; corruption testing uses one eligible candidate copy.
+- **Upgrade fixtures (#791):** Unreachable upgrade schema choices are removed, the Unix-only witness requirement is documented, and tests own and reap explicit `serve` processes.
+- **Cold-start benchmark teardown (#792):** Cold benchmark owners stop through instance-bound shutdown and are observed to exit; stale diagnostics are retired. Linux run `52284568057` witnesses successful cold starts only, not failed ones.
 
 ## Core v0.31.0 preparation
 
