@@ -703,7 +703,10 @@ Thread. Shellboy admits it as the reply and closes the pending duty. A later
 (`reply is already terminal`). The asking model cannot reply to its own request:
 it gets `invalid_argument` (`cannot reply to a request you sent`).
 
-Keep the returned `message_id`. Read the reply state with
+For an Ask you send from the TUI or CLI, keep the `message_id` from the
+acceptance receipt. The reply does not return to your composer or appear in
+`/replies` as a reply you owe. A reply to an agent's Ask goes back to the asking
+Thread automatically. Read the reply state with
 `shellboy message get --message MESSAGE_ID`; when `reply.state` is `replied`,
 read the answer with `shellboy history read --node REPLY_NODE_ID --limit-bytes 65536` using
 `reply.node_id`. A person can also observe the question with a bounded wait:
@@ -806,9 +809,11 @@ stopping the target. See [TUI wait controls](tui.md#cancelling-observation-versu
 Ctrl+Q or `/quit` closes only the terminal client and drains pending client
 saves on a normal exit. Losing just the TUI terminal also leaves Core,
 Runs, and schedules running; a forced exit can lose edits not yet saved.
-Relaunch with the same configuration and data directory to restore the saved
-Thread, draft text and attachments, and reading position or follow mode. If the saved position is no longer on the selected path, the
-TUI adjusts where the view opens.
+Relaunch with the same configuration and data directory. The TUI opens to New
+conversation. Open `/threads` or press Ctrl+T and select a saved Thread to
+restore its draft text and attachments, and reading position or follow mode. If
+the saved position is no longer on the selected path, the TUI adjusts where the
+view opens.
 If the connection to Core drops, the TUI stays open and reports the reason.
 `/reconnect` checks the original Core instance; it does not replay writes or
 attach to a replacement process. If Core has exited, quit and relaunch.
@@ -1066,9 +1071,27 @@ and font and report whether this option helps.
 
 Use `shellboy shell read --execution EXECUTION_ID --tail` to see the recent end of a long build's saved output without reading the whole log first. It uses the saved encoding and a bounded suffix. If `tail_skipped` is set, earlier output was omitted; `decode_uncertain` means the tail may lack decoding context. To read later output, pass the returned cursor to `shell read --execution EXECUTION_ID --cursor CURSOR` without `--tail`. Check `shell get` for the saved exit state; the tail is not a test verdict. See [the build-log recipe](agent-guide.md#start-at-the-end-of-a-long-shell-log).
 
+### Uninstall
+
+1. Before removing anything, note the executable location, the data directory,
+   and the configuration file. Use `command -v shellboy` in a POSIX shell or
+   `(Get-Command shellboy).Source` in PowerShell to find the executable.
+   `shellboy status` shows the running owner's `data_dir`. See the
+   [configuration paths](configuration.md#locations-and-precedence).
+2. Close the terminal client and stop the owner. For a `serve` owner use
+   `shellboy shutdown --data-dir DIR`. An `accepted` response only acknowledges
+   the request; wait for the process to exit (for example, wait for the terminal
+   running `serve` to return to its prompt).
+3. Remove the installed executable and any installer backups you no longer want.
+   This alone does not remove your saved data or configuration.
+4. Only if you want to discard them, separately remove the data directory
+   (including saved conversations, drafts, attachments, schedules, and retained
+   output) and the configuration file (your connection and other settings).
+   Back up anything you might need first.
+
 ### Keep a command running
 
-Use `shellboy service add --thread THREAD --command 'my-watcher'` for a command that should run independently of a Run. `service list --thread THREAD` shows its status and latest result. Use `service stop --service ID` to stop and disable it, `service start --service ID` to enable and start it again, and `service remove --service ID` to stop and delete it. Enabled services start when Core starts. An unexpected exit or spawn failure disables the service and sends a `service:<id>` notice instead of restarting it. The command can send input with `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT`.
+Use `shellboy service add --thread THREAD --command 'sleep 3600'` for a command that should run independently of a Run. This example uses a POSIX shell; for PowerShell use `--command 'Start-Sleep -Seconds 3600'`. Replace the sleep command with the watcher you want to run. `service list --thread THREAD` shows its status and latest result. Use `service stop --service ID` to stop and disable it, `service start --service ID` to enable and start it again, and `service remove --service ID` to stop and delete it. Enabled services start when Core starts. An unexpected exit or spawn failure disables the service and sends a `service:<id>` notice instead of restarting it. The service runs a shell command, not a model Turn, but the notice can start a Turn and cause a model request. The command can also send input with `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT`.
 
 Use `shellboy service get --service ID` to inspect one entry, or
 `shellboy service set --service ID --name NAME` to rename it.
@@ -1078,9 +1101,10 @@ Use `shellboy service get --service ID` to inspect one entry, or
 Use the Thread scheduler (cron, 定期実行, スケジュール) to run commands at set times.
 
 One-shot schedules (`--at` or `--in`) disappear from `schedule list` when their
-execution settles, even if it fails or is stopped. Find the result with
-`shellboy shell list --thread THREAD`, then inspect its status and saved output
-with `shell get` and `shell read`. Recurring schedules stay listed.
+execution settles, even if it fails or is stopped. The finished one-shot no
+longer has a schedule ID, so find the execution by its Thread, command, and
+time in `shellboy shell list --thread THREAD`. Inspect its status and saved
+output with `shell get` and `shell read`. Recurring schedules stay listed.
 
 Use `shellboy schedule add --thread THREAD --cron '0 * * * *' --command 'echo check'`
 for a recurring command, or replace `--cron` with `--at` (an RFC 3339 time)

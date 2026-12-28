@@ -543,7 +543,10 @@ offはコンパクション全体を止めません。意図された動作で�
 通常の端末やTUIからはこれらの宛先に質問できません。スクリプトやスケジュールからの
 通常の `message send` は返信義務を作りません。
 
-返された `message_id` を保存し、`shellboy message get --message MESSAGE_ID` で返信状態を確認します。
+利用者が TUI や CLI から出した Ask では、受付結果の `message_id` を控えてください。
+回答が入力欄に戻ったり、自分が返信すべき依頼として `/replies` に出たりすることはありません。
+エージェントが出した Ask への回答は、質問元の Thread に自動で届きます。
+`shellboy message get --message MESSAGE_ID` で返信状態を確認します。
 `reply.state` が `replied` の場合は、`reply.node_id` を使って
 `shellboy history read --node REPLY_NODE_ID --limit-bytes 65536` で回答を読みます。利用者は次のように時間を区切って待つこともできます。
 
@@ -618,8 +621,9 @@ Ctrl+Cは現在会話のRunと所有する背景処理の停止です。Escは�
 
 Ctrl+Q または `/quit` は端末クライアントだけを終了します。通常終了ではクライアントの保存を
 待ちます。TUI の端末だけを失った場合も、Core の Run やスケジュールは続きますが、強制終了では
-未保存の編集が失われることがあります。同じ設定とデータディレクトリで開き直すと、保存済みの Thread、
-下書きと添付、閲覧位置または末尾追従の状態を復元します。保存位置が選択中の経路から外れていれば、
+未保存の編集が失われることがあります。同じ設定とデータディレクトリで開き直すと、新しい会話の画面が開きます。
+`/threads` または Ctrl+T で保存済みの Thread を選ぶと、その下書きと添付、
+閲覧位置または末尾追従の状態が戻ります。保存位置が選択中の経路から外れていれば、
 TUI は表示位置を調整します。Core との接続が切れた場合は画面に理由が
 表示されます。`/reconnect` は元のインスタンスを確認するだけで、別の Core に接続したり、結果不明の
 操作を再送したりしません。元の Core が終了した場合は TUI を開き直してください。`serve` で起動した Core を停止するには `shellboy shutdown --data-dir DIR` を使います。
@@ -651,9 +655,24 @@ TUI は表示位置を調整します。Core との接続が切れた場合は�
 
 `shellboy shell read --execution EXECUTION_ID --tail` で、保存済み出力の末尾を上限付きで読みます。保存済みの文字コードを使用します。`tail_skipped` は前半の省略、`decode_uncertain` はデコードに必要な情報が足りない可能性を示します。続きは返されたカーソルを `shell read --execution EXECUTION_ID --cursor CURSOR` に渡し、`--tail` は付けません。成功かどうかは `shell get` の終了状態を確認します。
 
+### アンインストール
+
+1. 実行ファイル、データディレクトリ、設定ファイルの場所を控えます。実行ファイルは
+   POSIX シェルで `command -v shellboy`、PowerShell で `(Get-Command shellboy).Source`
+   を使って確認できます。稼働中の Core の `data_dir` は `shellboy status` に表示されます。
+   設定ファイルの場所は[設定ガイド](configuration.md#locations-and-precedence)を参照してください。
+2. 端末クライアントを閉じ、Core を停止します。`serve` で起動した場合は
+   `shellboy shutdown --data-dir DIR` を使います。`accepted` は受付を示すだけです。
+   `serve` を実行した端末でプロンプトに戻るなど、プロセスの終了を確認してください。
+3. インストールした実行ファイルと不要なインストーラーのバックアップを削除します。
+   この操作だけでは、保存データや設定は消えません。
+4. 不要な場合に限り、データディレクトリと設定ファイルをそれぞれ削除します。
+   データディレクトリには会話、下書き、添付、予約、保存済みの出力が入っています。
+   設定ファイルを削除すると接続などの設定が失われます。必要なものは先にバックアップしてください。
+
 ### コマンドを常駐させる
 
-Run とは独立して監視コマンドを動かすには、`shellboy service add --thread THREAD --command 'my-watcher'` を使います。`service list --thread THREAD` で状態と直近の結果を確認できます。`service stop --service ID` で停止と無効化、`service start --service ID` で再開、`service remove --service ID` で停止と削除を行います。有効なサービスは Core の起動時に開始します。予期しない終了や起動失敗では、自動再起動せず、無効化して `service:<id>` から通知します。コマンドからは `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT` でスレッドに入力を送れます。
+Run とは独立して監視コマンドを動かすには、`shellboy service add --thread THREAD --command 'sleep 3600'` を使います。この例は POSIX シェルで 1 時間待機します。PowerShell では `--command 'Start-Sleep -Seconds 3600'` を使い、実際に運用するときは監視コマンドに置き換えてください。`service list --thread THREAD` で状態と直近の結果を確認できます。`service stop --service ID` で停止と無効化、`service start --service ID` で再開、`service remove --service ID` で停止と削除を行います。有効なサービスは Core の起動時に開始します。予期しない終了や起動失敗では、自動再起動せず、無効化して `service:<id>` から通知します。サービス自体はシェルコマンドを実行するだけですが、この通知やコマンドからのメッセージで応答処理が始まり、モデルにリクエストが送られることがあります。コマンドからは `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT` でスレッドに入力を送れます。
 
 ### サービスの状態を調べ、名前を変える
 
@@ -671,7 +690,8 @@ Run とは独立して監視コマンドを動かすには、`shellboy service a
 `schedule disable --schedule ID` は今後の実行だけを止め、`schedule enable --schedule ID` で再開します。
 `schedule set --schedule ID --description TEXT` で説明を更新し、
 `schedule remove --schedule ID` で停止して登録を削除します。
-一度だけの予約は実行の確定後に一覧から消えます。結果は `shell list --thread THREAD` で探せます。
+一度だけの予約は実行の確定後に一覧から消えます。予約 ID との関連もなくなるので、
+`shellboy shell list --thread THREAD` で元の Thread の実行をコマンドと時刻から探してください。
 
 ### 成果物の参照だけを削除する
 

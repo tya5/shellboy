@@ -17,9 +17,10 @@ to attach to an already running owner. A disconnected TUI stays open and shows
 why the owner is unavailable. Try `/reconnect` for the same instance; if it has
 exited or been replaced, quit and relaunch instead. The TUI neither restarts
 an owner on disconnect nor replays operations whose replies were lost.
-On reopening the same profile, the client restores the saved draft (including
-attachments) and view (selected Thread, position, and follow state). Unsaved
-changes are not guaranteed to survive losing the terminal.
+The TUI opens to New conversation. With the same profile, open `/threads` or
+press Ctrl+T and select a saved Thread to restore its draft (including
+attachments), reading position and follow state. Unsaved changes are not
+guaranteed to survive losing the terminal.
 
 ## Read times, refresh and frozen display
 
@@ -277,7 +278,7 @@ Replace `ID` and connection names below with real values. `/attach` and `/cwd`, 
 | `/actions`, `/operations` | Typed action forms |
 | `/cancel-wait` | Cancel observation of a TUI-started wait, without stopping its target |
 | `/new` | New draft |
-| `/ask --thread ID --text 'Question'` | Request one reply from a Thread. Use the [CLI Ask flags](cli-reference.md#message--operation), including `--deliver` for a Thread and optional `--sender-label`. Ordinary Send does not request a reply. |
+| `/ask --thread ID --text 'Question'` | Request one reply from a Thread. Use the [CLI Ask flags](cli-reference.md#message--operation), including `--deliver` for a Thread and optional `--sender-label`. Keep the returned message ID and [read the answer from the CLI](user-guide.md#ask-and-reply); it does not return to the composer. Ordinary Send does not request a reply. |
 | `/config get`, `/config set`, `/config check` | Use the [CLI config verb flags](cli-reference.md#configuration-through-the-owner-2-commands). Get and Set target the selected owner. Pass the `file.content_hash` from Get to Set as `--expected-hash` and quote arguments containing spaces or TOML quotes. Check uses the current session's config path and validates locally for an agent default connection and makes the same catalog GET as the CLI for a model default connection. |
 | `/schedule list\|add\|set\|enable\|disable\|remove` and `/service list\|add\|start\|stop\|remove` | Same arguments as the [CLI](cli-reference.md); quote values with spaces, for example `/service add --command 'echo hello'`. For `/schedule add`, pass the whole shell program as `--command` as one quoted slash argument, keeping the inner shell quotes intact: `/schedule add --in 10m --command "printf '%s' 'hello world'"`. |
 | `/threads [FILTER]` | Threads and unsent drafts |

@@ -28,7 +28,8 @@ existing file. The commands apply to a build/release containing this feature.
 ```sh
 shellboy config init
 # Edit the config_path printed in the JSON result; choose your API root and model.
-# Set the environment variable named by api_key_env in this terminal.
+# Set the variable named by api_key_env if your endpoint needs a key.
+# Otherwise, remove api_key_env from the connection.
 shellboy config check
 shellboy
 ```

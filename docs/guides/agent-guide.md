@@ -834,7 +834,7 @@ shellboy schedule add --thread "$SHELLBOY_THREAD_ID" --in 1s --command \
 
 ### Services for long-running commands
 
-For a long-running watcher, use `shellboy service add --thread THREAD --command 'my-watcher'` instead of a schedule or a background Run shell. Use `service list --thread THREAD` to inspect it and `service start --service ID`, `service stop --service ID`, or `service remove --service ID` to manage it. A service can send input with `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT`. Unexpected exit or spawn failure disables the service and sends one notice from `service:<id>`; it does not restart until explicitly started.
+For a long-running watcher, use `shellboy service add --thread THREAD --command 'sleep 3600'` instead of a schedule or a background Run shell. This POSIX example sleeps for an hour; for PowerShell use `--command 'Start-Sleep -Seconds 3600'`. Substitute the actual watcher command. Use `service list --thread THREAD` to inspect it and `service start --service ID`, `service stop --service ID`, or `service remove --service ID` to manage it. A service can send input with `shellboy message send --thread "$SHELLBOY_THREAD_ID" --text TEXT`. Unexpected exit or spawn failure disables the service and sends one notice from `service:<id>`; it does not restart until explicitly started. Running the command does not call a model, but a notice or command-sent message can start a Turn and cause a model request.
 
 To make a service callable by name, add it with `--name NAME`. Names are
 unique within its Thread. Bind the service to loopback and write its port and a

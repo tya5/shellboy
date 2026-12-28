@@ -159,6 +159,10 @@ fn check_separates_bad_toml_url_missing_file_defaults_and_empty_key_without_valu
             .env("SHELLBOY_SETUP_TEST_KEY", "  "));
         assert!(!ok && text.contains(expected), "{text}");
         let details = &value["error"]["details"];
+        if matches!(expected, "model" | "SHELLBOY_SETUP_TEST_KEY") {
+            let next = details["setup"]["next"].as_str().unwrap();
+            assert!(next.contains("if your endpoint needs a key; otherwise remove api_key_env"));
+        }
         assert!(
             details["config_path"] == path.to_str().unwrap()
                 || details["setup"]["config_path"] == path.to_str().unwrap(),
@@ -423,10 +427,14 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
         .unwrap();
         let home = root.path().to_path_buf();
         let file = path.clone();
+        let data = root.path().join("data with spaces");
+        let passed_data = data.clone();
         let (ok, value, text) = tokio::task::spawn_blocking(move || {
             run(command(&home)
                 .arg("--config")
                 .arg(file)
+                .arg("--data-dir")
+                .arg(passed_data)
                 .args(["config", "check"])
                 .env("SHELLBOY_SETUP_TEST_KEY", key))
         })
@@ -436,6 +444,19 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
         if ok {
             assert_eq!(value["result"]["auto_history"], false);
             assert!(value["result"].get("compaction").is_none());
+        }
+        if advertised {
+            let setup = &value["result"]["setup"];
+            assert_eq!(value["result"]["model_advertised"], true);
+            assert_eq!(setup["missing"], serde_json::json!([]));
+            assert_eq!(
+                setup["next"],
+                format!(
+                    "shellboy --config '{}' --data-dir '{}'",
+                    path.display(),
+                    data.display()
+                )
+            );
         }
         if ok && !advertised {
             assert_eq!(value["result"]["model_advertised"], false);
