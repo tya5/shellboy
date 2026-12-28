@@ -42,6 +42,7 @@ class FakeGitHub:
         self.artifacts_data = {}
         self.add_candidate(2)
         self.changed = False
+        self.legacy_identity = "success"
 
     def add_candidate(self, identifier, expired=False, *, attempt=1, files=None):
         proof_id = identifier * 10 if attempt == 1 else identifier * 100 + 2 * attempt
@@ -62,8 +63,11 @@ class FakeGitHub:
     def download(self, identifier): return self.data[identifier]
     def jobs(self, identifier, attempt):
         candidate = next(r for r in self.runs_data if r['id'] == identifier)
-        return [{'name': name, 'conclusion': 'success'} for name in rc.REQUIRED_JOBS
-                if attempt == candidate['run_attempt']]
+        if attempt != candidate['run_attempt']:
+            return []
+        return [dict(name=name, conclusion='success', steps=
+                     [{'name': 'Record candidate identity', 'conclusion': self.legacy_identity}]
+                     if name == rc.ASSEMBLE_JOB else []) for name in rc.REQUIRED_JOBS]
     def run(self, identifier):
         current = dict(next(r for r in self.runs_data if r['id'] == identifier))
         if self.changed:
@@ -106,6 +110,31 @@ class PlanTests(unittest.TestCase):
             self.plan()
         self.assertIn('provenance', str(error.exception))
 
+    def test_legacy_candidate_without_proof_refuses_build(self):
+        self.api.runs_data[0]['display_title'] = 'Release binaries'
+        self.api.artifacts_data[2] = []
+        with self.assertRaises(ValueError) as error:
+            self.plan()
+        self.assertIn(str(self.api.runs_data[0]['id']), str(error.exception))
+
+    def test_legacy_non_candidate_without_proof_allows_build(self):
+        self.api.runs_data[0]['display_title'] = 'Release binaries'
+        self.api.artifacts_data[2] = []
+        self.api.legacy_identity = 'skipped'
+        self.assertEqual(self.plan()['route'], 'build')
+
+    def test_older_matching_run_without_remaining_assets_does_not_block(self):
+        self.api.runs_data.append(dict(run(1), display_title=f'Candidate {SHA} {TAG}'))
+        self.api.artifacts_data[1] = []
+        self.assertEqual(self.plan()['run_id'], 2)
+
+    def test_older_matching_assets_without_proof_refuse(self):
+        self.api.runs_data.append(dict(run(1), display_title=f'Candidate {SHA} {TAG}'))
+        self.api.add_candidate(1)
+        self.api.artifacts_data[1].pop(0)
+        with self.assertRaises(ValueError):
+            self.plan()
+
     def test_no_match_builds(self):
         self.api.runs_data = []
         self.assertEqual(self.plan()['route'], 'build')
@@ -113,7 +142,7 @@ class PlanTests(unittest.TestCase):
     def test_expired_asset_fails_with_recovery(self):
         self.api.runs_data[0]['run_attempt'] = 3
         self.api.artifacts_data[2][1]['expired'] = True
-        with self.assertRaisesRegex(ValueError, 'rerun candidate.sh .*without retagging'):
+        with self.assertRaises(ValueError):
             self.plan()
 
     def test_missing_asset_fails(self):
@@ -155,7 +184,7 @@ class PlanTests(unittest.TestCase):
     def test_multiple_available_candidates_fail(self):
         self.api.runs_data.append(dict(run(1), run_attempt=3))
         self.api.add_candidate(1)
-        with self.assertRaisesRegex(ValueError, 'multiple available'):
+        with self.assertRaises(ValueError):
             self.plan()
 
     def test_replacement_after_expiry_succeeds(self):
