@@ -356,29 +356,19 @@ def stop_cold_owner(binary, root, cwd, env):
         except (ProcessLookupError, FileNotFoundError):
             return False
 
-    def wait_for_exit(deadline):
-        while still_running():
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(.03)
-        return True
-
     deadline = time.monotonic() + 10
     try:
         result = subprocess.run(command + ['shutdown'], cwd=cwd, env=env,
                                 capture_output=True, timeout=10)
-        if result.returncode or json.loads(result.stdout).get('ok') is not True:
-            raise RuntimeError('Cold owner did not accept shutdown')
-        if not wait_for_exit(deadline):
-            raise TimeoutError('Cold owner did not exit after shutdown')
-    finally:
-        if still_running():
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            if not wait_for_exit(time.monotonic() + 10):
-                raise TimeoutError(f'Cold owner did not exit after SIGKILL: {data}')
+        accepted = result.returncode == 0 and json.loads(result.stdout).get('ok') is True
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        raise RuntimeError(f'Could not request cold owner shutdown for {data}') from exc
+    if not accepted:
+        raise RuntimeError(f'Cold owner did not accept shutdown for {data}')
+    while still_running():
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'Cold owner exit was not confirmed for {data}')
+        time.sleep(.03)
 
 
 def measure_startup(binary):
