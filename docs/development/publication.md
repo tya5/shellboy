@@ -72,11 +72,11 @@ The [v0.24.0 acceptance record](../validation/acceptance.md#core-v0240-release-r
 `5692d5a`) record hosted three-OS qualification of their source cuts, not a
 full local `check.sh` or qualification of a different release-candidate SHA.
 
-Before publishing, both fresh builds and reused archives pass the same
+Before publishing the named candidate, the workflow passes the
 [exact-SHA source gate](../../scripts/release_candidate.py). Its required job
 list is the source of truth: `quality`, the seven OS shards, and the macOS DB
 observation job must all succeed in the qualifying CI run attempt. The release
-records the run and attempt on both routes. A missing, duplicate, skipped, or
+records the qualifying CI run and attempt. A missing, duplicate, skipped, or
 cancelled job does not pass; the gate names jobs that did not qualify. A successful
 same-SHA rerun can qualify, but keep its evidence separate from the original
 failure. An older SHA, a platform-only check, and a successful archive build
@@ -257,15 +257,33 @@ exact candidate SHA and `release_tag` set to the proposed tag. Leave
 `installer_checks` off. The candidate installer jobs test the unpublished
 `candidate-assets` artifact: three archives, two version-bound scripts, and
 `SHA256SUMS` covering all five. Candidate checks do not publish a release and
-do not replace ordinary three-OS Rust CI. A tag builds its own assets only
-when no matching successful candidate is recorded. If a matching candidate
-cannot be reused, selection fails rather than building replacement assets. A
-legacy dispatch with no proof also blocks a fresh build if its job record cannot
-rule out a candidate. An older run without available assets cannot make reuse
-of a newer valid candidate ambiguous.
-An installer-only rerun can reuse an earlier assembly proof when its assets
-are still available and the latest attempt records all required jobs as
-successful. Fresh builds run the same installer jobs before publication (#771).
+do not replace ordinary three-OS Rust CI. Publication never builds; it verifies
+and uploads only the candidate named by the annotated tag.
+
+Before creating the tag, verify the chosen candidate with the same verifier
+used at publication. `GH_TOKEN` must have Actions and Contents read access;
+`SUMS` is the SHA-256 digest of the `SHA256SUMS` file, not an archive digest.
+
+```sh
+GITHUB_REPOSITORY=tya5/shellboy GH_TOKEN="$(gh auth token)" \
+  python3 scripts/release_candidate.py verify --sha "$SHA" --tag "$TAG" --run "$RUN" --sums "$SUMS"
+```
+
+Use the verified result to put exactly one of each line in the annotated tag
+message, substituting the run ID and the lowercase digest:
+
+```text
+Candidate-Run: <run id>
+Candidate-Sums: <SHA-256 of SHA256SUMS>
+```
+
+Both a tag push and manual publication of an existing tag read its annotated
+object, verify the selected run's latest attempt and current assembly, and
+check that the ref still names that object before the first release write.
+An installer-only rerun may keep the earlier assembly and its proof. If the
+candidate is unfinished, retry publication only after it finishes; if its
+checked bytes can no longer be published, use a new version and candidate. Do
+not move or reuse a pushed tag.
 
 **After publication:** Run **Release binaries** with `installer_checks=true`
 and `release_tag` set to the published tag under test (for example, `v0.18.0`).
