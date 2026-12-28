@@ -58,11 +58,11 @@ There is no deadline, and an answer is not guaranteed. Until one comes you can s
 
 ## Also worth knowing
 
-- **It works while you are away.** Close the terminal and the work goes on, as long as your machine and Shellboy's background process keep running. [Schedules](docs/guides/user-guide.md#schedule-a-command) and [services](docs/guides/user-guide.md#keep-a-command-running) run your commands without calling a model.
+- **It works while you are away.** Close the terminal and the work goes on, as long as your machine and Shellboy's background process keep running. [Schedules](docs/guides/user-guide.md#schedule-a-command) and [services](docs/guides/user-guide.md#keep-a-command-running) run shell commands, not model Turns. A command that messages its Thread, or a service failure notice, can start a Turn and cause a model request.
 - **Bring the agent you already use.** Claude Code, or any terminal agent with shell access, can [ask a Shellboy Thread by ID and reply from its assigned inbox](docs/guides/external-agent.md).
 - **Go back and check.** Conversations stay in local SQLite. Read retained command output instead of running it again, search indexed history, or [branch from an earlier point](docs/guides/history-and-search.md#forks-and-request-editing).
 - **Your models, one executable.** Pick a [connection](docs/guides/configuration.md#conversation-api-dialect) with a compatible Responses, Chat Completions or Anthropic Messages endpoint. No language runtime or database server to install. In our December 2026 Linux test with a fake model, 20 conversations at once took about 82 MB of memory in total. [How it was measured, with other agents](docs/guides/resource-usage.md#december-26-2026-repeated-ubuntu-comparison-784).
-- **Made of commands.** Shellboy supplies commands the agent can call from its shell, so the agent and you can combine them with your own tools: `shellboy schedule list --thread THREAD_ID | jq '.result.items'`.
+- **Made of commands.** Shellboy supplies commands the agent can call from its shell, so the agent and you can combine them with your own tools: Find a `THREAD_ID` with `shellboy thread list`, then run `shellboy schedule list --thread THREAD_ID | jq '.result.items'`.
 
 ## Download
 
@@ -117,8 +117,8 @@ include `THIRD-PARTY-NOTICES.html` at the archive root.
 
 ## Use it again
 
-Open Shellboy with the same data directory to find your saved Threads. Use
-`/threads` or Ctrl+T to return to one, or `/new` to start a fresh draft. The
+Shellboy opens to New conversation. With the same data directory, use `/threads`
+or Ctrl+T and select a saved Thread to restore its draft and reading position. The
 interface defaults to English; [Configuration](docs/guides/configuration.md)
 explains `[ui] language` and how to select Japanese.
 
@@ -142,11 +142,17 @@ what has actually been tested.
 ### Upgrading
 
 Before replacing an installation, read the target release notes, stop the owner
-completely, and take a consistent backup of the selected data directory. First
+completely, and back up the selected data directory and configuration file,
+which may be stored separately. For a `serve` owner, run
+`shellboy shutdown --data-dir DIR`; an `accepted` response is not completion.
+Wait for the owner process to exit (for example, for the terminal running
+`serve` to return to its prompt) before copying files. The first
 write-capable startup can upgrade its databases. Do not open upgraded data with
 an older binary; to roll back, restore the pre-upgrade backup into a separate data
 directory. Check the executable version and intended data directory before
 starting the new owner. Replacing a file alone does not replace a running owner.
+
+To remove Shellboy, see [Uninstall](docs/guides/user-guide.md#uninstall).
 
 ## Development
 

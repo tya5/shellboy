@@ -26,7 +26,7 @@ pub const TEMPLATE: &str = include_str!("../config.example.toml");
 pub const MINIMAL: &str = "default_connection = \"proxy\"\ndefault_model = \"REPLACE_WITH_MODEL_ID\"\n[connections.proxy]\nbase_url = \"https://proxy.example/v1\"\napi_key_env = \"SHELLBOY_API_KEY\"";
 pub const ROOT_HINT: &str = "Use the API root, e.g. https://proxy.example/v1, not https://proxy.example/v1/responses; Shellboy appends /models for checks and /responses or /chat/completions for conversations according to api. Check the proxy's API-root path.";
 pub const PRECEDENCE: &str = "config: --config > OS default; data-dir: --data-dir > SHELLBOY_DATA_DIR > TOML data_dir > OS default";
-pub const NEXT: &str = "shellboy config init -> edit the selected file and set its api_key_env variable -> shellboy config check -> start Shellboy (restart it if it is running); guide: shellboy docs get --id shellboy/configuration (use the same --config/--data-dir options)";
+pub const NEXT: &str = "shellboy config init -> edit the selected file and set the variable named by api_key_env if your endpoint needs a key; otherwise remove api_key_env -> shellboy config check -> start Shellboy (restart it if it is running); guide: shellboy docs get --id shellboy/configuration (use the same --config/--data-dir options)";
 
 pub fn credential_set(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| !value.trim().is_empty())
@@ -195,6 +195,8 @@ pub async fn execute(
     data: Option<PathBuf>,
     cwd: &Path,
 ) -> Result<Value, ApiError> {
+    let explicit_config = path.is_some();
+    let explicit_data = data.is_some();
     let cwd = cwd.to_path_buf();
     let selected = selected_path(path.as_deref(), &cwd, &PathEnvironment::current())?;
     if matches!(command, ConfigCommand::Init) {
@@ -274,6 +276,23 @@ pub async fn execute(
     let model = config.default_model.as_deref().expect("reported model");
     let advertised = models.iter().any(|candidate| candidate == model);
     let warnings = if advertised {
+        setup.next = "shellboy".into();
+        for (flag, value) in [
+            (
+                "--config",
+                setup.config_path.as_deref().filter(|_| explicit_config),
+            ),
+            (
+                "--data-dir",
+                setup.data_dir.as_deref().filter(|_| explicit_data),
+            ),
+        ] {
+            if let Some(value) = value {
+                // Use single-quoted arguments for sh on Unix and PowerShell on Windows.
+                let quoted = value.replace('\'', if cfg!(windows) { "''" } else { "'\\''" });
+                setup.next.push_str(&format!(" {flag} '{quoted}'"));
+            }
+        }
         vec![]
     } else {
         vec![
