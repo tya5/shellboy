@@ -173,40 +173,68 @@ def verify_source_ci(api, sha):
     raise ValueError(f'no qualifying source CI for {sha}: {detail or "no completed exact-SHA CI run"}')
 
 
+def candidate_run(api, run):
+    return (run.get('status') == 'completed' and run.get('conclusion') == 'success'
+            and run.get('event') == 'workflow_dispatch' and run.get('path') == '.github/workflows/release.yml'
+            and run.get('head_branch') == 'main' and run.get('head_repository', {}).get('full_name') == api.repo)
+
+
+def newest_proof(run, artifacts, sha, tag):
+    prefix = f'candidate-proof-{sha}-{tag}-a'
+    matching = [item for item in artifacts if item['name'].startswith(prefix)]
+    eligible = [(int(suffix), item) for item in matching
+                if re.fullmatch(r'[1-9][0-9]{0,8}', suffix := item['name'][len(prefix):])
+                and int(suffix) <= run['run_attempt']]
+    if not eligible:
+        if matching or run.get('display_title') == f'Candidate {sha} {tag}':
+            raise ValueError(f'candidate run {run["id"]}: no eligible provenance artifact for {sha} {tag}')
+        return None
+    attempt = max(attempt for attempt, _ in eligible)
+    latest = [item for number, item in eligible if number == attempt]
+    if len(latest) != 1:
+        raise ValueError(f'candidate run {run["id"]}: duplicate candidate provenance for attempt {attempt}')
+    return attempt, latest[0]
+
+
+def read_proof(api, run, selection, sha, tag):
+    attempt, artifact = selection
+    try:
+        proof_files = unzip(api.download(artifact['id']), max_size=65536)
+    except urllib.error.URLError as error:
+        raise ValueError(f'candidate run {run["id"]}: provenance unavailable') from error
+    if set(proof_files) != {'candidate-proof.json'}:
+        raise ValueError(f'candidate run {run["id"]}: invalid candidate provenance artifact')
+    proof = json.loads(proof_files['candidate-proof.json'])
+    if (proof.get('repository') != api.repo or proof.get('sha') != sha or proof.get('tag') != tag
+            or proof.get('run_id') != run['id'] or proof.get('attempt') != attempt
+            or not re.fullmatch(r'[0-9a-f]{64}', proof.get('sums_sha256', ''))):
+        raise ValueError(f'candidate run {run["id"]}: candidate provenance does not match selected run and tag')
+    return proof
+
+
+def available_assets(artifacts, proof):
+    return [item for item in artifacts if item['id'] == proof.get('asset_id')
+            and item['name'] == 'candidate-assets' and not item.get('expired')]
+
+
 def plan(api, sha, tag):
     if not SHA.fullmatch(sha) or not TAG.fullmatch(tag):
         raise ValueError('expected exact 40-digit SHA and stable vX.Y.Z tag')
-    prefix = f'candidate-proof-{sha}-{tag}-a'
-    runs = sorted(api.runs(), key=lambda run: (run['created_at'], run['id']), reverse=True)
+    runs = sorted((run for run in api.runs() if candidate_run(api, run)),
+                  key=lambda run: (run['created_at'], run['id']), reverse=True)
     for index, run in enumerate(runs):
-        if run.get('status') != 'completed' or run.get('conclusion') != 'success':
-            continue
-        if (run.get('event') != 'workflow_dispatch' or run.get('path') != '.github/workflows/release.yml'
-                or run.get('head_branch') != 'main' or run.get('head_repository', {}).get('full_name') != api.repo):
-            continue
         artifacts = api.artifacts(run['id'])
-        matches = [item for item in artifacts if item['name'] == prefix + str(run['run_attempt'])]
-        if not matches:
+        selection = newest_proof(run, artifacts, sha, tag)
+        if selection is None:
             continue
-        if len(matches) != 1:
-            raise ValueError('duplicate candidate provenance for one attempt')
-        proof_artifact = matches[0]
-        if proof_artifact.get('expired'):
+        if selection[1].get('expired'):
             raise ValueError(f'candidate run {run["id"]}: provenance expired; rerun candidate.sh {sha}, validate the candidate, then rerun release workflow without retagging')
-        proof_files = unzip(api.download(proof_artifact['id']), max_size=65536)
-        if set(proof_files) != {'candidate-proof.json'}:
-            raise ValueError('invalid candidate provenance artifact')
-        proof = json.loads(proof_files['candidate-proof.json'])
-        if (proof.get('repository') != api.repo or proof.get('sha') != sha or proof.get('tag') != tag
-                or proof.get('run_id') != run['id'] or proof.get('attempt') != run['run_attempt']
-                or not re.fullmatch(r'[0-9a-f]{64}', proof.get('sums_sha256', ''))):
-            raise ValueError('candidate provenance does not match selected run and tag')
+        proof = read_proof(api, run, selection, sha, tag)
         jobs = api.jobs(run['id'], run['run_attempt'])
         passed = {job['name'] for job in jobs if job.get('conclusion') == 'success'}
         if not REQUIRED_JOBS <= passed:
             raise ValueError(f'candidate run {run["id"]}: native build or installer checks not successful')
-        matching_assets = [item for item in artifacts if item['id'] == proof.get('asset_id') and item['name'] == 'candidate-assets']
-        if len(matching_assets) != 1 or matching_assets[0].get('expired'):
+        if len(available_assets(artifacts, proof)) != 1:
             raise ValueError(f'candidate run {run["id"]}: candidate-assets missing or expired; rerun candidate.sh {sha}, validate the candidate, then rerun release workflow without retagging')
         try:
             files = unzip(api.download(proof['asset_id']))
@@ -215,26 +243,12 @@ def plan(api, sha, tag):
         sums = verify_assets(files, tag, proof['sums_sha256'])
         # A replacement is unambiguous only when older matching assets have expired.
         for older in runs[index + 1:]:
-            if (older.get('status') != 'completed' or older.get('conclusion') != 'success'
-                    or older.get('event') != 'workflow_dispatch' or older.get('path') != '.github/workflows/release.yml'
-                    or older.get('head_branch') != 'main' or older.get('head_repository', {}).get('full_name') != api.repo):
-                continue
             older_artifacts = api.artifacts(older['id'])
-            older_proofs = [item for item in older_artifacts if item['name'] == prefix + str(older['run_attempt'])]
-            if len(older_proofs) > 1:
-                raise ValueError('duplicate candidate provenance for one attempt')
-            if not older_proofs or older_proofs[0].get('expired'):
+            older_selection = newest_proof(older, older_artifacts, sha, tag)
+            if older_selection is None or older_selection[1].get('expired'):
                 continue
-            older_files = unzip(api.download(older_proofs[0]['id']), max_size=65536)
-            if set(older_files) != {'candidate-proof.json'}:
-                raise ValueError('invalid older candidate provenance artifact')
-            older_proof = json.loads(older_files['candidate-proof.json'])
-            if (older_proof.get('repository') != api.repo or older_proof.get('sha') != sha
-                    or older_proof.get('tag') != tag or older_proof.get('run_id') != older['id']
-                    or older_proof.get('attempt') != older['run_attempt']):
-                raise ValueError('inconsistent older candidate provenance')
-            if any(item['id'] == older_proof.get('asset_id') and item['name'] == 'candidate-assets'
-                   and not item.get('expired') for item in older_artifacts):
+            older_proof = read_proof(api, older, older_selection, sha, tag)
+            if available_assets(older_artifacts, older_proof):
                 raise ValueError('multiple available candidates match; resolve ambiguity before release')
         current = api.run(run['id'])
         if (current.get('run_attempt') != run['run_attempt'] or current.get('status') != 'completed'
