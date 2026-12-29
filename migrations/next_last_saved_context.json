@@ -1,0 +1,7 @@
+{
+  "foreign_keys": "index-only",
+  "upgrade_reads": {
+    "node": "Seek only the context kind in nodes_retention to backfill the selected-context lookup used by src/control/driver/request.rs before the first model request; no existing index groups context candidates by selected Thread.",
+    "thread_path": "Seek thread_path_node once per context node and visit only its selected memberships to backfill the selected-context lookup."
+  }
+}
