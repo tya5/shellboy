@@ -288,9 +288,12 @@ pub async fn execute(
             ),
         ] {
             if let Some(value) = value {
-                // Use single-quoted arguments for sh on Unix and PowerShell on Windows.
-                let quoted = value.replace('\'', if cfg!(windows) { "''" } else { "'\\''" });
-                setup.next.push_str(&format!(" {flag} '{quoted}'"));
+                let quoted = if cfg!(windows) {
+                    quote_powershell_path(value)
+                } else {
+                    format!("'{}'", value.replace('\'', "'\\''"))
+                };
+                setup.next.push_str(&format!(" {flag} {quoted}"));
             }
         }
         vec![]
@@ -302,6 +305,19 @@ pub async fn execute(
     Ok(
         json!({"setup":setup,"auto_history":config.indexing.auto_history,"auto_kinds":config.indexing.auto_kinds,"connection":name,"api":config.connections[name].api.as_str(),"unavailable_features":crate::model::dialect::unavailable_features(config.connections[name].api),"model":model,"model_advertised":advertised,"warnings":warnings,"model_count":models.len(),"request":"GET model catalog only","message":"Configuration and model catalog checked; no conversation request sent"}),
     )
+}
+
+fn quote_powershell_path(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('\'');
+    for ch in value.chars() {
+        if matches!(ch, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push(ch);
+        }
+        quoted.push(ch);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 fn init(path: &Path) -> Result<Value, ApiError> {
@@ -361,6 +377,14 @@ fn init_with_write(
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn powershell_path_doubles_every_single_quote_delimiter() {
+        assert_eq!(
+            quote_powershell_path("owner's \u{2018}\u{2019}\u{201a}\u{201b} \u{96ea}"),
+            "'owner''s \u{2018}\u{2018}\u{2019}\u{2019}\u{201a}\u{201a}\u{201b}\u{201b} \u{96ea}'",
+        );
+    }
+
     #[test]
     fn tui_error_details_include_hint_and_operation_id_but_not_unrelated_metadata() {
         let reason = "The owner connection closed before the reply arrived";

@@ -657,12 +657,11 @@ TUI は表示位置を調整します。Core との接続が切れた場合は�
 
 ### Core を停止して終了を確認する
 
-バックアップまたは削除するデータディレクトリ（`DIR`）を確認します。
-[OS ごとの既定の場所](configuration.md#locations-and-precedence)を参照してください。
-`--config` で起動する場合、起動時に上書きしていなければ、そのファイルの `data_dir` を確認します。
-`shellboy status` の `data_dir` を `DIR` と照合してください。異なるディレクトリが表示されたり、
-Core に接続できなかったりした場合は、`shellboy status --data-dir "DIR"` で対象を確認します。
-別のディレクトリへの応答をもとに作業しないでください。
+`DIR` は、起動時の `--data-dir`、環境変数 `SHELLBOY_DATA_DIR`、設定ファイルの `data_dir` の順で
+最初に指定した場所です。どれも指定していなければ、[OS ごとの既定の場所](configuration.md#locations-and-precedence)を使います。
+設定ファイルは `--config` で指定したものか、同じリンク先にある既定のファイルです。
+ファイル内の相対パスは、そのファイルのあるフォルダーが基準です。
+停止前に `shellboy status --data-dir "DIR"` で Core の状態を確認します。
 
 保存が終わるように `/quit` で TUI を閉じます。この操作だけでは Core は停止しません。
 停止を要求する前に、`DIR` を使っているプロセスを確認します。
