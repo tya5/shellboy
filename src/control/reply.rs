@@ -1284,7 +1284,6 @@ fn outcome_tx(
                     at,
                     None,
                     None,
-                    None,
                 )?;
                 execution.record(thread.clone());
                 committed.extend(parent);
