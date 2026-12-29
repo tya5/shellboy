@@ -764,9 +764,9 @@ async fn reserve_next_text(
 
 /// How an admitted lane settles, deferred until it has saved what it holds.
 type Settle<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ApiError>> + Send + 'a>>;
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), LaneFailure>> + Send + 'a>>;
 
-fn settle_now<'a>(result: Result<(), ApiError>) -> Settle<'a> {
+fn settle_now<'a>(result: Result<(), LaneFailure>) -> Settle<'a> {
     Box::pin(std::future::ready(result))
 }
 
@@ -853,26 +853,41 @@ impl SessionGrant {
     }
 }
 
-pub(super) enum PromptedFailure {
-    Return,
-    RecoverAndReturn,
-    RecoverAndContinue,
+pub(super) enum DriveOutcome {
+    Granted,
+    Again,
+    Refused(Refusal),
+    Failed(ApiError),
 }
-
-pub(super) struct DriveError {
-    pub error: ApiError,
-    pub admitted: bool,
-    pub prompted: PromptedFailure,
+pub(super) enum Refusal {
+    Grant(ApiError),
+    HandlerExited(ApiError),
+    LaneClosed(ApiError),
+    Admission(ApiError),
 }
-
-impl DriveError {
-    fn refused(error: ApiError) -> Self {
-        Self {
-            error,
-            admitted: false,
-            prompted: PromptedFailure::RecoverAndReturn,
+impl Refusal {
+    pub(super) fn into_error(self) -> ApiError {
+        match self {
+            Self::Grant(error)
+            | Self::HandlerExited(error)
+            | Self::LaneClosed(error)
+            | Self::Admission(error) => error,
         }
     }
+}
+enum LaneFailure {
+    Refused(Refusal),
+    Failed(ApiError),
+}
+impl From<ApiError> for LaneFailure {
+    fn from(error: ApiError) -> Self {
+        Self::Failed(error)
+    }
+}
+fn settle_granted<'a>(
+    settle: impl std::future::Future<Output = Result<(), ApiError>> + Send + 'a,
+) -> Settle<'a> {
+    Box::pin(async move { settle.await.map_err(Into::into) })
 }
 
 pub(super) async fn drive(
@@ -881,7 +896,7 @@ pub(super) async fn drive(
     cancel: &CancellationToken,
     generation: AgentGeneration,
     instructions: Option<&crate::instructions::CapturedHead>,
-) -> Result<bool, DriveError> {
+) -> DriveOutcome {
     let attempt = id();
     let connection = &snapshot.profile;
     let slot = super::super::agent_handlers::Slot::turn(connection, &snapshot.thread);
@@ -907,10 +922,13 @@ pub(super) async fn drive(
                 .collect();
             (prepared, status_parts)
         }
-        Err(error) if error.code == ErrorCode::OperationConflict || cancel.is_cancelled() => {
-            return Ok(false);
+        Err(error)
+            if !error.is_storage_failure()
+                && (error.code == ErrorCode::OperationConflict || cancel.is_cancelled()) =>
+        {
+            return DriveOutcome::Again;
         }
-        Err(error) => return Err(DriveError::refused(error)),
+        Err(error) => return DriveOutcome::Refused(Refusal::Grant(error)),
     };
     let loaded = {
         let thread = snapshot.thread.clone();
@@ -960,7 +978,7 @@ pub(super) async fn drive(
             Ok((session, history, input, settled))
         }) {
             Ok(loaded) => loaded,
-            Err(error) => return Err(DriveError::refused(error)),
+            Err(error) => return DriveOutcome::Refused(Refusal::Grant(error)),
         };
     let session = SessionGrant::new(session, history, &snapshot.thread, connection, &generation);
     let instructions = match super::request::agent_instructions(
@@ -969,7 +987,7 @@ pub(super) async fn drive(
         session.handoff_line.as_deref(),
     ) {
         Ok(text) => text,
-        Err(error) => return Err(DriveError::refused(error)),
+        Err(error) => return DriveOutcome::Refused(Refusal::Grant(error)),
     };
     if !status_parts.is_empty() {
         input.push(json!({"role":"developer","content":status_parts}));
@@ -1012,7 +1030,7 @@ pub(super) async fn drive(
         .await
     {
         Ok(published) => published,
-        Err(error) => return Err(DriveError::refused(error)),
+        Err(error) => return DriveOutcome::Refused(Refusal::Grant(error)),
     };
     let (mut completion, mut stderr) = (published.completion, published.stderr);
     let trigger = if snapshot.agent_wake.is_some() {
@@ -1026,7 +1044,6 @@ pub(super) async fn drive(
         SessionMode::Continue { id } => Some(id.clone()),
         SessionMode::Fresh | SessionMode::Handoff => None,
     };
-    let mut prompted = PromptedFailure::Return;
     let outcome = async {
         let cancellation = || json!({"kind":"cancelled","attempt_id":attempt});
         let mut steps = None;
@@ -1043,10 +1060,9 @@ pub(super) async fn drive(
                 _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
                     if interrupted || cancel.is_cancelled() {
                         let admitted = steps.is_some();
-                        prompted = PromptedFailure::RecoverAndReturn;
                         break Box::pin(async move { if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) }
-                            else if !admitted { Err(invalid("Agent cleanup not confirmed")) }
-                            else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await } });
+                            else if !admitted { Err(LaneFailure::Refused(Refusal::Grant(invalid("Agent cleanup not confirmed")))) }
+                            else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await.map_err(Into::into) } });
                     }
                     let status = completion.borrow().clone();
                     let tail = super::super::handler_stderr::finished(&mut stderr).await.filter(|tail| !tail.text.is_empty());
@@ -1057,10 +1073,9 @@ pub(super) async fn drive(
                         stderr_tail: tail.map(|tail| tail.text),
                     });
                     if steps.is_none() {
-                        prompted = PromptedFailure::RecoverAndContinue;
-                        break settle_now(Err(error));
+                        break settle_now(Err(LaneFailure::Refused(Refusal::HandlerExited(error))));
                     }
-                    break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
+                    break settle_granted(recover(control, snapshot, error, Some(attempt.clone())));
                 },
                 _ = cancel.cancelled(), if !interrupted => {
                     if steps.is_none() { break settle_now(Ok(())); }
@@ -1071,8 +1086,8 @@ pub(super) async fn drive(
                 request = receive.recv() => match request {
                     Some(request) => request,
                     // An admitted attempt still settles (#757).
-                    None if steps.is_some() => break Box::pin(recover(control, snapshot, invalid("Agent Turn lane retired"), Some(attempt.clone()))),
-                    None => break settle_now(Err(invalid("Agent Turn lane retired"))),
+                    None if steps.is_some() => break settle_granted(recover(control, snapshot, invalid("Agent Turn lane retired"), Some(attempt.clone()))),
+                    None => break settle_now(Err(LaneFailure::Refused(Refusal::LaneClosed(invalid("Agent Turn lane retired"))))),
                 },
             };
             let result = match request {
@@ -1087,15 +1102,13 @@ pub(super) async fn drive(
                         let _config = control.config_write.lock().await;
                         if let Err(error) = control.require_agent_generation(connection, &generation) {
                             let _ = reply.send(Err(error.clone()));
-                            prompted = PromptedFailure::RecoverAndReturn;
-                            return Err(error);
+                            return Err(LaneFailure::Refused(Refusal::Grant(error)));
                         }
                         let bytes = match grant_frame_bytes(&pull, &grant) {
                             Ok(bytes) => bytes,
                             Err(error) => {
-                                prompted = PromptedFailure::RecoverAndReturn;
                                 let _ = reply.send(Err(error.clone()));
-                                return Err(error);
+                                return Err(LaneFailure::Refused(Refusal::Grant(error)));
                             }
                         };
                         let admitted = admit_attempt_with_digest(
@@ -1116,7 +1129,7 @@ pub(super) async fn drive(
                             }
                             Err(error) => {
                                 let _ = reply.send(Err(error.clone()));
-                                return Err(error);
+                                return Err(LaneFailure::Refused(Refusal::Admission(error)));
                             }
                         }
                         let boundary = snapshot
@@ -1161,7 +1174,7 @@ pub(super) async fn drive(
                                                 Ok(json!({"kind":"accepted"}))
                                             }
                                             Ok(false) => Ok(cancellation()),
-                                            Err(error) => { let _ = reply.send(Err(error.clone())); break settle_now(Err(error)); }
+                                            Err(error) => { let _ = reply.send(Err(error.clone())); break settle_now(Err(error.into())); }
                                         }
                                     }
                                 }
@@ -1193,9 +1206,9 @@ pub(super) async fn drive(
                                         Err(StepRefusal::Invalid(error)) => Err(error),
                                         Err(StepRefusal::Recover(error)) => {
                                             let _ = reply.send(Err(error.clone()));
-                                            break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
+                                            break settle_granted(recover(control, snapshot, error, Some(attempt.clone())));
                                         }
-                                        Err(StepRefusal::Storage(error)) => break settle_now(Err(error)),
+                                        Err(StepRefusal::Storage(error)) => break settle_now(Err(error.into())),
                                     }
                                 }
                                 Ok(None) => { let _ = reply.send(Ok(cancellation())); break settle_now(Ok(())); }
@@ -1220,9 +1233,9 @@ pub(super) async fn drive(
                             Err(StepRefusal::Invalid(error)) => Err(error),
                             Err(StepRefusal::Recover(error)) => {
                                 let _ = reply.send(Err(error.clone()));
-                                break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
+                                break settle_granted(recover(control, snapshot, error, Some(attempt.clone())));
                             }
-                            Err(StepRefusal::Storage(error)) => break settle_now(Err(error)),
+                            Err(StepRefusal::Storage(error)) => break settle_now(Err(error.into())),
                         }
                     } else {
                         Err(conflict("Agent Turn is not admitted"))
@@ -1238,7 +1251,7 @@ pub(super) async fn drive(
                     if let (Some(context), Some(id)) = (context, &session_id)
                         && let Err(error) = adoption::save_agent_context(control, snapshot, connection, &generation.definition, id, context).await
                     {
-                        break settle_now(Err(error));
+                        break settle_now(Err(error.into()));
                     }
                     if cancel.is_cancelled() {
                         if outcome != Outcome::Cancelled {
@@ -1259,7 +1272,7 @@ pub(super) async fn drive(
                                         None
                                     }
                                     super::super::turn_interrupt::CancellationSettlement::NotOwned => {
-                                        return Err(conflict("No ordinary cancellation owns this attempt"));
+                                        return Err(conflict("No ordinary cancellation owns this attempt").into());
                                     }
                                 };
                                 control.publish_agent_finish(slot_ref, &attempt, (background, selection.as_ref()), &terminal, Terminal { finish: fingerprint, result: cancelled.clone() }).await;
@@ -1287,7 +1300,7 @@ pub(super) async fn drive(
                         // admitted attempt still settles (#757).
                         if let Err(error) = control.require_agent_generation(connection, &generation) {
                             let _ = reply.send(Err(error.clone()));
-                            break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
+                            break settle_granted(recover(control, snapshot, error, Some(attempt.clone())));
                         }
                         // A finish with a call open recovers (#730); the lane saves
                         // that call first (#757).
@@ -1297,9 +1310,9 @@ pub(super) async fn drive(
                             Err(StepRefusal::Invalid(_)) => unreachable!(),
                             Err(StepRefusal::Recover(error)) => {
                                 let _ = reply.send(Err(error.clone()));
-                                break Box::pin(recover(control, snapshot, error, Some(attempt.clone())));
+                                break settle_granted(recover(control, snapshot, error, Some(attempt.clone())));
                             }
-                            Err(StepRefusal::Storage(error)) => break settle_now(Err(error)),
+                            Err(StepRefusal::Storage(error)) => break settle_now(Err(error.into())),
                         }
                         steps.leave().await;
                         let mut raw = json!({"id":attempt,"status":"completed","output":[]});
@@ -1335,11 +1348,12 @@ pub(super) async fn drive(
         .retire_agent_turn(&slot, &attempt, &snapshot.run)
         .await;
     let admitted = admitted_grant.load(std::sync::atomic::Ordering::Acquire);
-    outcome.map(|()| admitted).map_err(|error| DriveError {
-        error,
-        admitted,
-        prompted,
-    })
+    match outcome {
+        Ok(()) if admitted => DriveOutcome::Granted,
+        Ok(()) => DriveOutcome::Again,
+        Err(LaneFailure::Refused(refusal)) => DriveOutcome::Refused(refusal),
+        Err(LaneFailure::Failed(error)) => DriveOutcome::Failed(error),
+    }
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

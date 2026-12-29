@@ -109,6 +109,7 @@ pub(super) enum FinishCutAt {
     Published,
     BeforeInstructions,
     AfterInstructions,
+    HeldPreparationStorage,
     Swept,
 }
 
@@ -174,6 +175,7 @@ pub(super) fn open_agent_decision_turn(
         .optional()?)
 }
 
+#[derive(Clone)]
 pub(super) struct AgentTurnView {
     pub(super) slot: Slot,
     pub(super) token: String,
@@ -423,6 +425,29 @@ async fn held_turn_input(control: &Control, thread: &str) -> Result<Vec<Value>, 
         Ok(messages)
     })
     .await
+}
+
+fn unresolved_retirement(slot: &Slot, retired: &Slot, retirement: &Retirement) -> bool {
+    (retired == slot || (slot.thread.is_some() && retired.thread == slot.thread))
+        && classify_cleanup(&retirement.completion) != Cleanup::Clear
+}
+
+fn publish_on_handler(
+    handler: &mut Handler,
+    lane: TurnLane,
+    settings: AgentTurnSettings,
+    waits: &wait::wakes::Wakes,
+) -> Result<PublishedAgentTurn, ApiError> {
+    if handler.turns.len() >= 256 {
+        return Err(failure("Agent handler work limit reached"));
+    }
+    handler.settings.get_or_insert(settings);
+    handler.turns.push(lane);
+    waits.publish([wake(&handler.slot)]);
+    Ok(PublishedAgentTurn {
+        completion: handler.completion.clone(),
+        stderr: handler.stderr.clone(),
+    })
 }
 
 pub(super) fn wake(slot: &Slot) -> wait::wakes::Key {
@@ -1002,7 +1027,7 @@ impl Control {
 
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[cfg(test)]
-    pub(super) async fn pause_agent_preparation(&self, thread: &str, at: FinishCutAt) {
+    pub(super) async fn pause_agent_preparation(&self, thread: &str, at: FinishCutAt) -> bool {
         let cut = self
             .agent_handlers
             .publication_cut
@@ -1012,7 +1037,9 @@ impl Control {
         if let Some(cut) = cut {
             let _ = cut.reached.send(());
             let _ = cut.resume.await;
+            return true;
         }
+        false
     }
 
     pub(super) async fn publish_agent_turn(
@@ -1027,25 +1054,45 @@ impl Control {
         #[cfg(test)]
         self.pause_agent_preparation(&lane.scope[0], FinishCutAt::Published)
             .await;
+        if let Some(token) = expected_wake {
+            let mut entries = self.agent_handlers.entries.lock().await;
+            let thread = lane.scope[0].clone();
+            let connection = slot.connection.clone();
+            let current = self.store.database.call(move |db| Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND profile_id=?2 AND profile_revision=?3 AND deleted_at IS NULL)",
+                rusqlite::params![thread,connection,profile_revision], |r| r.get::<_, bool>(0),
+            )?)).await.map_err(storage_error)?;
+            self.require_agent_generation(&slot.connection, &generation)?;
+            if self.shell.starts_closed() {
+                return Err(failure("Owner is shutting down"));
+            }
+            if self
+                .agent_handlers
+                .retiring
+                .lock()
+                .await
+                .iter()
+                .any(|(retired, retirement)| unresolved_retirement(slot, retired, retirement))
+            {
+                return Err(unconfirmed_cleanup());
+            }
+            let handler = entries
+                .get_mut(slot)
+                .filter(|handler| {
+                    current
+                        && handler.token == token
+                        && !handler.needs_replacement(&generation)
+                        && handler
+                            .profile_revision
+                            .is_none_or(|revision| revision <= profile_revision)
+                })
+                .ok_or_else(|| {
+                    failure("The agent handler that opened this Turn is no longer available")
+                })?;
+            return publish_on_handler(handler, lane, settings, &self.waits.keyed);
+        }
         let mut entries = loop {
             let mut entries = self.lock_agent_slot(slot, &generation).await?;
-            if let Some(token) = expected_wake {
-                let thread = lane.scope[0].clone();
-                let connection = slot.connection.clone();
-                let current = self.store.database.call(move |db| Ok(db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND profile_id=?2 AND deleted_at IS NULL)",
-                    rusqlite::params![thread,connection], |r| r.get::<_, bool>(0),
-                )?)).await.map_err(storage_error)?;
-                if !current
-                    || !entries.get(slot).is_some_and(|handler| {
-                        handler.token == token && !handler.needs_replacement(&generation)
-                    })
-                {
-                    return Err(failure(
-                        "The agent handler that opened this Turn is no longer available",
-                    ));
-                }
-            }
             if entries
                 .get(slot)
                 .and_then(|prior| prior.profile_revision)
@@ -1079,16 +1126,7 @@ impl Control {
         let handler = self
             .ensure_agent_handler(&mut entries, slot, generation, Some(profile_revision))
             .await?;
-        if handler.turns.len() >= 256 {
-            return Err(failure("Agent handler work limit reached"));
-        }
-        handler.settings.get_or_insert(settings);
-        handler.turns.push(lane);
-        self.waits.keyed.publish([wake(slot)]);
-        Ok(PublishedAgentTurn {
-            completion: handler.completion.clone(),
-            stderr: handler.stderr.clone(),
-        })
+        publish_on_handler(handler, lane, settings, &self.waits.keyed)
     }
 
     // Entries serializes removal and publication of the cleanup marker.
@@ -1134,8 +1172,7 @@ impl Control {
             self.require_agent_generation(&slot.connection, generation)?;
             let retired = self.agent_handlers.retiring.lock().await.iter().find_map(
                 |(retired, retirement)| {
-                    ((retired == slot || (slot.thread.is_some() && retired.thread == slot.thread))
-                        && classify_cleanup(&retirement.completion) != Cleanup::Clear)
+                    unresolved_retirement(slot, retired, retirement)
                         .then(|| (retired.clone(), retirement.completion.clone()))
                 },
             );
@@ -7138,6 +7175,26 @@ mod tests {
             run_ended(&grant["run_id"]).await;
             assert_eq!(run_state(&grant["run_id"]).await, "completed");
 
+            Box::pin(async {
+                let thread = create().await;
+                let (key, original) = send(&thread, "background before a storage failure").await;
+                assert_eq!(finish(&key, &original, true).await["kind"], "reported");
+                let (reached, at_cut) = tokio::sync::oneshot::channel();
+                let (release, resume) = tokio::sync::oneshot::channel();
+                *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                    thread: thread.clone(), at: FinishCutAt::HeldPreparationStorage, reached, resume,
+                });
+                let (started, _) = invoke(start(&key), None).await;
+                at_cut.await.unwrap();
+                let (interrupted, _) = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
+                    turn_id: started["turn_id"].as_str().unwrap().into(),
+                }), None).await;
+                assert_eq!(interrupted["requested"], true);
+                release.send(()).unwrap();
+                control.stop.cancelled().await;
+                assert_eq!(control.storage_failure.get(), Some(&Some(rusqlite::ffi::SQLITE_FULL)));
+            }).await;
+
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();
@@ -7338,7 +7395,7 @@ mod tests {
     #[tokio::test]
     async fn native_agent_background_that_ends_after_the_start_gate_closed_waits_for_the_stop_token()
      {
-        use shellboy_protocol::agent::{FinishArgs, Outcome};
+        use shellboy_protocol::agent::{FinishArgs, Outcome, TurnStartArgs};
         crate::test_watchdog::watchdog("agent background exit after the start gate closed", async {
             let root = tempfile::tempdir().unwrap();
             let config = root.path().join("config.toml");
@@ -7374,6 +7431,14 @@ mod tests {
                 failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: true,
             })).await;
             assert_eq!(finished["kind"], "reported");
+            let (reached, at_cut) = tokio::sync::oneshot::channel();
+            let (release, resume) = tokio::sync::oneshot::channel();
+            *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                thread: thread.clone(), at: FinishCutAt::Published, reached, resume,
+            });
+            let started = invoke(Command::AgentTurnStart(TurnStartArgs { handler: key })).await;
+            assert_eq!(started["kind"], "started");
+            at_cut.await.unwrap();
             // The real order: the gate closes at freeze, the handler ends with the shutdown, and
             // only later does `begin_shutdown` cancel the stop token.
             control.shell.close_start_admission();
@@ -7381,7 +7446,8 @@ mod tests {
             control.agent_handlers.entries.lock().await[&slot].handle.stop();
             exited.wait_for(Option::is_some).await.unwrap();
             let run_id = grant["run_id"].as_str().unwrap().to_owned();
-            // The deterministic proof that the driver answers Idle here is `driver::revisit_tests`.
+            release.send(()).unwrap();
+            // The gate owns this wake until shutdown, not a pre-grant failure.
             assert_eq!(invoke(Command::RunGet(crate::protocol::RunTarget { run_id: run_id.clone() })).await["state"], "live");
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
