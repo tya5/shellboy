@@ -319,13 +319,42 @@ pub(crate) fn plan_admission_tx(
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AdmittingRun<'a> {
+    pub(crate) run: &'a str,
+    pub(crate) turn: Option<&'a str>,
+}
+
+pub(crate) fn verify_admitting_run(
+    tx: &Transaction<'_>,
+    thread: &str,
+    source: AdmittingRun<'_>,
+) -> Result<(), StorageError> {
+    let live: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM run r WHERE r.id=?1 AND r.thread_id=?2 AND r.state='live' AND (?3 IS NULL OR EXISTS(SELECT 1 FROM turn u WHERE u.id=?3 AND u.run_id=r.id AND u.thread_id=r.thread_id AND u.state IN ('preparing','running','waiting','recovery_wait'))))",
+        params![source.run, thread, source.turn], |row| row.get(0),
+    )?;
+    if !live {
+        return Err(ApiError::new(
+            ErrorCode::OperationConflict,
+            "Admitting Run or Turn is no longer live",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub(crate) fn append_admission_plan_tx(
     tx: &Transaction<'_>,
     thread: &str,
     revision: u64,
+    source: Option<AdmittingRun<'_>>,
     plan: &AdmissionPlan,
     at: &str,
 ) -> Result<(), StorageError> {
+    if let Some(source) = source {
+        verify_admitting_run(tx, thread, source)?;
+    }
     if history::selection_revision(tx, thread, history::ThreadScope::Live)? as u64 != revision {
         return Err(ApiError::new(
             ErrorCode::InvalidState,
@@ -346,11 +375,12 @@ pub(crate) fn append_admitted_tx(
     tx: &Transaction<'_>,
     thread: &str,
     revision: u64,
+    source: Option<AdmittingRun<'_>>,
     nodes: &[String],
     at: &str,
 ) -> Result<AdmissionPlan, StorageError> {
     let plan = plan_admission_tx(tx, thread, nodes, at)?;
-    append_admission_plan_tx(tx, thread, revision, &plan, at)?;
+    append_admission_plan_tx(tx, thread, revision, source, &plan, at)?;
     Ok(plan)
 }
 
@@ -479,7 +509,17 @@ pub(crate) fn recover_on_resume_tx(
             )?;
         }
     }
-    append_admission_plan_tx(tx, thread, revision as u64, &plan, at)?;
+    append_admission_plan_tx(
+        tx,
+        thread,
+        revision as u64,
+        Some(AdmittingRun {
+            run,
+            turn: Some(turn),
+        }),
+        &plan,
+        at,
+    )?;
     for (receipt, _, _, _, current_recovery) in &admitted_rows {
         tx.execute("UPDATE receipt SET state=CASE WHEN ?3 THEN 'accepted' ELSE 'applied' END,hold_reason=CASE WHEN ?3 THEN NULL ELSE 'recovered_at_explicit_resume' END,updated_at=?2 WHERE id=?1 AND state IN ('accepted','held') AND path_admission='admitted'",params![receipt,at,current_recovery])?;
     }
@@ -862,6 +902,7 @@ mod tests {
         )
         .unwrap();
         input(&db, "newer-held", "unadmitted", "2");
+        db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('new','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('next','t','new','preparing','now');").unwrap();
         let tx = db.transaction().unwrap();
         assert_eq!(
             recover_on_resume_tx(&tx, "t", "new", "next", json!({"kind":"human"}), "resume")
@@ -1028,6 +1069,7 @@ mod tests {
     #[test]
     fn bounded_recovery_and_partial_path_failure_roll_back_every_change() {
         let mut db = fixture();
+        db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('new','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','new','preparing','now');").unwrap();
         for n in 0..129 {
             input(&db, &format!("n{n:03}"), "unadmitted", "0");
         }

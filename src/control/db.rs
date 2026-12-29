@@ -966,7 +966,7 @@ impl Store {
                         bump_roots(tx)?;
                         store.index.authorize_new_tx(tx,std::slice::from_ref(&source))?;
                         let live:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[&target_id],|r|r.get(0)).map_err(sql_error)?;
-                        if !live && !held { super::attachment_delivery::apply_pending_with_outputs(tx,&target_id,now,&mut outputs)?; }
+                        if !live && !held { super::attachment_delivery::apply_pending_with_outputs(tx,&target_id,None,now,&mut outputs)?; }
                         for attachment in &mut attached {
                             attachment.delivery_status = crate::attachments::delivery_status(
                                 tx,
@@ -7253,6 +7253,7 @@ mod message_acknowledgement_state_tests {
                 &tx,
                 "model-thread",
                 revision as u64,
+                None,
                 &[],
                 &chrono::Utc::now().to_rfc3339(),
             )?;

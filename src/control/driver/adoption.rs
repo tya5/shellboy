@@ -536,6 +536,10 @@ pub(super) async fn admit_mid_turn_input(
                 &tx,
                 &current.thread,
                 revision,
+                Some(crate::control::message_delivery::AdmittingRun {
+                    run: &current.run,
+                    turn: Some(&current.turn),
+                }),
                 &plan,
                 &at,
             )?;

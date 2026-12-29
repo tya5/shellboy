@@ -801,6 +801,7 @@ mod question_admission_migration_tests {
             &tx,
             "t",
             revision as u64,
+            None,
             &plan,
             "2021-01-01T00:00:01Z",
         )

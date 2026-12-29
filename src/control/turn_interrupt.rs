@@ -284,7 +284,7 @@ pub(super) async fn acknowledge_with_report(
                 if rows.is_empty(){break;}
                 let nodes=rows.iter().map(|r|r.1.clone()).collect::<Vec<_>>();
                 let revision=crate::history::selection_revision(&tx,&thread,crate::history::ThreadScope::Live)?;
-                let plan=message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&nodes,&at)?;
+                let plan=message_delivery::append_admitted_tx(&tx,&thread,revision as u64,Some(message_delivery::AdmittingRun {run: &run, turn: Some(new_turn)}),&nodes,&at)?;
                 let mut admitted_in_batch=0;
                 for (receipt,node) in &rows {
                     if plan.admitted_callers.contains(node) {

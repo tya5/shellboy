@@ -1229,7 +1229,7 @@ async fn next_with_clients(
         super::reply::deleted_senders_before_admission_tx(&tx, &thread, &now(), &mut keys, &mut committed, &mut named)?;
         let before_selection = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
         let mut outputs = super::outputs::Batch::default();
-        let attachment_count = super::attachment_delivery::apply_pending_with_outputs(&tx,&thread,&now(),&mut outputs).map_err(crate::storage::StorageError::from)?;
+        let attachment_count = super::attachment_delivery::apply_pending_with_outputs(&tx,&thread,Some(super::message_delivery::AdmittingRun { run: &run, turn: turn.as_deref() }),&now(),&mut outputs).map_err(crate::storage::StorageError::from)?;
         let attachment_blocked=super::attachment_delivery::has_pending_tx(&tx,&thread).map_err(crate::storage::StorageError::from)?;
         // A foreign shell group can still be running. Do not let a later human
         // receipt overtake its accepted addition. Roll back partial adoption;
@@ -1263,7 +1263,7 @@ async fn next_with_clients(
                 // wait for the token (or a nudge, which asks again and gets this answer).
                 if shutting_down.load(std::sync::atomic::Ordering::SeqCst) { return Ok((Next::Idle, choice)); }
                 let revision = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
-                super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
+                super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,Some(super::message_delivery::AdmittingRun { run: &run, turn: None }),&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
                 let history_mutation = super::change_clock::HistoryMutation::since(&tx, &thread, before_selection);
                 tx.commit()?;
@@ -1323,7 +1323,7 @@ async fn next_with_clients(
         }
         let (receipts, plan)=super::message_delivery::plan_turn_input(&tx,&thread,&turn,&now())?;
         snapshot.receipts=receipts;
-        super::message_delivery::append_admission_plan_tx(&tx,&thread,snapshot.selection as u64,&plan,&now())?;
+        super::message_delivery::append_admission_plan_tx(&tx,&thread,snapshot.selection as u64,Some(super::message_delivery::AdmittingRun { run: &run, turn: Some(&turn) }),&plan,&now())?;
         for (event,payload)in &events {
             notification_admission::admit_notification_tx(&tx,&thread,&run,&turn,event,payload,&now())?;
         }

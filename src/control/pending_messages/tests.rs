@@ -246,6 +246,7 @@ async fn admit_at_real_boundary(store: &Store, nodes: Vec<String>) {
                 &tx,
                 "t",
                 revision as u64,
+                None,
                 &nodes,
                 &chrono::Utc::now().to_rfc3339(),
             )?;
@@ -720,7 +721,7 @@ async fn held_frontier_defers_the_replied_question_and_later_attachment() {
             assert!(admission.admitted_nodes.is_empty());
             assert!(admission.deferred_reply_nodes.contains(&reply_id));
             crate::control::message_delivery::append_admission_plan_tx(
-                &tx,"t",revision as u64,&admission,"bounded",
+                &tx,"t",revision as u64,None,&admission,"bounded",
             )?;
             let applied = super::super::attachment_delivery::apply_pending_tx(&tx,"t","bounded")?;
             let states: (String,String,String) = tx.query_row(
