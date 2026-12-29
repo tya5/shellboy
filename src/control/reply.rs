@@ -860,44 +860,15 @@ impl RecoveryNotices {
             .as_str()
             .expect("saved failure time");
         for (asker, messages) in askers {
-            if tx.execute(
-                "UPDATE thread SET revision=revision+1 WHERE id=?1 AND deleted_at IS NULL",
-                [&asker],
-            )? == 0
-            {
-                continue;
-            }
             let id = format!("reply-recovery-{turn}-{generation}-{asker}");
             let payload = json!({"kind":"reply_recovery_wait","observed_at":at,"change":{
                 "message_ids":messages,"thread_id":thread,"run_id":run,"turn_id":turn,"generation":generation
             }});
-            tx.execute("INSERT INTO event(id,target_thread_id,kind,payload_ref_json,created_at,source_json) VALUES(?1,?2,'context_changed',?3,?4,'{}')", params![id,asker,payload.to_string(),at])?;
-            let current: Option<(String,bool)> = tx.query_row("SELECT r.id,r.state='live' AND NOT EXISTS(SELECT 1 FROM turn u WHERE u.run_id=r.id AND u.state='recovery_wait') FROM run r WHERE r.thread_id=?1 AND r.state IN ('live','stopping')", [&asker], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            let target = match current {
-                Some((run, true)) => Some(run),
-                Some((_, false)) => None,
-                None => {
-                    let (run, _, parent) = super::db::start_run_tx(
-                        tx,
-                        &asker,
-                        json!({"kind":"shellboy"}),
-                        at,
-                        None,
-                        None,
-                    )?;
-                    self.changed.extend(parent);
-                    self.execution.record(asker.clone());
-                    Some(run)
-                }
-            };
-            if let Some(target) = target {
-                tx.execute(
-                    "INSERT INTO delivery(event_id,recipient_id,state) VALUES(?1,?2,'pending')",
-                    params![id, target],
-                )?;
-                self.wake.push(asker.clone());
-            }
-            self.changed.push(asker);
+            self.wake.extend(activate_notice_tx(tx, &asker, &id, at, false,
+                (&mut self.changed, &mut self.execution), || {
+                    tx.execute("INSERT INTO event(id,target_thread_id,kind,payload_ref_json,created_at,source_json) VALUES(?1,?2,'context_changed',?3,?4,'{}')", params![id,asker,payload.to_string(),at])?;
+                    Ok(())
+                })?);
         }
         Ok(())
     }
@@ -1238,21 +1209,6 @@ fn outcome_tx(
     let Some(thread) = sender.thread_id else {
         return Ok(None);
     };
-    let live: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND deleted_at IS NULL)",
-        [&thread],
-        |r| r.get(0),
-    )?;
-    if !live {
-        return Ok(None);
-    }
-    let run: Option<String> = db
-        .query_row(
-            "SELECT id FROM run WHERE thread_id=?1 AND state='live'",
-            [&thread],
-            |r| r.get(0),
-        )
-        .optional()?;
     let id = format!("reply-outcome-{message}");
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM event WHERE id=?1)",
@@ -1261,49 +1217,54 @@ fn outcome_tx(
     )? {
         return Ok(None);
     }
-    db.execute(
-        "UPDATE thread SET revision=revision+1 WHERE id=?1",
-        [&thread],
-    )?;
     let payload = json!({"kind":"reply_outcome","message_id":message,"state":state});
-    let run = match run {
-        Some(run) => Some(run),
+    activate_notice_tx(db, &thread, &id, at, true, (committed, execution), || {
+        db.execute("INSERT INTO event(id,target_thread_id,target_run_id,kind,payload_ref_json,created_at,source_json) VALUES(?1,?2,NULL,'reply_outcome',?3,?4,'{}')", params![id,thread,payload.to_string(),at])?;
+        reopen_awaiting_tx(db, message, &thread, at)
+    })
+}
+
+/// The event belongs to the Thread; the delivery only wakes the receiving Run.
+fn activate_notice_tx(
+    db: &Connection,
+    thread: &str,
+    id: &str,
+    at: &str,
+    deliver_to_parked: bool,
+    (committed, execution): (&mut Vec<String>, &mut ExecutionEffects),
+    write_event: impl FnOnce() -> rusqlite::Result<()>,
+) -> rusqlite::Result<Option<String>> {
+    if db.execute(
+        "UPDATE thread SET revision=revision+1 WHERE id=?1 AND deleted_at IS NULL",
+        [thread],
+    )? == 0
+    {
+        return Ok(None);
+    }
+    let current: Option<(String, bool)> = db.query_row(
+        "SELECT r.id,r.state='live' AND (?2 OR NOT EXISTS(SELECT 1 FROM turn u WHERE u.run_id=r.id AND u.state='recovery_wait')) FROM run r WHERE r.thread_id=?1 AND r.state IN ('live','stopping')",
+        params![thread, deliver_to_parked], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).optional()?;
+    let run = match current {
+        Some((run, true)) => Some(run),
+        Some((_, false)) => None,
         None => {
-            let stopping: bool = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state='stopping')",
-                [&thread],
-                |r| r.get(0),
-            )?;
-            if stopping {
-                None
-            } else {
-                let (run, _, parent) = super::db::start_run_tx(
-                    db,
-                    &thread,
-                    json!({"kind":"shellboy"}),
-                    at,
-                    None,
-                    None,
-                )?;
-                execution.record(thread.clone());
-                committed.extend(parent);
-                Some(run)
-            }
+            let (run, _, parent) =
+                super::db::start_run_tx(db, thread, json!({"kind":"shellboy"}), at, None, None)?;
+            execution.record(thread.to_owned());
+            committed.extend(parent);
+            Some(run)
         }
     };
-    // The notice belongs to the Thread until a Run admits it (#433): it stays
-    // untargeted, and the delivery below only wakes the receiving Run. If that
-    // Run stops first, the Thread's next runnable Turn admits it.
-    db.execute("INSERT INTO event(id,target_thread_id,target_run_id,kind,payload_ref_json,created_at,source_json) VALUES(?1,?2,NULL,'reply_outcome',?3,?4,'{}')",params![id,thread,payload.to_string(),at])?;
-    reopen_awaiting_tx(db, message, &thread, at)?;
+    write_event()?;
     if let Some(run) = &run {
         db.execute(
             "INSERT INTO delivery(event_id,recipient_id,state) VALUES(?1,?2,'pending')",
             params![id, run],
         )?;
     }
-    committed.push(thread.clone());
-    Ok(run.map(|_| thread))
+    committed.push(thread.to_owned());
+    Ok(run.map(|_| thread.to_owned()))
 }
 
 // Thread deletion handles at most this many receipts synchronously. The

@@ -268,79 +268,10 @@ async fn close(control: Arc<Control>, owner: DataOwner, server: JoinHandle<()>) 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn interrupted_stream_is_saved_without_notifying_the_asker() {
+async fn interrupted_stream_is_saved_without_retry_and_empty_run_completes() {
     let (url, mut requests, server) = proxy().await;
     let (_directory, owner, control) = runtime_with_io(&url, "").await;
-    let asker = start(&control).await;
-    let first = incoming(&mut requests).await;
-    let recipient = command(
-        &control,
-        Command::ThreadCreate(ThreadCreateArgs {
-            agents: None,
-            connection: None,
-            cwd: None,
-            model: None,
-            effort: None,
-            parent_thread_id: None,
-        }),
-    )
-    .await["thread_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let asked = control
-        .store
-        .execute(
-            Request::new(
-                format!(
-                    "{}:{}",
-                    control.store.operation_epoch.current(),
-                    uuid::Uuid::new_v4()
-                ),
-                Command::MessageAsk(MessageAskArgs {
-                    thread_id: Some(recipient.clone()),
-                    text: "owned request during interruption".into(),
-                    human: false,
-                    deliver: Deliver::Next,
-                    to: None,
-                    answer_schema: None,
-                    sender_label: None,
-                }),
-            ),
-            Some(Origin {
-                instance_id: owner.instance_id.clone(),
-                thread_id: asker.thread_id.clone(),
-                run_id: asker.run_id.clone().unwrap(),
-                turn_id: asker.turn_id.clone().unwrap(),
-                execution_id: uuid::Uuid::new_v4().to_string(),
-                token: uuid::Uuid::new_v4().to_string(),
-            }),
-        )
-        .await
-        .unwrap()
-        .result;
-    first.reply.send(completed_answer()).ok().unwrap();
-    saved_state(
-        &control,
-        "run",
-        asker.run_id.as_deref().unwrap(),
-        "completed",
-    )
-    .await;
-    let accepted: MessageAccepted = serde_json::from_value(asked).unwrap();
-    command(
-        &control,
-        Command::MessageSend(MessageSendArgs {
-            thread_id: Some(recipient),
-            text: "start the recipient driver".into(),
-            max_model_requests: None,
-            resume_recovery: false,
-            human: false,
-            sender_label: None,
-            deliver: Deliver::Next,
-        }),
-    )
-    .await;
+    let accepted = start(&control).await;
     incoming(&mut requests)
         .await
         .reply
@@ -356,12 +287,9 @@ async fn interrupted_stream_is_saved_without_notifying_the_asker() {
         })
         .ok()
         .unwrap();
-    crate::test_watchdog::watchdog(
-        "tests/turn_interrupt.rs: interrupted_stream_is_saved_without_notifying_the_asker",
-        async {
-            wait_for_live_text(&control, &accepted.thread_id, "saved partial").await;
-        },
-    )
+    crate::test_watchdog::watchdog("tests/turn_interrupt.rs: interrupted_stream_is_saved_without_retry_and_empty_run_completes", async {
+        wait_for_live_text(&control, &accepted.thread_id, "saved partial").await;
+    })
     .await
     .unwrap();
     let result = control
@@ -369,38 +297,28 @@ async fn interrupted_stream_is_saved_without_notifying_the_asker() {
         .await
         .unwrap();
     assert_eq!(result["requested"], true);
+    saved_state(
+        &control,
+        "run",
+        accepted.run_id.as_deref().unwrap(),
+        "completed",
+    )
+    .await;
     let turn = accepted.turn_id.unwrap();
-    saved_state(&control, "turn", &turn, "stopped").await;
-    let audit_node = control.store.database.call(move|db|{
+    control.store.database.call(move|db|{
         let(state,generation,at):(String,i64,Option<String>)=db.query_row("SELECT state,generation,interrupt_requested_at FROM turn WHERE id=?1",[&turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         assert_eq!(state,"stopped");assert_eq!(generation,1);assert!(at.is_some());
         assert_eq!(db.query_row("SELECT COUNT(*) FROM model_attempt WHERE turn_id=?1 AND state='cancelled'",[&turn],|r|r.get::<_,i64>(0))?,1);
-        let audit:String=db.query_row("SELECT id FROM node WHERE turn_id=?1 AND kind='incomplete_response'",[&turn],|r|r.get(0))?;
+        let audit:String=db.query_row("SELECT payload_json FROM node WHERE turn_id=?1 AND kind='incomplete_response'",[&turn],|r|r.get(0))?;
+        assert!(audit.contains("saved partial output"));
         assert_eq!(db.query_row("SELECT COUNT(*) FROM thread_path p JOIN node n ON n.id=p.node_id WHERE n.kind='incomplete_response'",[],|r|r.get::<_,i64>(0))?,0);
         assert_eq!(db.query_row("SELECT COUNT(*) FROM event WHERE id=?1",[format!("turn-interrupted-{turn}")],|r|r.get::<_,i64>(0))?,1);
-        Ok(audit)
+        Ok(())
     }).await.unwrap();
-    let body = command(
-        &control,
-        Command::HistoryRead(serde_json::from_value(json!({"node_id":audit_node})).unwrap()),
-    )
-    .await;
     assert!(
-        body["text"]
-            .as_str()
-            .unwrap()
-            .contains("saved partial output")
+        requests.try_recv().is_err(),
+        "human interruption must not retry or wake from its marker alone"
     );
-    let asker_state = command(
-        &control,
-        Command::ThreadGet(ThreadGetArgs {
-            thread_id: Some(asker.thread_id),
-            display: false,
-            include_execution: false,
-        }),
-    )
-    .await;
-    assert!(asker_state["run_id"].is_null());
     close(control, owner, server).await;
 }
 

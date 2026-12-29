@@ -885,9 +885,9 @@ impl From<ApiError> for LaneFailure {
     }
 }
 fn settle_granted<'a>(
-    settle: impl std::future::Future<Output = Result<(), ApiError>> + Send + 'a,
+    settle: impl std::future::Future<Output = Result<RecoveryDisposition, ApiError>> + Send + 'a,
 ) -> Settle<'a> {
-    Box::pin(async move { settle.await.map_err(Into::into) })
+    Box::pin(async move { settle.await.map(|_| ()).map_err(Into::into) })
 }
 
 pub(super) async fn drive(
@@ -1122,8 +1122,8 @@ pub(super) async fn drive(
                         )
                         .await;
                         match admitted {
-                            Ok(true) => {}
-                            Ok(false) => {
+                            Ok(AttemptAdmission::Admitted) => {}
+                            Ok(AttemptAdmission::NotAdmitted | AttemptAdmission::NoticeOnlySettled) => {
                                 let _ = reply.send(Ok(cancellation()));
                                 return Ok(());
                             }

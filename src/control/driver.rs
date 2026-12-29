@@ -163,6 +163,13 @@ async fn admit_attempt(
         digest,
     )
     .await
+    .map(|result| matches!(result, AttemptAdmission::Admitted))
+}
+
+enum AttemptAdmission {
+    Admitted,
+    NotAdmitted,
+    NoticeOnlySettled,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -174,7 +181,7 @@ async fn admit_attempt_with_digest(
     input_characters: u64,
     history_characters: u64,
     extra_digest: Option<String>,
-) -> Result<bool, ApiError> {
+) -> Result<AttemptAdmission, ApiError> {
     let current = snapshot.clone();
     let attempt_id = attempt.to_owned();
     let reply_clock = control.change_clock.clone();
@@ -215,17 +222,18 @@ async fn admit_attempt_with_digest(
         })
         .await
         .map_err(storage_error);
-    if let Err(error) = &result
-        && error.code != ErrorCode::OperationConflict
-        && !error.is_storage_failure()
-    {
-        recover(control, snapshot, error.clone(), None).await?;
+    match result {
+        Ok(true) => {
+            control.notify_thread_changed(&snapshot.thread, false);
+            Ok(AttemptAdmission::Admitted)
+        }
+        Ok(false) => Ok(AttemptAdmission::NotAdmitted),
+        Err(error) if error.code == ErrorCode::OperationConflict => Err(error),
+        Err(error) => {
+            fail_turn(control, snapshot, error).await?;
+            Ok(AttemptAdmission::NoticeOnlySettled)
+        }
     }
-    if matches!(result, Ok(true)) {
-        // A hidden observer may already have consumed the preparing snapshot.
-        control.notify_thread_changed(&snapshot.thread, false);
-    }
-    result
 }
 
 pub(super) async fn drive(
@@ -430,7 +438,7 @@ async fn drive_inner(
                                 fail_turn(&control, &snapshot, error).await?;
                             }
                             HandlerExited(error) => {
-                                recover(&control, &snapshot, error, None).await?
+                                recover(&control, &snapshot, error, None).await?;
                             }
                             LaneClosed(error) | Admission(error) => return Err(error),
                         }
@@ -980,21 +988,11 @@ async fn fail_turn(
     snapshot: &Snapshot,
     error: ApiError,
 ) -> Result<(), ApiError> {
+    let disposition = recover(control, snapshot, error.clone(), None).await;
     if error.is_storage_failure() {
         return Err(error);
     }
-    if recover_target(
-        control,
-        snapshot.into(),
-        error.clone(),
-        None,
-        None,
-        Vec::new(),
-        None,
-    )
-    .await?
-        == RecoveryDisposition::NoticeOnlyFailed
-    {
+    if disposition? == RecoveryDisposition::NoticeOnlyFailed {
         Ok(())
     } else {
         Err(error)
@@ -1610,10 +1608,8 @@ async fn recover(
     snapshot: &Snapshot,
     error: ApiError,
     attempt: Option<String>,
-) -> Result<(), ApiError> {
-    recover_with_observation(control, snapshot, error, attempt, None, Vec::new(), None)
-        .await
-        .map(|_| ())
+) -> Result<RecoveryDisposition, ApiError> {
+    recover_with_observation(control, snapshot, error, attempt, None, Vec::new(), None).await
 }
 struct AgentFailureReport {
     reported_selection: Option<shellboy_protocol::agent::ReportedSelection>,

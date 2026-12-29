@@ -1207,7 +1207,7 @@ pub(super) fn event_messages(
         if let Some(ids) = payload["message_ids"].as_array() {
             body.extend(
                 ids.iter()
-                    .take(16)
+                    .take(super::MAX_FIELDS)
                     .filter_map(Value::as_str)
                     .map(|id| Message::Raw { text: clipped(id) }),
             );
