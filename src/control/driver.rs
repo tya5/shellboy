@@ -1235,14 +1235,20 @@ async fn next_with_clients(
         // receipt overtake its accepted addition. Roll back partial adoption;
         // the originating group's completion nudges this driver again.
         if attachment_blocked { return Ok((Next::Idle, choice)); }
-        let mut events:Vec<(String,String)>=tx.prepare("SELECT e.id,json_object('event_id',e.id,'kind',e.kind,'payload',json(e.payload_ref_json)) FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND e.kind<>'context_changed' ORDER BY e.created_at,e.id")?.query_map([&run],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
+        if attachment_count > 0 && let Some(turn) = &turn {
+            tx.execute("UPDATE event SET payload_ref_json=json_set(payload_ref_json,'$.change.attachment_admitted',json('true')) WHERE id=?1 AND json_type(payload_ref_json,'$.change.opening_notice_event_id')='text'", [turn])?;
+        }
+        let driving: Option<Option<String>> = tx.query_row("SELECT CASE WHEN e.kind='context_changed' THEN e.id END FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND (e.kind<>'context_changed' OR json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait') ORDER BY e.kind='context_changed',e.created_at,e.id LIMIT 1",[&run],|r|r.get(0)).optional()?;
         // Messages held while an agent Turn was open start the next Turn, ahead of
         // background idling and Revisit; deliveries then join that Turn (#725).
         if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
             turn=super::revisit::release_tx(&tx,&thread,&run,&now(),super::revisit::AGENT_TURN)?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
         }
-        if turn.is_none()&&(!events.is_empty()||attachment_count>0){turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);}
+        if turn.is_none()&&(driving.is_some()||attachment_count>0){
+            let notice = (attachment_count == 0).then(|| driving.flatten()).flatten();
+            turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None,notice.as_deref())?);
+        }
         if turn.is_none() {
             let owned:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE owner_run_id=?1 AND state IN ('starting','running','stopping'))",[&run],|r|r.get(0))?;
             if owned || matches!(&choice, Choice::Fresh(fresh) if fresh.background) {return Ok((Next::Idle, choice));}
@@ -1251,9 +1257,8 @@ async fn next_with_clients(
             turn=super::revisit::release_tx(&tx,&thread,&run,&now(),super::revisit::RUN_COMPLETION)?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
-                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now())? {
-                turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);
-                events.push(tx.query_row("SELECT id,json_object('event_id',id,'kind',kind,'payload',json(payload_ref_json)) FROM event WHERE id=?1",[event],|r|Ok((r.get(0)?,r.get(1)?)))?);
+                && super::reply::complete_tx(&tx,&thread,&run,&now())?.is_some() {
+                turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None,None)?);
             }
             if turn.is_none() {
                 // Shutdown order: the gate closes at freeze, then the interrupted context is captured,
@@ -1396,30 +1401,34 @@ async fn recover_preparation(
     let target_run = run.clone();
     let clock = control.change_clock.clone();
     let wait_wakes = control.waits.keyed.clone();
-    let target = control.store.database.call(move |db| {
+    let auto_retry = control.store.config.recovery.auto_retry_usage_limit;
+    let (target, notices) = control.store.database.call(move |db| {
         let tx = db.transaction()?;
         let live: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE id=?1 AND thread_id=?2 AND state='live')",params![run,thread],|row|row.get(0))?;
-        if !live { return Ok(None); }
+        if !live { return Ok((None, Vec::new())); }
         let recovering: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",[&run],|row|row.get(0))?;
-        if recovering { return Ok(None); }
+        if recovering { return Ok((None, Vec::new())); }
         let active: Option<(String,i64)> = tx.query_row("SELECT id,generation FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting')",[&run],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
         let (turn,generation) = match active {
             Some(target) => target,
             None => {
-                let turn = super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?;
+                let turn = super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None,None)?;
                 (turn,0)
             }
         };
         let mut outputs = super::outputs::Batch::default();
-        let recovered = recover_turn_with_outputs(&tx,&thread,&run,&turn,generation,&error,&mut outputs)?;
+        let mut notices = super::reply::RecoveryNotices { auto_retry, ..Default::default() };
+        let failed = super::state::fail_recovery_notice_tx(&tx,&run,&turn,generation,&error)?;
+        let recovered = !failed && recover_turn_with_outputs(&tx,&thread,&run,&turn,generation,&error,(&mut outputs,&mut notices))?;
         tx.commit()?;
-        if recovered {
-            clock.publish_terminal_with_outputs(db, [thread.as_str()], None, None, vec![thread.as_str()], Some(&thread), &[], None, None, &[], Some(&outputs));
+        if recovered || failed {
+            clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(notices.changed.iter().map(String::as_str)), None, None, std::iter::once(thread.as_str()).chain(notices.execution.iter()).collect(), recovered.then_some(thread.as_str()), &[], None, None, &[], Some(&outputs));
             wait_wakes.publish(Key::recovery(thread, run, turn.clone()));
         }
-        Ok(recovered.then_some(turn))
+        Ok(((recovered || failed).then_some((turn, recovered)), notices.wake))
     }).await.map_err(storage_error)?;
-    if let Some(turn) = target {
+    wake_recovery_askers(control, notices).await;
+    if let Some((turn, recovered)) = target {
         control
             .diagnostics
             .record_preparation_failure(crate::diagnostics::DiagnosticIds {
@@ -1429,11 +1438,22 @@ async fn recover_preparation(
                 turn_id: Some(turn),
                 execution_id: None,
             });
-        control.notify_committed_recovery(&target_thread);
+        if recovered {
+            control.notify_committed_recovery(&target_thread);
+        } else {
+            control.notify_thread_changed(&target_thread, false);
+        }
     }
     // Keep the original typed failure as the one driver error. The recovery
     // reason is persisted above; the caller must not silently report success.
     Ok(())
+}
+
+async fn wake_recovery_askers(control: &Arc<Control>, askers: Vec<String>) {
+    for thread in askers {
+        control.notify_thread_changed(&thread, false);
+        control.kick_quiet(thread).await;
+    }
 }
 
 fn save_partial_attempts(
@@ -1574,7 +1594,7 @@ async fn recover_target(
     let wait_wakes = control.waits.keyed.clone();
     let reply_clock = control.change_clock.clone();
     let auto_retry_usage_limit = control.store.config.recovery.auto_retry_usage_limit;
-    let recovered = control
+    let (recovered, wake_failure, notices) = control
         .store
         .database
         .call(move |db| {
@@ -1584,15 +1604,19 @@ async fn recover_target(
                 [&snapshot.turn], |r| r.get::<_, bool>(0),
             )?;
             let mut error = error;
+            let notice_failure = super::state::fail_recovery_notice_tx(&tx, &snapshot.run, &snapshot.turn, snapshot.generation, &error)?;
             // A wake Turn settles failed below and never parks, so it is never promised a resume.
             super::usage_limit_retry::set_hint(
                 &tx,
                 &snapshot.turn,
-                auto_retry_usage_limit && !wake,
+                auto_retry_usage_limit && !wake && !notice_failure,
                 &mut error,
             )?;
             let mut outputs = super::outputs::Batch::default();
-            let recovered = if wake {
+            let mut notices = super::reply::RecoveryNotices { auto_retry: auto_retry_usage_limit, ..Default::default() };
+            let recovered = if notice_failure {
+                true
+            } else if wake {
                 super::state::fail_turn_tx(&tx, &snapshot.turn, snapshot.generation, &error)?
             } else {
                 recover_turn_with_outputs(
@@ -1602,11 +1626,11 @@ async fn recover_target(
                     &snapshot.turn,
                     snapshot.generation,
                     &error,
-                    &mut outputs,
+                    (&mut outputs,&mut notices),
                 )?
             };
             if !recovered {
-                return Ok(false);
+                return Ok((false, false, Vec::new()));
             }
             save_partial_attempts(&tx, &snapshot.turn, snapshot.generation, &partial_attempts)?;
             let mut settled_delegated = None;
@@ -1631,14 +1655,15 @@ async fn recover_target(
                 tx.commit()?;
             }
             let kept: Vec<_> = kept.into_iter().collect();
-            reply_clock.publish_terminal_with_outputs(db, [snapshot.thread.as_str()], None, None, vec![snapshot.thread.as_str()], Some(&snapshot.thread), &kept,
+            reply_clock.publish_terminal_with_outputs(db, std::iter::once(snapshot.thread.as_str()).chain(notices.changed.iter().map(String::as_str)), None, None, std::iter::once(snapshot.thread.as_str()).chain(notices.execution.iter()).collect(), (!notice_failure).then_some(snapshot.thread.as_str()), &kept,
                 settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[], Some(&outputs));
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
-            Ok(recovered)
+            Ok((recovered, notice_failure, notices.wake))
         })
         .await
         .map_err(storage_error)?;
-    if recovered {
+    wake_recovery_askers(control, notices).await;
+    if recovered && !wake_failure {
         control.notify_committed_recovery(&thread_id);
     } else {
         // Local observers may be waiting for work to settle even when this report is stale.

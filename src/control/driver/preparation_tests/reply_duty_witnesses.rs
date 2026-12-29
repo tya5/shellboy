@@ -903,3 +903,139 @@ async fn a_second_dutys_reminder_keeps_the_first_open_until_run_end() {
     }
     close(control, owner).await;
 }
+
+#[tokio::test]
+async fn manual_recovery_wakes_idle_asker_and_retry_delivers_reply() {
+    recovery_notice_witness(None).await;
+}
+
+#[tokio::test]
+async fn notification_preparation_failure_returns_notice_to_thread() {
+    recovery_notice_witness(Some(false)).await;
+}
+
+#[tokio::test]
+async fn admitted_notification_failure_settles_notice() {
+    recovery_notice_witness(Some(true)).await;
+}
+
+async fn recovery_notice_witness(failure_after_snapshot: Option<bool>) {
+    let (_root, owner, control, initial) = fixture("http://127.0.0.1:9/v1").await;
+    let asker = ready(&control, &initial).await;
+    let asker_attempt = start(&control, &asker).await;
+    let recipient = create(&control).await;
+    let request = ask(&control, origin(&owner, &asker), &recipient).await;
+    let parked = ready(&control, &request).await;
+    let attempt = start(&control, &parked).await;
+    step(&control, &parked, &attempt).await;
+    finish(&control, &asker, &asker_attempt).await;
+    // Retain the retiring driver slot so the notice's next boundary is under
+    // test control. The real post-commit nudge is still required.
+    let retiring = control
+        .live
+        .register_or_nudge_driver(&asker.thread, asker.run.clone(), &control.stop)
+        .await
+        .unwrap();
+    assert!(matches!(
+        next(&control, &asker.thread, &asker.run).await.unwrap(),
+        Next::Done
+    ));
+    let failure = ApiError::new(ErrorCode::IoFailed, "fixture failure");
+    recover(&control, &parked, failure.clone(), None)
+        .await
+        .unwrap();
+    crate::test_watchdog::watchdog("recovery notice wakes asker", retiring.nudge.notified()).await;
+    let read = |command| self::command(&control, command, None);
+    let status = read(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+        thread_id: Some(asker.thread.clone()),
+        display: false,
+        include_execution: false,
+    }))
+    .await
+    .unwrap();
+    let run = status["run_id"].as_str().unwrap().to_owned();
+    assert_ne!(run, asker.run);
+    assert_eq!(
+        details(&control, &request.message_id).await["reply"]["state"],
+        "pending"
+    );
+    let notice = format!(
+        "event-reply-recovery-{}-{}-{}",
+        parked.turn, parked.generation, asker.thread
+    );
+    if failure_after_snapshot == Some(false) {
+        recover_preparation(&control, asker.thread.clone(), run.clone(), failure.clone())
+            .await
+            .unwrap();
+    } else {
+        let Next::Ready(snapshot) = next(&control, &asker.thread, &run).await.unwrap() else {
+            panic!("notice did not open a Turn");
+        };
+        assert_eq!(
+            recovery_notice_count(&control, &asker.thread, &notice).await,
+            1
+        );
+        if failure_after_snapshot.is_some() {
+            recover(&control, &snapshot, failure.clone(), None)
+                .await
+                .unwrap();
+        } else {
+            let attempt = start(&control, &snapshot).await;
+            finish(&control, &snapshot, &attempt).await;
+        }
+    }
+    assert!(matches!(
+        next(&control, &asker.thread, &run).await.unwrap(),
+        Next::Done
+    ));
+    if let Some(admitted) = failure_after_snapshot {
+        assert_eq!(
+            recovery_notice_count(&control, &asker.thread, &notice).await,
+            usize::from(admitted)
+        );
+        let normal = ready(&control, &send(&control, &asker.thread).await).await;
+        assert_ne!(normal.run, run);
+        assert_eq!(
+            recovery_notice_count(&control, &asker.thread, &notice).await,
+            1
+        );
+    } else {
+        read(Command::RunRetry(RunRetryArgs::exact(parked.run.clone())))
+            .await
+            .unwrap();
+        let retried = ready(&control, &request).await;
+        let delivered = answer(&control, origin(&owner, &retried), &request.message_id)
+            .await
+            .unwrap();
+        assert_eq!(
+            details(&control, &request.message_id).await["reply"]["state"],
+            "replied"
+        );
+        assert_eq!(
+            details(&control, delivered["message_id"].as_str().unwrap()).await["target_thread_id"],
+            asker.thread
+        );
+    }
+    control
+        .live
+        .remove_driver_if_current(&asker.thread, &retiring.id)
+        .await;
+    close(control, owner).await;
+}
+
+async fn recovery_notice_count(control: &Control, thread: &str, node: &str) -> usize {
+    command(
+        control,
+        Command::HistoryWindow(
+            serde_json::from_value(json!({"thread_id":thread,"before":40,"after":0})).unwrap(),
+        ),
+        None,
+    )
+    .await
+    .unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["node_id"] == node)
+        .count()
+}

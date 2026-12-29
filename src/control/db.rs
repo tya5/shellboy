@@ -3353,9 +3353,16 @@ fn assign_message(
                 assigned_turn = Some(turn_id);
             } else {
                 assigned_run = Some(run_id.clone());
-                let turn_id =
-                    super::state::create_turn_tx(tx, id, &run_id, now, now, input_operation_id)
-                        .map_err(sql_error)?;
+                let turn_id = super::state::create_turn_tx(
+                    tx,
+                    id,
+                    &run_id,
+                    now,
+                    now,
+                    input_operation_id,
+                    None,
+                )
+                .map_err(sql_error)?;
                 assigned_turn = Some(turn_id);
                 assignment = Assignment::NewTurn;
                 wake = true;
@@ -3369,6 +3376,7 @@ fn assign_message(
             now,
             max_model_requests,
             input_operation_id,
+            None,
         )
         .map_err(sql_error)?;
         unarchived_parent = parent;
@@ -3418,6 +3426,7 @@ pub(super) fn start_run_tx(
     at: &str,
     max_model_requests: Option<std::num::NonZeroU32>,
     input_operation_id: Option<&str>,
+    opening_notice: Option<&str>,
 ) -> rusqlite::Result<(String, String, Option<String>)> {
     let run = uuid::Uuid::new_v4().to_string();
     tx.execute(
@@ -3438,7 +3447,8 @@ pub(super) fn start_run_tx(
         archive::UnarchiveReason::RunStarted { actor: source },
         at,
     )?;
-    let turn = super::state::create_turn_tx(tx, thread, &run, at, at, input_operation_id)?;
+    let turn =
+        super::state::create_turn_tx(tx, thread, &run, at, at, input_operation_id, opening_notice)?;
     Ok((run, turn, parent))
 }
 

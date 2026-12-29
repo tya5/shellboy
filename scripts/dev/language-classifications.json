@@ -154,6 +154,11 @@
     "reason": "Reviewed Message::render Japanese branch: en is language == UiLanguage::En; this literal is in the !en/else or (false, ...) arm. English branches are separate; interpolated source values remain unchanged. Re-reviewed after #157: Excerpt; English singular/plural output excerpt. Japanese fallback remains in the non-English arm; interpolated values remain opaque.",
     "source_tokens_sha256": "d3b9639bd4034d4c1b31ef7d5ce99296e3170083620884a7162c5ba45df41acb"
   },
+  "crates/shellboy-tui/src/presentation/events.rs:9f50d004de3c5cfd:1": {
+    "category": "a",
+    "reason": "Japanese label for the existing notice row; English uses the same event title key.",
+    "source_tokens_sha256": "529299be33af0603546a11cf91cec367274799374afbb5e1c393bf14f04c27e3"
+  },
   "crates/shellboy-tui/src/presentation/events.rs:ada8b376f754ec68:1": {
     "category": "a",
     "reason": "event_title: Japanese branch consumed by messages::event_title when locale is Ja; English titles are separately keyed there",

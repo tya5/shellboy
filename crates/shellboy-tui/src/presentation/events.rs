@@ -10,6 +10,7 @@ pub fn event_title(kind: &str) -> &str {
         }
         "reply_reminder" => "返信待ちの依頼",
         "reply_outcome" => "返信の結果",
+        "reply_recovery_wait" => "依頼先の復旧待ち",
         "index_state" => "索引の状態",
         "previous_instance_interrupted" => "前回の中断記録",
         "app_shutdown" => "終了時の保存記録",

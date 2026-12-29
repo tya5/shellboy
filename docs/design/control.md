@@ -724,3 +724,15 @@ prevents sending; it is not proof of provider receipt. A further request at
 the ceiling fences the Run through normal stop admission and the Driver drains
 it. `run.get` reads the saved ceiling, count and typed stop reason. Existing
 recovery never resets the count or starts a Run merely because it had a ceiling.
+
+### Request recovery notices
+
+The recovery-wait write stages one `reply_recovery_wait` context notice per
+live model asker of an applied request owned by the parking Run, unless Core
+can resume this wait itself. It saves idle asker activation in the transaction,
+wakes after commit, and never
+resumes parked or stopping askers. A Turn start records the notice that opened
+it. If the Turn fails with no assigned message or other driving input, it
+fails rather than parking: linked notices settle; an unlinked opening notice
+returns to the Thread without driving another Turn. Restart does not start a
+Run for a saved notice.

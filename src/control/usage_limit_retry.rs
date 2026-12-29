@@ -97,7 +97,7 @@ pub(super) fn mark_consumed(reason: &mut Value, at: i64) {
     reason[CONSUMED] = consumed(reason).map_or(at, |old| old.max(at)).into();
 }
 
-fn eligible_reset(reason: &Value) -> Option<DateTime<Utc>> {
+pub(super) fn eligible_reset(reason: &Value) -> Option<DateTime<Utc>> {
     let at = reset(reason)?;
     if let Some(previous) = consumed(reason) {
         let failed =

@@ -822,6 +822,88 @@ const RUN_DUTIES: &str = concat!(
     "=?1 AND state='applied' AND json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.to_human') IS NOT 1 ORDER BY rowid"
 );
 
+#[derive(Default)]
+pub(super) struct RecoveryNotices {
+    pub auto_retry: bool,
+    pub changed: Vec<String>,
+    pub wake: Vec<String>,
+    pub execution: ExecutionEffects,
+}
+
+impl RecoveryNotices {
+    pub(super) fn record(
+        &mut self,
+        tx: &Connection,
+        thread: &str,
+        run: &str,
+        turn: &str,
+        generation: i64,
+        reason: &Value,
+    ) -> rusqlite::Result<()> {
+        let live: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM run r JOIN turn u ON u.run_id=r.id WHERE r.id=?1 AND r.state='live' AND u.id=?2 AND u.interrupt_requested_at IS NULL)", params![run,turn], |r| r.get(0))?;
+        if !live || (self.auto_retry && super::usage_limit_retry::eligible_reset(reason).is_some())
+        {
+            return Ok(());
+        }
+        let mut askers = std::collections::BTreeMap::<String, Vec<String>>::new();
+        let mut stmt = tx.prepare(RUN_DUTIES)?;
+        let mut rows = stmt.query(params![run, thread])?;
+        while let Some(row) = rows.next()? {
+            let sender = crate::protocol::sender::from_saved(Some(&row.get::<_, String>(1)?));
+            if sender.kind == shellboy_protocol::sender::SenderKind::Model
+                && let Some(asker) = sender.thread_id
+            {
+                askers.entry(asker).or_default().push(row.get(0)?);
+            }
+        }
+        let at = reason["details"]["last_failure_at"]
+            .as_str()
+            .expect("saved failure time");
+        for (asker, messages) in askers {
+            if tx.execute(
+                "UPDATE thread SET revision=revision+1 WHERE id=?1 AND deleted_at IS NULL",
+                [&asker],
+            )? == 0
+            {
+                continue;
+            }
+            let id = format!("reply-recovery-{turn}-{generation}-{asker}");
+            let payload = json!({"kind":"reply_recovery_wait","observed_at":at,"change":{
+                "message_ids":messages,"thread_id":thread,"run_id":run,"turn_id":turn,"generation":generation
+            }});
+            tx.execute("INSERT INTO event(id,target_thread_id,kind,payload_ref_json,created_at,source_json) VALUES(?1,?2,'context_changed',?3,?4,'{}')", params![id,asker,payload.to_string(),at])?;
+            let current: Option<(String,bool)> = tx.query_row("SELECT r.id,r.state='live' AND NOT EXISTS(SELECT 1 FROM turn u WHERE u.run_id=r.id AND u.state='recovery_wait') FROM run r WHERE r.thread_id=?1 AND r.state IN ('live','stopping')", [&asker], |r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+            let target = match current {
+                Some((run, true)) => Some(run),
+                Some((_, false)) => None,
+                None => {
+                    let (run, _, parent) = super::db::start_run_tx(
+                        tx,
+                        &asker,
+                        json!({"kind":"shellboy"}),
+                        &at,
+                        None,
+                        None,
+                        Some(&id),
+                    )?;
+                    self.changed.extend(parent);
+                    self.execution.record(asker.clone());
+                    Some(run)
+                }
+            };
+            if let Some(target) = target {
+                tx.execute(
+                    "INSERT INTO delivery(event_id,recipient_id,state) VALUES(?1,?2,'pending')",
+                    params![id, target],
+                )?;
+                self.wake.push(asker.clone());
+            }
+            self.changed.push(asker);
+        }
+        Ok(())
+    }
+}
+
 /// The Thread's first open ask whose saved send time follows the duty's saved
 /// admission time, on the asked-direction index.
 const LATER_OWN_ASK: &str = concat!(
@@ -1201,6 +1283,7 @@ fn outcome_tx(
                     &thread,
                     json!({"kind":"shellboy"}),
                     at,
+                    None,
                     None,
                     None,
                 )?;

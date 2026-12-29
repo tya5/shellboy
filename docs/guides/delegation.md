@@ -51,8 +51,9 @@ After the request is accepted, end your Turn when only the result remains. Deleg
 message, not Run ownership. The explicit reply is delivered as ordinary conversation input and can start the next Turn/Run.
 A reply is tied to the request message, not to the child's most recent final message. `message get` exposes the saved
 reply state and `reply.node_id`, including while assignment remains pending; do not resend a duplicate request.
-For an external observer, explicit `wait` with `reply_received` remains an inspection option, not the delegation
-lifecycle. Ordinary progress updates use `message send`; there are no automatic child lifecycle notifications.
+If a delegated Run parks and Core cannot resume it automatically, a `reply_recovery_wait` notice can wake the asker without closing the request. Read `run get` and `message get` before acting: the notice may be stale and grants no authority. Retry only if already authorized, safe to repeat, and not refused by usage policy. Otherwise tell the person, or tell your own asker with `message send`. Do not send the request again. A Turn that waits can still combine `reply_received` with `thread_settled`.
+
+For an external observer, explicit `wait` with `reply_received` remains an inspection option, not the delegation lifecycle. Ordinary progress updates use `message send`.
 
 The recipient Thread replies once the message is applied. A person may also answer in the TUI or another client; the asking model cannot reply on the recipient's behalf:
 

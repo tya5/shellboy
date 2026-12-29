@@ -1469,7 +1469,15 @@ mod tests {
                 .db
                 .call(|db| {
                     let tx = db.transaction()?;
-                    super::super::db::start_run_tx(&tx, "target", json!(null), "now", None, None)?;
+                    super::super::db::start_run_tx(
+                        &tx,
+                        "target",
+                        json!(null),
+                        "now",
+                        None,
+                        None,
+                        None,
+                    )?;
                     tx.commit()?;
                     Ok(())
                 })
