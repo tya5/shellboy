@@ -1190,9 +1190,9 @@ when only the reply remains. External callers can use the bounded wait shown
 here; read `reply.node_id` for the reply body. `satisfied` includes `replied`,
 `ignored`, `cancelled`, and `recipient_deleted`; inspect the snapshot. Timeouts
 do not cancel the request.
-An unanswered applied request gets one Run-end reminder, then `ignored` if still
-unanswered. Stopping or failing the recipient Run resolves an unanswered
-applied request as `ignored` and notifies the sender. `recovery_wait` and
+An unanswered applied request gets one reminder. If it is still unanswered
+when its owner Run ends, it becomes `ignored`. Stopping or failing the owner
+Run settles its unanswered applied requests and notifies the senders. `recovery_wait` and
 owner shutdown leave it pending. Combine a reply wait with `thread_settled`
 to detect stalls. See [Delegation](delegation.md).
 

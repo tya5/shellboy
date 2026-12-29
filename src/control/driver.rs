@@ -1251,7 +1251,7 @@ async fn next_with_clients(
             turn=super::revisit::release_tx(&tx,&thread,&run,&now(),super::revisit::RUN_COMPLETION)?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
-                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now(),&mut wakes.lock().unwrap(), &mut keys, (&mut committed, &mut execution))? {
+                && let Some(event)=super::reply::complete_tx(&tx,&thread,&run,&now())? {
                 turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);
                 events.push(tx.query_row("SELECT id,json_object('event_id',id,'kind',kind,'payload',json(payload_ref_json)) FROM event WHERE id=?1",[event],|r|Ok((r.get(0)?,r.get(1)?)))?);
             }
@@ -1264,9 +1264,12 @@ async fn next_with_clients(
                 if shutting_down.load(std::sync::atomic::Ordering::SeqCst) { return Ok((Next::Idle, choice)); }
                 let revision = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,Some(super::message_delivery::AdmittingRun { run: &run, turn: None }),&[],&now())?;
+                let at = now();
                 super::state::complete_idle_run(&tx, &run)?;
+                let reply_wakes = super::reply::terminal_tx(&tx, &run, &at, &mut keys, (&mut committed, &mut execution))?;
                 let history_mutation = super::change_clock::HistoryMutation::since(&tx, &thread, before_selection);
                 tx.commit()?;
+                wakes.lock().unwrap().extend(reply_wakes);
                 clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), std::iter::once(thread.as_str()).chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);

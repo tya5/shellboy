@@ -68,9 +68,9 @@ duty is cancelled, the recipient receives `reply_cancelled` at its next request
 boundary, including ordinary activation after its previous Run ends. Progress reports remain ordinary
 messages. `satisfied` is not necessarily success: inspect the reply snapshot's
 `state` (`replied`, `ignored`, `cancelled`, or `recipient_deleted`). A pending
-reply has no deadline; a timeout limits only that wait call. At normal Run end,
-one reminder is delivered for unanswered applied requests; if still unanswered,
-they become `ignored`. Human decision questions are distinct: they do not trigger
+reply has no deadline; a timeout limits only that wait call. Before completing, the Run that admitted an unanswered applied request gives
+it one reminder. The duty stays open while that Run continues; if it is still
+unanswered when the owner Run ends, it becomes `ignored`. Human decision questions are distinct: they do not trigger
 these outcomes. Asking back, to a person or another Thread, keeps a reply duty you
 hold open while that question is unanswered (`awaiting_own_ask`, see the
 [Agent Guide](agent-guide.md#reply-to-a-request)); tell your requester with
