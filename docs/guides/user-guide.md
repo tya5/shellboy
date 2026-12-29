@@ -2,7 +2,7 @@
 
 [Guide index](README.md) · [Configuration and installation](configuration.md) · [TUI controls](tui.md) · [日本語](user-guide.ja.md)
 
-Shellboy is a terminal application for conversations and model-directed shell work. Start one TUI to own a conversation data directory; external `shellboy` CLI commands connect to that running application. Conversations require a compatible endpoint, model ID, and credentials: Responses by default, or explicit Chat Completions per connection. You can read guides with `shellboy docs list` before configuring anything, and use the document-search CLI `shellboy rag` independently.
+Shellboy is a terminal application for conversations and model-directed shell work. The TUI connects to a separate Core process for the data directory, starting it if needed. External `shellboy` CLI commands connect to that same process. Closing the TUI leaves Core running; see [Stop Core and confirm it exited](#stop-core-and-confirm-it-exited). For model conversations, configure a compatible endpoint and model ID (Responses by default, or explicit Chat Completions per connection). Provide an API key only if the endpoint requires one. You can read guides with `shellboy docs list` before configuring anything, and use the document-search CLI `shellboy rag` independently.
 
 Before granting model-directed shell access, read the [safety model](#safety-model).
 
@@ -20,7 +20,7 @@ cursor expires. These are usage facts, not a cost estimate.
 
 - **Reuse existing assets:** [Skills, MCP servers, and team knowledge](#bring-your-skills-mcp-servers-and-team-knowledge).
 - **Start or reopen a Thread:** [First setup](configuration.md#first-setup-without-an-owner), [Windows and PowerShell setup](configuration.md#windows-shell-examples), [send your first request](#2-send-your-first-request), or [switch conversations](#3-switch-conversations).
-- **Send, ask, or delegate:** [Pending replies](#pending-replies) and [waiting for replies](delegation.md#waiting-for-replies).
+- **Send, ask, or delegate:** [Ask and reply](#ask-and-reply), [Pending replies](#pending-replies) and [waiting for replies](delegation.md#waiting-for-replies).
 - **Work with files or saved conversations:** [Attachments](attachments.md), [Windows shell notes](shell.md#windows-shell-notes), [keyword and semantic search](rag.md), and [compaction](history-and-search.md#compaction-and-spill).
 - **Recover or upgrade:** [Typed failures and next actions](recovery-and-storage.md#typed-failures-and-next-actions), [check whether work was accepted](recovery-and-storage.md#distinguish-acceptance-from-completion), and [back up before upgrading](../../README.md#upgrading).
 
