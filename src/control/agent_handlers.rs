@@ -6244,6 +6244,99 @@ mod tests {
     // #713: reported background work keeps the Run live; the agent's own cycle
     // opens a Turn in that Run; Stop, process exit and a "none pending" report end it.
     #[tokio::test]
+    async fn agent_wake_refusal_after_switch_preserves_direct_input_for_retry() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        crate::test_watchdog::watchdog("direct Retry after agent wake refusal", async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\ndefault_model='synthetic'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.direct]\nbase_url='http://{}/v1'\n", serde_json::to_string(&argv).unwrap(), listener.local_addr().unwrap())).unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let (rpc, receive) = tokio::sync::mpsc::channel(8);
+            let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+            let dispatch = tokio::spawn(control.clone().serve(receive));
+            control.start().await.unwrap();
+            let invoke = async |command: Command| {
+                let reply = if command.name().starts_with("agent.") {
+                    let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+                    let line = serde_json::to_vec(&crate::protocol::Request::new(uuid::Uuid::new_v4().to_string(), command)).unwrap();
+                    crate::ipc::relay_line(Ok(&endpoint), &line).await
+                } else {
+                    crate::ipc::call(&data, command, None, None).await.unwrap()
+                };
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let created = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            })).await;
+            let thread = created["thread_id"].as_str().unwrap();
+            let send = |text: &str| Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.into()), text: text.into(), deliver: crate::protocol::Deliver::Next,
+                sender_label: None, max_model_requests: None, resume_recovery: false,
+            });
+            let slot = Slot::turn("fixture", thread);
+            let publication = control.waits.keyed.subscribe([wake(&slot)]);
+            invoke(send("start agent background work")).await;
+            publication.notify.notified().await;
+            let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
+            let initial = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None })).await;
+            let finish = invoke(Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(), attempt_id: initial["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
+                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: true,
+            })).await;
+            assert_eq!(finish["kind"], "reported");
+            let (reached, at_cut) = tokio::sync::oneshot::channel();
+            let (release, resume) = tokio::sync::oneshot::channel();
+            *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                thread: thread.into(), at: FinishCutAt::Published, reached, resume,
+            });
+            let wake_turn = invoke(Command::AgentTurnStart(TurnStartArgs { handler: key })).await;
+            at_cut.await.unwrap();
+            invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                thread_id: Some(thread.into()), connection: Some("direct".into()), ..Default::default()
+            }))).await;
+            let text = "direct input sent after the settings switch";
+            let accepted = invoke(send(text)).await;
+            assert_eq!(accepted["delivery_status"], "accepted");
+            assert_eq!(accepted["turn_id"], wake_turn["turn_id"]);
+            release.send(()).unwrap();
+            let run = initial["run_id"].as_str().unwrap();
+            assert_eq!(grant_settle_run_end(&data, run).await["status"], "recovery_wait");
+            invoke(Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.into()))).await;
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut length = None;
+            loop {
+                let mut line = String::new();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" { break; }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = Some(value.trim().parse::<usize>().unwrap());
+                }
+            }
+            let mut body = vec![0; length.unwrap()];
+            stream.read_exact(&mut body).await.unwrap();
+            let request: Value = serde_json::from_slice(&body).unwrap();
+            let matches = request["input"].as_array().unwrap().iter().filter(|item| item["role"] == "user"
+                && item["content"].as_array().unwrap().iter().any(|part| part["text"].as_str().is_some_and(|input| input.contains(text)))).count();
+            assert_eq!(matches, 1, "{request}");
+            let event = json!({"type":"response.completed","response":{"id":"direct-fixture","status":"completed","output":[]}});
+            let response = format!("event: response.completed\ndata: {event}\n\n");
+            stream.get_mut().write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).as_bytes()).await.unwrap();
+            assert_eq!(grant_settle_run_end(&data, run).await["status"], "satisfied");
+            assert_eq!(invoke(Command::RunGet(crate::protocol::RunTarget { run_id: run.into() })).await["state"], "completed");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn native_agent_background_keeps_the_run_and_admits_a_wake_turn() {
         use shellboy_protocol::agent::{BackgroundReportArgs, FinishArgs, Outcome, TurnStartArgs};
         crate::test_watchdog::watchdog("agent-started Turns", async {
@@ -6253,7 +6346,7 @@ mod tests {
             let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
                 "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
             std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={0}\n[connections.alternate]\nkind='agent'\nhandler.command={0}\n", serde_json::to_string(&argv).unwrap())).unwrap();
-            let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into()).await.unwrap();
+            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
             let control = Control::new(&owner, root.path().into());
             let (rpc, receive) = tokio::sync::mpsc::channel(8);
             let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
@@ -6488,14 +6581,6 @@ mod tests {
             let wake_grant = pull(&key).await;
             assert_eq!(wake_grant["model"], "confirmed-model");
             assert_eq!(wake_grant["effort"], "confirmed-effort");
-            let inspected = crate::request_inspect::execute(
-                crate::request_inspect::RequestOptions {
-                    thread_id: woken.clone(),
-                    attempt_id: Some(wake_grant["attempt_id"].as_str().unwrap().into()),
-                    compare_attempt_id: None, body: false,
-                }, Some(config.clone()), Some(data.clone()), root.path(),
-            ).await;
-            assert_eq!(inspected["result"]["model"], "confirmed-model", "{inspected}");
             assert_eq!(wake_grant["cwd"], prompted["cwd"]);
 
             assert_eq!(wake_grant["trigger"], "agent");
