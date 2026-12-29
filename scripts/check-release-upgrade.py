@@ -38,6 +38,9 @@ MIGRATION_FILES = {version: ROOT / migration.path for version, migration in MIGR
 # #433 widens the open-reply indexes and replaces receipt_reply_run_pending.
 OPEN_REPLY_DUTIES = next(version for version, path in MIGRATION_FILES.items()
                          if path.stem == '0067_open_reply_duties')
+# Before landing there is no numbered entry for this migration.
+REPLY_ADMITTING_RUN = next((version for version, path in MIGRATION_FILES.items()
+                            if path.stem.partition('_')[2] == 'reply_admitting_run'), None)
 # A table-rebuild migration says so on its first line; src/storage/migrate.rs reads the same marker.
 REBUILD_MARKER = '-- rebuild: foreign keys off'
 RETIRE_SUMMARY_LEDGER_SQL = ROOT / 'src/storage/migrate/retire_summary_ledger.sql'
@@ -248,7 +251,10 @@ def check_migration(db, before, start, target):
                 continue
             name = create.split()[2]
             actual = db.execute("SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (name,)).fetchone()
-            assert actual and ' '.join(actual[0].split()) == create, f'{name} differs from 0067_open_reply_duties'
+            if name == 'receipt_reply_owner_pending' and REPLY_ADMITTING_RUN is not None and target >= REPLY_ADMITTING_RUN:
+                assert actual is None, 'receipt_reply_owner_pending remains after reply_admitting_run'
+            else:
+                assert actual and ' '.join(actual[0].split()) == create, f'{name} differs from 0067_open_reply_duties'
 
     if target >= 41:
         assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='receipt_reply_node_lookup'").fetchone()[0] == 1, 'migration 41 reply lookup index missing'
@@ -336,7 +342,17 @@ def require_empty_summary_ledger_for_sql_staging(db):
         raise AssertionError(f'schema52 Summary usage requires the native startup converter; SQL-only staging refuses before migration for {record[0]!r}')
 
 
+def require_empty_open_reply_duties_for_sql_staging(db):
+    duty = db.execute(
+        "SELECT 1 FROM receipt WHERE json_extract(result_json,'$.reply.state') "
+        "IN ('pending','awaiting_own_ask') LIMIT 1"
+    ).fetchone()
+    assert duty is None, 'reply_admitting_run duties require the native startup converter'
+
+
 def apply_migration(db, version):
+    if version == REPLY_ADMITTING_RUN:
+        require_empty_open_reply_duties_for_sql_staging(db)
     if version == 46:
         require_empty_scope_facts_for_sql_staging(db)
     if version == 49:
@@ -373,6 +389,8 @@ def prepare_schema(db, target):
         require_empty_generated_summary_role_candidates_for_sql_staging(db)
     if start < 52 <= target:
         require_empty_summary_ledger_for_sql_staging(db)
+    if REPLY_ADMITTING_RUN is not None and start < REPLY_ADMITTING_RUN <= target:
+        require_empty_open_reply_duties_for_sql_staging(db)
     before, records = ledger(db), snapshot(db)
     for version in range(start + 1, target + 1):
         apply_migration(db, version)
