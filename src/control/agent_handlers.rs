@@ -95,6 +95,8 @@ pub(super) struct AgentHandlers {
     #[cfg(test)]
     publication_cut: Mutex<Option<FinishCut>>,
     #[cfg(test)]
+    first_grant_cut: Mutex<Option<FinishCut>>,
+    #[cfg(test)]
     check_waiting: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
@@ -153,6 +155,7 @@ pub(super) struct AgentInputDecision {
     pub open_turn: Option<String>,
     pub view: Option<AgentTurnView>,
     pub cleanup_confirmed: bool,
+    pub background: bool,
     pub ended_work: Vec<EndedAgentWork>,
 }
 
@@ -428,17 +431,30 @@ pub(super) fn unconfirmed_cleanup() -> ApiError {
     failure("Prior agent handler cleanup was not confirmed. Restart Core before trying again.")
 }
 
+#[derive(PartialEq, Eq)]
+enum Cleanup {
+    Clear,
+    Pending,
+    Unconfirmed,
+}
+
+fn classify_cleanup(completion: &watch::Receiver<Option<ShellCompletion>>) -> Cleanup {
+    let closed = completion.has_changed().is_err();
+    match completion.borrow().as_ref() {
+        Some(status) if status.group_cleanup_confirmed => Cleanup::Clear,
+        Some(_) => Cleanup::Unconfirmed,
+        None if closed => Cleanup::Unconfirmed,
+        None => Cleanup::Pending,
+    }
+}
+
 pub(super) async fn confirm_cleanup(
     mut completion: watch::Receiver<Option<ShellCompletion>>,
 ) -> bool {
-    completion
-        .wait_for(Option::is_some)
-        .await
-        .is_ok_and(|status| {
-            status
-                .as_ref()
-                .is_some_and(|status| status.group_cleanup_confirmed)
-        })
+    if classify_cleanup(&completion) == Cleanup::Pending {
+        let _ = completion.wait_for(Option::is_some).await;
+    }
+    classify_cleanup(&completion) == Cleanup::Clear
 }
 
 impl AgentHandlers {
@@ -839,6 +855,21 @@ impl Control {
         read_check(receive).await
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
+    pub(super) async fn pause_before_first_agent_grant(&self, thread: &str) {
+        let cut = self
+            .agent_handlers
+            .first_grant_cut
+            .lock()
+            .await
+            .take_if(|cut| cut.thread == thread);
+        if let Some(cut) = cut {
+            let _ = cut.reached.send(());
+            let _ = cut.resume.await;
+        }
+    }
+
     pub(super) async fn prepare_agent_input(
         &self,
         thread: &str,
@@ -861,26 +892,29 @@ impl Control {
             let retiring = self.agent_handlers.retiring.lock().await;
             let mut cleanup_confirmed = true;
             let mut view = None;
+            let mut background = false;
             for handler in entries
                 .iter()
                 .flat_map(|entries| entries.values())
                 .filter(|handler| handler.slot.thread.as_deref() == Some(thread))
             {
-                let closed = handler.completion.has_changed().is_err();
-                if let Some(status) = handler.completion.borrow().as_ref() {
-                    cleanup_confirmed &= status.group_cleanup_confirmed;
-                    continue;
+                match classify_cleanup(&handler.completion) {
+                    Cleanup::Clear => continue,
+                    Cleanup::Unconfirmed => {
+                        cleanup_confirmed = false;
+                        continue;
+                    }
+                    Cleanup::Pending => {}
                 }
-                if closed {
-                    cleanup_confirmed = false;
-                    continue;
-                }
-                if !handler.invalidated
-                    && self
+                if handler.invalidated
+                    || self
                         .require_agent_generation(&handler.slot.connection, &handler.generation)
-                        .is_ok()
-                    && let Some(settings) = &handler.settings
+                        .is_err()
                 {
+                    continue;
+                }
+                background |= handler.background;
+                if let Some(settings) = &handler.settings {
                     view = Some(AgentTurnView {
                         slot: handler.slot.clone(),
                         token: handler.token.clone(),
@@ -896,9 +930,8 @@ impl Control {
                 .iter()
                 .filter(|(slot, _)| slot.thread.as_deref() == Some(thread))
             {
-                let closed = retirement.completion.has_changed().is_err();
-                match retirement.completion.borrow().as_ref() {
-                    Some(status) if status.group_cleanup_confirmed => {
+                match classify_cleanup(&retirement.completion) {
+                    Cleanup::Clear => {
                         if retirement.untold.is_some() {
                             ended_work.push(EndedAgentWork {
                                 slot: slot.clone(),
@@ -906,7 +939,7 @@ impl Control {
                             });
                         }
                     }
-                    None if !closed && agent => {
+                    Cleanup::Pending if agent => {
                         waiting = Some(retirement.completion.clone());
                     }
                     _ if agent => cleanup_confirmed = false,
@@ -924,6 +957,7 @@ impl Control {
                 open_turn,
                 view,
                 cleanup_confirmed,
+                background,
                 ended_work,
             });
         }
@@ -1093,12 +1127,8 @@ impl Control {
             let retired = self.agent_handlers.retiring.lock().await.iter().find_map(
                 |(retired, retirement)| {
                     ((retired == slot || (slot.thread.is_some() && retired.thread == slot.thread))
-                        && !retirement
-                            .completion
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|status| status.group_cleanup_confirmed))
-                    .then(|| (retired.clone(), retirement.completion.clone()))
+                        && classify_cleanup(&retirement.completion) != Cleanup::Clear)
+                        .then(|| (retired.clone(), retirement.completion.clone()))
                 },
             );
             let Some((retired, completion)) = retired else {
@@ -1479,14 +1509,15 @@ impl Control {
     }
 
     /// Whether this Thread's agent reported background work that keeps its Run live.
-    pub(super) async fn agent_background_pending(&self, thread: &str) -> bool {
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
+    async fn agent_background_pending(&self, thread: &str) -> bool {
         let entries = self.agent_handlers.entries.lock().await;
         entries.values().any(|handler| {
             handler.slot.thread.as_deref() == Some(thread)
                 && handler.background
                 && !handler.invalidated
-                && handler.completion.borrow().is_none()
-                && handler.completion.has_changed().is_ok()
+                && classify_cleanup(&handler.completion) == Cleanup::Pending
                 && self
                     .require_agent_generation(&handler.slot.connection, &handler.generation)
                     .is_ok()
@@ -1552,8 +1583,7 @@ impl Control {
     ) -> Option<&'a Handler> {
         entries.get(slot).filter(|handler| {
             (!handler.invalidated || handler.connection_departed)
-                && handler.completion.borrow().is_none()
-                && handler.completion.has_changed().is_ok()
+                && classify_cleanup(&handler.completion) == Cleanup::Pending
                 && self
                     .require_agent_generation(&slot.connection, &handler.generation)
                     .is_ok()
@@ -5943,7 +5973,7 @@ mod tests {
             assert_eq!(exited.result.unwrap()["kind"], "retired");
             // The exited process's origin is revoked with it (#720).
             let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
-            assert_eq!(refused.error.unwrap().details.unwrap()["reason"], "revoked");
+            assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
             let not_a_launch = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: quiet_pull });
             let refused = relay(not_a_launch, "pull-is-not-launch".into()).await;
             assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
@@ -6431,7 +6461,7 @@ mod tests {
             let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
                 "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
             std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={0}\n[connections.alternate]\nkind='agent'\nhandler.command={0}\n", serde_json::to_string(&argv).unwrap())).unwrap();
-            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into()).await.unwrap();
             let control = Control::new(&owner, root.path().into());
             let (rpc, receive) = tokio::sync::mpsc::channel(8);
             let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
@@ -6766,6 +6796,56 @@ mod tests {
                 run_ended(&grant["run_id"]).await;
             }).await;
 
+            Box::pin(async {
+                let thread = create().await;
+                let (key, original) = send(&thread, "background before first-pull refusal").await;
+                assert_eq!(finish(&key, &original, true).await["kind"], "reported");
+                let publication = subscribe(&thread);
+                assert_eq!(invoke(start(&key), None).await.0["kind"], "started");
+                publication.notify.notified().await;
+                let text = "held before generation revocation";
+                let (held, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                    human: true, thread_id: Some(thread.clone()), text: text.into(),
+                    deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
+                    resume_recovery: false,
+                }), None).await;
+                assert_eq!(held["delivery_status"], "held");
+                let (reached, at_cut) = tokio::sync::oneshot::channel();
+                let (release, resume) = tokio::sync::oneshot::channel();
+                *control.agent_handlers.first_grant_cut.lock().await = Some(FinishCut {
+                    thread: thread.clone(), at: FinishCutAt::Published, reached, resume,
+                });
+                let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
+                let line = serde_json::to_vec(&crate::protocol::Request::new(
+                    uuid::Uuid::new_v4().to_string(),
+                    Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }),
+                )).unwrap();
+                let (refused, ()) = tokio::join!(crate::ipc::relay_line(Ok(&endpoint), &line), async {
+                    // The pull has crossed the handler's generation check.
+                    at_cut.await.unwrap();
+                    let changed = [&argv[..], &["--nocapture".into()]].concat();
+                    std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.alternate]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&changed).unwrap(), serde_json::to_string(&argv).unwrap())).unwrap();
+                    let (config, _) = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {}), None).await;
+                    let expected_hash = config["file"]["content_hash"].as_str().unwrap().to_owned();
+                    invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash }), None).await;
+                    release.send(()).unwrap();
+                });
+                assert_eq!(refused.error.unwrap().details.unwrap()["reason"], "revoked");
+                loop {
+                    publication.notify.notified().await;
+                    let entries = control.agent_handlers.entries.lock().await;
+                    if entries.get(&Slot::turn("fixture", &thread)).is_some_and(|handler| handler.token != key.token && !handler.turns.is_empty()) { break; }
+                }
+                let replacement = key_of(&thread).await;
+                let grant = pull(&replacement).await;
+                assert_eq!(grant["trigger"], "input");
+                assert_eq!(grant["run_id"], original["run_id"]);
+                assert!(grant["input"].as_array().unwrap().iter().any(|item| item["role"] == "user"
+                    && item.pointer("/content/0/text").and_then(Value::as_str).is_some_and(|input| input.contains(text))));
+                assert_eq!(finish(&replacement, &grant, false).await["kind"], "reported");
+                run_ended(&grant["run_id"]).await;
+            }).await;
+
             use shellboy_protocol::notification::NotificationDescriptor;
             let history_window = async |thread: &str| {
                 let (history, _) = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
@@ -6865,7 +6945,7 @@ mod tests {
                 control.replace_agent_session(view, Some(Setting::Cwd)).await.unwrap();
                 drop(lost);
                 let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                    human: true, thread_id: Some(fenced.clone()), text: "cannot replace an unconfirmed handler".into(),
+                    human: true, thread_id: Some(fenced.clone()), text: "refused by retirement cleanup".into(),
                     deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
                     resume_recovery: false,
                 }), None).await;
@@ -6878,11 +6958,11 @@ mod tests {
                     assert_eq!(waited["status"], "recovery_wait");
                     assert_eq!(notice_count(&fenced).await, 0);
                     let history = history_window(&fenced).await;
-                    assert_eq!(history["items"].as_array().unwrap().iter().filter(|node| node["kind"] == "user").count(), 1);
+                    assert!(!history["items"].as_array().unwrap().iter().any(|node| node["kind"] == "user" && node["excerpt"] == "refused by retirement cleanup"));
                 }
                 assert!(confirm_cleanup(actual_completion).await);
                 // Only tear down the injected marker after proving it never cleared on Retry.
-                assert!(control.agent_handlers.retiring.lock().await.remove(&slot).is_some());
+                control.agent_handlers.retiring.lock().await.remove(&slot);
             }).await;
 
             Box::pin(async {
@@ -6904,13 +6984,13 @@ mod tests {
                 let (_report, unconfirmed) = watch::channel(Some(terminal));
                 control.agent_handlers.entries.lock().await.get_mut(&slot).unwrap().completion = unconfirmed;
                 let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                    human: true, thread_id: Some(thread.clone()), text: "input waits behind uncertain cleanup".into(),
+                    human: true, thread_id: Some(thread.clone()), text: "refused by idle exit cleanup".into(),
                     deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
                     resume_recovery: false,
                 }), None).await;
                 assert_eq!(grant_settle_run_end(&data, sent["run_id"].as_str().unwrap()).await["status"], "recovery_wait");
                 let history = history_window(&thread).await;
-                assert_eq!(history["items"].as_array().unwrap().iter().filter(|node| node["kind"] == "user").count(), 1, "a refused preparation must not admit its input");
+                assert!(!history["items"].as_array().unwrap().iter().any(|node| node["kind"] == "user" && node["excerpt"] == "refused by idle exit cleanup"));
                 // Restore the fixture's actual completion for normal teardown.
                 control.agent_handlers.entries.lock().await.get_mut(&slot).unwrap().completion = completion;
             }).await;

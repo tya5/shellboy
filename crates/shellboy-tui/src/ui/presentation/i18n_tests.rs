@@ -345,6 +345,29 @@ fn quiet_event_title_retains_changed_values_and_failure_facts_in_both_languages(
     }
 }
 
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[test]
+fn settings_notice_line_shows_ended_work_in_both_languages() {
+    let mut event = json!({"kind":"context_changed","payload":{
+        "kind":"thread_settings","change":{"changed_field":"cwd"}
+    }});
+    let original = node("event", "event", json!({"text":event.to_string()}));
+    event["payload"]["change"]["agent_background_ended"] = true.into();
+    let ended = node("event", "event", json!({"text":event.to_string()}));
+    for language in [UiLanguage::En, UiLanguage::Ja] {
+        let fact = Text::AgentBackgroundEnded.render(language);
+        let config = Facts {
+            language,
+            ..Default::default()
+        };
+        let ui = UiState::<TestHost>::new(&config, std::path::PathBuf::new());
+        let render = |node: &UiNode| notice_row(ui.view(), node, 160, String::new()).to_string();
+        let line = render(&ended);
+        assert_ne!(line, render(&original));
+        assert_eq!(line.matches(fact).count(), 1);
+    }
+}
+
 #[allow(
     clippy::disallowed_types,
     reason = "Supplies snapshot and frame times for synchronous rendering and localization"

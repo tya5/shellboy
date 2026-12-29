@@ -853,6 +853,19 @@ impl SessionGrant {
     }
 }
 
+async fn settle_before_grant(
+    control: &Arc<Control>,
+    snapshot: &Snapshot,
+    error: ApiError,
+) -> Result<(), ApiError> {
+    recover(control, snapshot, error.clone(), None).await?;
+    if snapshot.agent_wake.is_some() {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
 pub(super) async fn drive(
     control: &Arc<Control>,
     snapshot: &Snapshot,
@@ -888,7 +901,7 @@ pub(super) async fn drive(
         Err(error) if error.code == ErrorCode::OperationConflict || cancel.is_cancelled() => {
             return Ok(());
         }
-        Err(error) => return fail_turn(control, snapshot, error).await,
+        Err(error) => return settle_before_grant(control, snapshot, error).await,
     };
     let loaded = {
         let thread = snapshot.thread.clone();
@@ -938,7 +951,7 @@ pub(super) async fn drive(
             Ok((session, history, input, settled))
         }) {
             Ok(loaded) => loaded,
-            Err(error) => return fail_turn(control, snapshot, error).await,
+            Err(error) => return settle_before_grant(control, snapshot, error).await,
         };
     let session = SessionGrant::new(session, history, &snapshot.thread, connection, &generation);
     let instructions = match super::request::agent_instructions(
@@ -947,7 +960,7 @@ pub(super) async fn drive(
         session.handoff_line.as_deref(),
     ) {
         Ok(text) => text,
-        Err(error) => return fail_turn(control, snapshot, error).await,
+        Err(error) => return settle_before_grant(control, snapshot, error).await,
     };
     if !status_parts.is_empty() {
         input.push(json!({"role":"developer","content":status_parts}));
@@ -990,11 +1003,7 @@ pub(super) async fn drive(
         .await
     {
         Ok(published) => published,
-        Err(error) if snapshot.agent_wake.is_some() => {
-            recover(control, snapshot, error, None).await?;
-            return Ok(());
-        }
-        Err(error) => return fail_turn(control, snapshot, error).await,
+        Err(error) => return settle_before_grant(control, snapshot, error).await,
     };
     let (mut completion, mut stderr) = (published.completion, published.stderr);
     let trigger = if snapshot.agent_wake.is_some() {
@@ -1023,7 +1032,10 @@ pub(super) async fn drive(
             let (request, reply) = tokio::select! { biased;
                 _ = async { let _ = completion.wait_for(Option::is_some).await; } => {
                     if interrupted || cancel.is_cancelled() {
-                        break Box::pin(async move { if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) } else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await } });
+                        let admitted = steps.is_some();
+                        break Box::pin(async move { if crate::control::agent_handlers::confirm_cleanup(completion).await { Ok(()) }
+                            else if !admitted { settle_before_grant(control, snapshot, invalid("Agent cleanup not confirmed")).await }
+                            else { fail_turn(control, snapshot, invalid("Agent cleanup not confirmed")).await } });
                     }
                     let status = completion.borrow().clone();
                     let tail = super::super::handler_stderr::finished(&mut stderr).await.filter(|tail| !tail.text.is_empty());
@@ -1056,15 +1068,17 @@ pub(super) async fn drive(
                     } else if steps.is_some() {
                         Ok(grant.clone())
                     } else {
+                        #[cfg(test)]
+                        control.pause_before_first_agent_grant(&snapshot.thread).await;
                         let _config = control.config_write.lock().await;
                         if let Err(error) = control.require_agent_generation(connection, &generation) {
                             let _ = reply.send(Err(error.clone()));
-                            return fail_turn(control, snapshot, error).await;
+                            return settle_before_grant(control, snapshot, error).await;
                         }
                         let bytes = match grant_frame_bytes(&pull, &grant) {
                             Ok(bytes) => bytes,
                             Err(error) => {
-                                let result = fail_turn(control, snapshot, error.clone()).await;
+                                let result = settle_before_grant(control, snapshot, error.clone()).await;
                                 let _ = reply.send(Err(error));
                                 return result;
                             }

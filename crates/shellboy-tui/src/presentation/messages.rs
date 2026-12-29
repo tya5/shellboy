@@ -1234,7 +1234,7 @@ pub(super) fn event_messages(
                 Message::Change { .. }
                     | Message::SavedState { .. }
                     | Message::Exit { .. }
-                    | Message::Text(Text::OutputIncomplete)
+                    | Message::Text(Text::OutputIncomplete | Text::AgentBackgroundEnded)
             )
         })
         .cloned()
@@ -1474,27 +1474,6 @@ mod tests {
         for text in ["request-one", "request-two", "fixture", "external_cli"] {
             assert!(rendered.contains(text), "{rendered}");
         }
-    }
-
-    #[test]
-    fn ended_agent_work_is_localized_in_the_settings_notice() {
-        let mut event = serde_json::json!({"kind":"context_changed","payload":{
-            "kind":"thread_settings","change":{"changed_field":"cwd"}
-        }});
-        let (_, unchanged) = event_messages(&event, "event", false, &[]);
-        assert!(!unchanged.contains(&Message::Text(Text::AgentBackgroundEnded)));
-        event["payload"]["change"]["agent_background_ended"] = true.into();
-        let (_, body) = event_messages(&event, "event", false, &[]);
-        let message = body
-            .iter()
-            .find(|message| **message == Message::Text(Text::AgentBackgroundEnded))
-            .unwrap();
-        assert!(
-            message
-                .render(UiLanguage::En)
-                .contains("background work ended")
-        );
-        assert!(message.render(UiLanguage::Ja).contains("作業を終了"));
     }
 
     #[test]
