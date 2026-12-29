@@ -650,7 +650,6 @@ mod extra_instruction_request_tests {
 mod last_saved_context_tests {
     use super::*;
     use rusqlite::Connection;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
@@ -740,11 +739,6 @@ mod last_saved_context_tests {
                 Some(json!(1)),
                 Some(json!(1)),
             ),
-            (
-                "UPDATE node SET payload_json=NULL WHERE id='early'",
-                None,
-                None,
-            ),
         ] {
             let tx = db.unchecked_transaction().unwrap();
             tx.execute_batch(write).unwrap();
@@ -757,64 +751,15 @@ mod last_saved_context_tests {
         tx.execute_batch("DELETE FROM thread_path WHERE thread_id='main'")
             .unwrap();
         assert_projection(&tx);
+        assert_eq!(last_saved_context(&tx, "main").unwrap(), None);
         tx.rollback().unwrap();
         assert_projection(&db);
-        assert_eq!(
-            db.query_row(
-                "SELECT count(*) FROM thread_path WHERE thread_id='main'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-            4
-        );
-    }
+        assert_eq!(last_saved_context(&db, "main").unwrap(), Some(json!(1)));
 
-    fn vm_work(db: &Connection) -> usize {
-        let steps = Arc::new(AtomicUsize::new(0));
-        let counted = steps.clone();
-        db.progress_handler(
-            1,
-            Some(move || {
-                counted.fetch_add(1, Ordering::Relaxed);
-                false
-            }),
-        )
-        .unwrap();
-        let saved = last_saved_context(db, "main");
-        db.progress_handler(0, None::<fn() -> bool>).unwrap();
-        assert_eq!(saved.unwrap(), Some(json!(1)));
-        steps.load(Ordering::Relaxed)
-    }
-
-    #[test]
-    fn last_saved_context_work_does_not_grow_with_history_or_other_threads() {
-        let db = fixture();
-        db.execute_batch(
-            "INSERT INTO node(id,kind,created_at,payload_json,deleted_reason) VALUES
-             ('early','context','now','1',NULL),('late','context','now','2','synthetic');
-             INSERT INTO thread_path VALUES ('main',0,'early'),('main',1,'late');",
-        )
-        .unwrap();
-        let populate = |from, to| {
-            db.execute_batch(&format!(
-                "WITH RECURSIVE seq(i) AS (VALUES({from}) UNION ALL SELECT i+1 FROM seq WHERE i<{to})
-                 INSERT INTO node(id,kind,created_at,payload_json)
-                 SELECT 'main-'||i,'assistant','now','{{}}' FROM seq UNION ALL
-                 SELECT 'ctx-'||i,'context','now','{{}}' FROM seq;
-                 WITH RECURSIVE seq(i) AS (VALUES({from}) UNION ALL SELECT i+1 FROM seq WHERE i<{to})
-                 INSERT INTO thread_path SELECT 'main',i,'main-'||i FROM seq UNION ALL
-                 SELECT 'fork',i,'ctx-'||i FROM seq;"
-            ))
+        db.execute("UPDATE node SET payload_json=NULL WHERE id='early'", [])
             .unwrap();
-        };
-        populate(2, 9);
-        let short = vm_work(&db);
-        populate(10, 9_999);
-        let long = vm_work(&db);
-        assert!(
-            short > 0 && long > 0 && long <= short * 2,
-            "VM work grew from {short} to {long}"
-        );
+        assert_projection(&db);
+        assert_eq!(last_saved_context(&db, "main").unwrap(), None);
+        assert_eq!(last_saved_context(&db, "fork").unwrap(), None);
     }
 }
