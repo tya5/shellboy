@@ -3,7 +3,7 @@ use crate::protocol::{
     MAX_NOTIFICATION_SNAPSHOT_BYTES, MAX_OPAQUE_TOKEN_BYTES, MAX_TURN_STARTED_SNAPSHOT_BYTES,
 };
 use serde::Serialize;
-#[derive(Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Setting {
     Cwd,
