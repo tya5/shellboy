@@ -881,7 +881,7 @@ impl RecoveryNotices {
                         tx,
                         &asker,
                         json!({"kind":"shellboy"}),
-                        &at,
+                        at,
                         None,
                         None,
                         Some(&id),
