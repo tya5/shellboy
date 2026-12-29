@@ -5862,11 +5862,12 @@ mod tests {
 
             // #726: each typed reason reaches the attempt end, Turn recovery and
             // `thread get` as that same typed value, each with its own message.
-            use shellboy_protocol::agent::{AgentFailureReason, AgentStopReason};
+            use shellboy_protocol::agent::{AgentFailureReason, AgentStartCause, AgentStartStep, AgentStopReason};
             let mut messages = std::collections::BTreeSet::new();
             // #737: a reset ahead of Core's clock arms the saved fact; none arms nothing.
             let reset = chrono::Utc::now().timestamp() + 3600;
             for (typed, wire) in [
+                (AgentFailureReason::StartFailed { step: AgentStartStep::LoadSession, cause: AgentStartCause::AgentError { code: -32000 } }, json!({"start_failed":{"step":"load_session","cause":{"agent_error":{"code":-32000}}}})),
                 (AgentFailureReason::InputUnsupported, json!("input_unsupported")),
                 (AgentFailureReason::AgentStopped { stop_reason: AgentStopReason::MaxTokens }, json!({"agent_stopped":{"stop_reason":"max_tokens"}})),
                 (AgentFailureReason::AgentStopped { stop_reason: AgentStopReason::MaxTurnRequests }, json!({"agent_stopped":{"stop_reason":"max_turn_requests"}})),
@@ -5905,6 +5906,9 @@ mod tests {
                         assert!(reason["hint"].as_str().is_some_and(|hint| hint.contains("retries once")));
                     }
                     None => assert!(reason["details"].get("usage_limit").is_none()),
+                }
+                if wire.get("start_failed").is_some() {
+                    assert_eq!(reason["message"], "Could not load the saved agent session: the agent returned error code -32000. No new session was started. The message was not given to the agent, so it is safe to retry.");
                 }
                 let (thread_read, _) = invoke(Command::ThreadGet(crate::protocol::ThreadGetArgs {
                     include_execution: false, thread_id: Some(thread.clone()), display: false,

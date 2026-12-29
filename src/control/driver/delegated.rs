@@ -2,8 +2,9 @@
 use super::*;
 use crate::model::http::AgentGeneration;
 use shellboy_protocol::agent::{
-    AgentFailureReason, AgentStopReason, AttemptUsage, ContextOccupancy, Outcome, PolicyDecision,
-    ReportedSelection, SessionUpdate, Update,
+    AgentFailureReason, AgentStartCause, AgentStartExit, AgentStartStep, AgentStopReason,
+    AttemptUsage, ContextOccupancy, Outcome, PolicyDecision, ReportedSelection, SessionUpdate,
+    Update,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -163,6 +164,43 @@ fn selection_refused_message(
     message
 }
 
+fn start_failure_message(step: AgentStartStep, cause: AgentStartCause) -> String {
+    let action = match step {
+        AgentStartStep::Program => "start the agent program",
+        AgentStartStep::Handshake => "complete the agent handshake",
+        AgentStartStep::NewSession => "open a new agent session",
+        AgentStartStep::LoadSession => "load the saved agent session",
+        AgentStartStep::Option => "set an agent option",
+        AgentStartStep::Prompt => "send the prompt to the agent",
+    };
+    let why = match cause {
+        AgentStartCause::OsError { code: Some(code) } => format!("OS error {code}"),
+        AgentStartCause::OsError { code: None } => "an OS error".into(),
+        AgentStartCause::Exited(AgentStartExit::Code { code }) => {
+            format!("the agent exited with code {code}")
+        }
+        AgentStartCause::Exited(AgentStartExit::Signal { signal }) => {
+            format!("the agent ended on signal {signal}")
+        }
+        AgentStartCause::Exited(AgentStartExit::Unknown {}) => "the agent exited".into(),
+        AgentStartCause::Closed => "the connection to the agent closed".into(),
+        AgentStartCause::AgentError { code } => format!("the agent returned error code {code}"),
+        AgentStartCause::InvalidReply => "the agent sent an invalid reply".into(),
+        AgentStartCause::UnsupportedVersion => {
+            "the agent uses an unsupported protocol version".into()
+        }
+        AgentStartCause::InvalidSetup => "the agent command or working directory is invalid".into(),
+    };
+    let session = if step == AgentStartStep::LoadSession {
+        " No new session was started."
+    } else {
+        ""
+    };
+    format!(
+        "Could not {action}: {why}.{session} The message was not given to the agent, so it is safe to retry."
+    )
+}
+
 pub(super) fn reported_failure(
     reason: Option<AgentFailureReason>,
     now: chrono::DateTime<chrono::Utc>,
@@ -184,6 +222,7 @@ pub(super) fn reported_failure(
         Some(AgentFailureReason::SessionResumeFailed) => {
             "The agent could not load the saved session. No new session was started.".into()
         }
+        Some(AgentFailureReason::StartFailed { step, cause }) => start_failure_message(*step, *cause),
         Some(AgentFailureReason::AgentExited) => {
             "The agent exited before finishing the Turn.".into()
         }

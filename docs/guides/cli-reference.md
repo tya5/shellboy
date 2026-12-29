@@ -222,13 +222,17 @@ only when it is one of `not_signed_in`,
 `{"selection_refused":{"field":F,"accepted":[…]}}` (F is `model` or `effort`;
 `accepted` is what the agent's live session offered for it, as `{"value":V}`
 with an optional `"name"`, at most 128 distinct entries; omit it when the
-session gave no list), `session_resume_failed`, `agent_exited`, `refused`, `input_unsupported`,
+session gave no list), `agent_exited`, `refused`, `input_unsupported`,
 `{"agent_stopped":{"stop_reason":R}}` with R `max_tokens`, `max_turn_requests`
 or `refusal`, `{"agent_error":{"code":N}}` with the integer JSON-RPC code of
 the agent's prompt reply, or `{"usage_limit":{"resets_at":N}}` (`resets_at`, Unix
 seconds UTC, only when the agent's error data gives it) when the agent's plan or
 quota limit ended the prompt. Omit it for an unclassified failure. Core rejects
-unknown reasons and supplies the display message itself.
+unknown reasons and supplies the display message itself. When startup fails before
+this Turn's prompt reaches the agent, send
+`{"start_failed":{"step":S,"cause":C}}` with only the safe structured facts in
+[the startup failure contract](../design/protocol-versions/next-800.md).
+Do not send `session_resume_failed` for new failures; it remains readable in saved reasons.
 Check `ok` on every response; if a line cannot be decoded far enough to
 identify its operation, the error has an empty `operation_id`. Close stdin
 to end the relay. Do not log tokens or raw handler frames.
