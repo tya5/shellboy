@@ -104,7 +104,7 @@ async fn update<T>(
     )
     .await
 }
-async fn settled(control: &Control, thread: &str) {
+pub(super) async fn settled(control: &Control, thread: &str) {
     let mut events = control.subscribe();
     crate::test_watchdog::watchdog("committed Thread settlement", async {
         loop {
