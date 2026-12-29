@@ -231,7 +231,7 @@ quota limit ended the prompt. Omit it for an unclassified failure. Core rejects
 unknown reasons and supplies the display message itself. When startup fails before
 this Turn's prompt reaches the agent, send
 `{"start_failed":{"step":S,"cause":C}}` with only the safe structured facts in
-[the startup failure contract](../design/protocol-versions/next-800.md).
+[the startup failure contract](../design/protocol-versions/143.md).
 Do not send `session_resume_failed` for new failures; it remains readable in saved reasons.
 Check `ok` on every response; if a line cannot be decoded far enough to
 identify its operation, the error has an empty `operation_id`. Close stdin
