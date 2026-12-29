@@ -458,7 +458,8 @@ pub(crate) fn admit_run_stop_tx(
     let retired = tx.execute("DELETE FROM turn_foreground_hold WHERE turn_id IN (SELECT id FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait'))", [run])?;
     super::attachment_delivery::hold_run_with_outputs(tx, run, outputs)?;
     if let Some(at) = hold_at {
-        tx.execute("UPDATE receipt SET state='held',hold_reason='stopping',updated_at=?2 WHERE run_id=?1 AND state='accepted'",params![run,at])?;
+        let (state, reason) = super::reply::returned_deleted_ask!("'held'", "'stopping'");
+        tx.execute(&format!("UPDATE receipt SET state={state},hold_reason={reason},updated_at=?2 WHERE run_id=?1 AND state='accepted'"),params![run,at])?;
     }
     Ok(retired != 0)
 }
@@ -547,7 +548,8 @@ fn stop_drained_runs_inner(
         if changed_state {
             changed.push(thread.clone());
         }
-        if tx.execute("UPDATE receipt SET state='held',hold_reason='stopped',updated_at=?2 WHERE run_id=?1 AND state='accepted'",params![run,now()])? != 0 {
+        let (state, reason) = super::reply::returned_deleted_ask!("'held'", "'stopped'");
+        if tx.execute(&format!("UPDATE receipt SET state={state},hold_reason={reason},updated_at=?2 WHERE run_id=?1 AND state='accepted'"),params![run,now()])? != 0 {
             keys.push(Key::CallerInput(thread.clone()));
         }
     }
@@ -629,7 +631,9 @@ pub(crate) fn interrupt_previous_work(
     interrupt_previous_attempts(tx, now)?;
     tx.execute("UPDATE attachment_delivery INDEXED BY attachment_delivery_recovery SET status='held' WHERE status='accepted' AND (target_run_id IS NOT NULL OR json_extract(origin_json,'$.kind')='shell')",[])?;
     // A kept Run's receipts stay accepted for its retry; unassigned ones are held.
-    tx.execute("UPDATE receipt INDEXED BY receipt_recovery_pending SET state='held',hold_reason='previous_instance_interrupted',updated_at=?1 WHERE state IN ('accepted','held') AND state='accepted' AND (run_id IS NULL OR run_id NOT IN (SELECT value FROM json_each(?2)))",params![now,preserved])?;
+    let (state, reason) =
+        super::reply::returned_deleted_ask!("'held'", "'previous_instance_interrupted'");
+    tx.execute(&format!("UPDATE receipt INDEXED BY receipt_recovery_pending SET state={state},hold_reason={reason},updated_at=?1 WHERE state IN ('accepted','held') AND state='accepted' AND (run_id IS NULL OR run_id NOT IN (SELECT value FROM json_each(?2)))"),params![now,preserved])?;
     super::revisit::hand_off_tx(tx, None, "previous_instance_interrupted", None, now)?;
     timings.add(RecoveryStage::Settlement, settlement_started.elapsed());
     timings.measure(RecoveryStage::DeliveryRepair, || {

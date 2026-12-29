@@ -1269,6 +1269,38 @@ pub(crate) fn deleted_recipient_receipt_tx(
     Ok(wake)
 }
 
+/// Handback never settles a reply duty; it only reads a saved cancellation.
+macro_rules! returned_deleted_ask {
+    ($state:literal, $reason:literal) => {
+        (
+            concat!("CASE WHEN ", $crate::control::reply::returned_deleted_ask!(@condition), " THEN 'cancelled' ELSE ", $state, " END"),
+            concat!("CASE WHEN ", $crate::control::reply::returned_deleted_ask!(@condition), " THEN 'sender_deleted' ELSE ", $reason, " END"),
+        )
+    };
+    (@condition) => { "(path_admission='unadmitted' AND json_extract(result_json,'$.reply.cancel_reason')='sender_deleted')" };
+}
+pub(super) use returned_deleted_ask;
+
+/// Settle deleted askers before selecting this receiver's input, not just when
+/// the background receipt cursor reaches it. The seek visits only open duties.
+pub(super) fn deleted_senders_before_admission_tx(
+    db: &Connection,
+    thread: &str,
+    at: &str,
+    keys: &mut Vec<Key>,
+    committed: &mut Vec<String>,
+    named: &mut super::named_requests::Batch,
+) -> rusqlite::Result<()> {
+    let ids = db.prepare(concat!(
+        "SELECT r.id FROM receipt r INDEXED BY receipt_reply_pending JOIN thread s ON s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL WHERE r.target_thread_id=?1 AND r.path_admission='unadmitted' AND json_extract(r.sender_json,'$.kind')='model' AND ",
+        open_reply!("r.")
+    ))?.query_map([thread], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for receipt in ids {
+        deleted_sender_receipt_tx(db, &receipt, at, keys, committed, named)?;
+    }
+    Ok(())
+}
+
 /// Called once per row in the finite, at-most-128-row history-GC receipt batch.
 pub(crate) fn deleted_sender_receipt_tx(
     db: &Connection,
@@ -1278,21 +1310,52 @@ pub(crate) fn deleted_sender_receipt_tx(
     committed: &mut Vec<String>,
     named_requests: &mut super::named_requests::Batch,
 ) -> rusqlite::Result<()> {
-    let row: Option<(String,String,String,String,Option<String>)> = db.query_row(
-        concat!("SELECT r.message_node_id,r.target_thread_id,r.sender_json,r.path_admission,CASE WHEN json_extract(r.result_json,'$.to_human')=1 AND json_type(r.result_json,'$.ask_name')='text' THEN json_extract(r.result_json,'$.ask_name') END FROM receipt r WHERE r.id=?1 AND ", open_reply!("r."), " AND json_extract(r.sender_json,'$.kind')='model' AND EXISTS(SELECT 1 FROM thread s WHERE s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL) AND EXISTS(SELECT 1 FROM thread t WHERE t.id=r.target_thread_id AND t.deleted_at IS NULL)"),
-        [receipt], |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
+    struct DeletedSender {
+        message: String,
+        target: String,
+        sender: String,
+        admission: String,
+        named_recipient: Option<String>,
+        operation: String,
+        handed_off: bool,
+    }
+    let row = db.query_row(
+        concat!("SELECT r.message_node_id,r.target_thread_id,s.id,r.path_admission,CASE WHEN json_extract(r.result_json,'$.to_human')=1 AND json_type(r.result_json,'$.ask_name')='text' THEN json_extract(r.result_json,'$.ask_name') END,r.client_operation_id,r.state='accepted' AND json_extract(r.result_json,'$.delivery_context.reason') IS 'mid_turn_input' FROM receipt r JOIN thread s ON s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL WHERE r.id=?1 AND ", open_reply!("r."), " AND json_extract(r.sender_json,'$.kind')='model' AND EXISTS(SELECT 1 FROM thread t WHERE t.id=r.target_thread_id AND t.deleted_at IS NULL)"),
+        [receipt], |r|Ok(DeletedSender {message:r.get(0)?,target:r.get(1)?,sender:r.get(2)?,admission:r.get(3)?,named_recipient:r.get(4)?,operation:r.get(5)?,handed_off:r.get(6)?}),
     ).optional()?;
-    let Some((message, target, sender, admission, named_recipient)) = row else {
+    let Some(row) = row else {
         return Ok(());
     };
-    let actor = json!({"kind":"thread_deletion","thread_id":crate::protocol::sender::from_saved(Some(&sender)).thread_id});
-    if db.execute(concat!("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE id=?1 AND ", open_reply!("")),params![receipt,json!({"state":"cancelled","at":at,"cancelled_by":actor,"cancel_reason":"sender_deleted"}).to_string(),at])? == 1 {
-        named_requests.record(super::named_requests::Effect::from_identity(&message, true, named_recipient.as_deref(), shellboy_protocol::event_reply::NamedRequestDisposition::Cancelled));
-        keys.push(Key::Reply(message.clone()));
-        if admission == "admitted" { cancelled_notice_tx(db,&target,&message,at)?; }
-        db.execute("UPDATE thread SET revision=revision+1 WHERE id=?1", [&target])?;
-        committed.push(target);
+    let actor = json!({"kind":"thread_deletion","thread_id":row.sender});
+    let mut cancelled =
+        json!({"state":"cancelled","at":at,"cancelled_by":actor,"cancel_reason":"sender_deleted"});
+    if row.admission == "unadmitted" && row.handed_off {
+        cancelled["cancelled_before_admission"] = json!(true);
     }
+    db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply',json(?2)),updated_at=?3 WHERE id=?1",params![receipt,cancelled.to_string(),at])?;
+    named_requests.record(super::named_requests::Effect::from_identity(
+        &row.message,
+        true,
+        row.named_recipient.as_deref(),
+        shellboy_protocol::event_reply::NamedRequestDisposition::Cancelled,
+    ));
+    if row.admission == "admitted" {
+        cancelled_notice_tx(db, &row.target, &row.message, at)?;
+    }
+    keys.push(Key::Reply(row.message));
+    let withdrawn = row.admission == "unadmitted" && !row.handed_off && db.execute(
+        "UPDATE receipt SET state='cancelled',hold_reason='sender_deleted',updated_at=?2 WHERE id=?1 AND (state IN ('held','accepted') OR (state='applied' AND json_extract(result_json,'$.to_human')=1))",
+        params![receipt,at],
+    )? == 1;
+    if withdrawn {
+        super::submission_retention::collect_operation(db, &row.operation)?;
+        keys.push(Key::CallerInput(row.target.clone()));
+    }
+    db.execute(
+        "UPDATE thread SET revision=revision+1 WHERE id=?1",
+        [&row.target],
+    )?;
+    committed.push(row.target);
     Ok(())
 }
 

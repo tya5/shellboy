@@ -757,7 +757,7 @@ decided here without an explicit user answer (see [Decisions](#decisions)).
 | G14 | Human reply in TUI | Decided | CLI works at once; TUI reply mode in this issue, last step (Q7) |
 | G15 | Receipt GC and capacity pressure | Design | message receipts are not collected (fact 1); reply node rooted by receipt or Turn; operation-outcome expiry handled by G2; reply bodies count toward logical history like any message |
 | G16 | Recipient Thread deleted | Decided | at most 16 `recipient_deleted` transitions in the deletion transaction; legacy excess by durable 128-candidate history-GC batches before receipt collection; waits released and model sender notified after each commit (D5, #262 accepted delayed-delivery contract) |
-| G17 | Sender Thread deleted | Decided | pending messages it sent become `cancelled` (`cancel_reason: sender_deleted`) in the deletion transaction and admitted recipients are notified (Q4) |
+| G17 | Sender Thread deleted | Decided | pending duties it sent become `cancelled` (`cancel_reason: sender_deleted`) before the receiver admits the input or during history GC; admitted recipients are notified (Q4) |
 | G18 | Two replies racing | Design | single DB lane; first commit wins; the second gets `invalid_state` `reply_state=replied` |
 | G19 | Reply vs cancel vs Run-end races | Design | same serialisation; whichever commits first decides the outcome |
 | G20 | Reply to a cancelled / ignored / deleted message | Decided | rejected with `details.reply_state`; the model can send an ordinary message instead (Q3) |
@@ -984,7 +984,7 @@ the memo gave no single recommendation, the choice made here is marked
 | Q1 | What "thread request" means | The send-and-wait delegation recipe. The `thread request` debug command stays unchanged |
 | Q2 | Stopped or stuck recipient | When the recipient Run completes, stops, or fails, unanswered applied duties become `ignored` and the sender is notified. `recovery_wait` is not terminal: the duty stays pending and the recipient may reply after resuming; the sender may cancel while it is pending |
 | Q3 | Late reply after `ignored` / `cancelled` | Rejected with `details.reply_state`; the model can send an ordinary message instead |
-| Q4 | Sender's Thread deleted | Its pending messages become `cancelled` (`cancel_reason: sender_deleted`) and recipients that already received them are notified |
+| Q4 | Sender's Thread deleted | Its pending duties become `cancelled` (`cancel_reason: sender_deleted`) before input admission or during history GC. Withdraw unadmitted input unless already handed off; such a handoff may join without a reply instruction or be withdrawn if returned. Notify recipients that already admitted the request. |
 | Q5 | Who may reply | Only the receiving Thread's model, or a human. A parent cannot reply for its child |
 | Q6 | `ignored` when the asking model is idle | Start a Run in the asking Thread unless it is stopping |
 | Q7 | TUI reply mode | Included in this issue (`/replies`, composer reply mode). **Judgement:** the memo asked "now or later" without a recommendation; the mode is in scope but lands last (step 6), after the CLI path that humans can already use |

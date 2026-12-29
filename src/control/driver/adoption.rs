@@ -515,6 +515,8 @@ pub(super) async fn admit_mid_turn_input(
                 return Err(invalid("Mid-turn input lost its accepted receipt before path admission").into());
             }
             let at = now();
+            let mut effects = crate::control::db::MutationResult::default();
+            crate::control::db::withdraw_deleted_senders(&tx, &current.thread, &at, &mut effects)?;
             let revision =
                 history::selection_revision(&tx, &current.thread, history::ThreadScope::Live)?
                     as u64;
@@ -549,9 +551,15 @@ pub(super) async fn admit_mid_turn_input(
                 |display| single.as_ref()?.image(db, &current.thread, &node, display),
                 None,
             );
-            wakes.publish([crate::control::wait::wakes::Key::CallerInput(
-                current.thread.clone(),
-            )]);
+            clock.record_lifecycle_commit(
+                db,
+                effects.changed_threads.iter().map(String::as_str),
+                [],
+                Some(&effects.named_requests),
+            );
+            wakes.publish(effects.wait_keys.into_iter().chain([
+                crate::control::wait::wakes::Key::CallerInput(current.thread.clone()),
+            ]));
             Ok(Some(true))
         })
         .await

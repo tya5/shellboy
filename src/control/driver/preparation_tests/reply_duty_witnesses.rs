@@ -1,0 +1,428 @@
+use super::*;
+use crate::protocol::{
+    Deliver, MessageAskArgs, MessageReplyArgs, MessageTarget, Origin, RunRetryArgs, RunStopTarget,
+    ThreadDeleteArgs,
+};
+use futures_util::FutureExt;
+
+async fn command(
+    control: &Control,
+    command: Command,
+    origin: Option<Origin>,
+) -> Result<Value, ApiError> {
+    control
+        .store
+        .execute(
+            Request::new(
+                format!("{}:{}", control.store.operation_epoch.current(), id()),
+                command,
+            ),
+            origin,
+        )
+        .await
+        .map(|r| r.result)
+}
+
+async fn create(control: &Control) -> String {
+    command(
+        control,
+        Command::ThreadCreate(ThreadCreateArgs {
+            agents: None,
+            connection: None,
+            cwd: None,
+            model: None,
+            effort: None,
+            parent_thread_id: None,
+        }),
+        None,
+    )
+    .await
+    .unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+
+async fn send(control: &Control, thread: &str) -> MessageAccepted {
+    serde_json::from_value(
+        command(
+            control,
+            Command::MessageSend(MessageSendArgs {
+                thread_id: Some(thread.into()),
+                text: "continue the work".into(),
+                human: true,
+                deliver: Deliver::Next,
+                max_model_requests: None,
+                resume_recovery: false,
+                sender_label: None,
+            }),
+            None,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+fn origin(owner: &DataOwner, snapshot: &Snapshot) -> Origin {
+    // Store receives the authenticated origin from the command boundary.
+    Origin {
+        instance_id: owner.instance_id.clone(),
+        thread_id: snapshot.thread.clone(),
+        run_id: snapshot.run.clone(),
+        turn_id: snapshot.turn.clone(),
+        execution_id: id(),
+        token: id(),
+    }
+}
+
+async fn ask(control: &Control, from: Origin, to: &str) -> MessageAccepted {
+    serde_json::from_value(
+        command(
+            control,
+            Command::MessageAsk(MessageAskArgs {
+                thread_id: Some(to.into()),
+                text: "check checkout shipping".into(),
+                human: false,
+                deliver: Deliver::Next,
+                to: None,
+                answer_schema: None,
+                sender_label: None,
+            }),
+            Some(from),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+async fn details(control: &Control, message: &str) -> Value {
+    command(
+        control,
+        Command::MessageGet(MessageTarget {
+            message_id: message.into(),
+            source_thread_id: None,
+        }),
+        None,
+    )
+    .await
+    .unwrap()
+}
+
+async fn answer(control: &Control, from: Origin, message: &str) -> Result<Value, ApiError> {
+    command(
+        control,
+        Command::MessageReply(MessageReplyArgs::Text {
+            message_id: message.into(),
+            text: "shipping is per order".into(),
+            sender_label: None,
+        }),
+        Some(from),
+    )
+    .await
+}
+
+async fn agent_fixture() -> (tempfile::TempDir, DataOwner, Arc<Control>) {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config.toml");
+    // Drive the production handler-to-store boundaries directly, without a process.
+    std::fs::write(&config, "default_connection='agent'\n[connections.agent]\nkind='agent'\nhandler.command=['unused-handler']\n").unwrap();
+    let owner = DataOwner::start(
+        Some(config),
+        Some(root.path().join("data")),
+        root.path().into(),
+    )
+    .await
+    .unwrap();
+    let control = Control::new(&owner, root.path().into());
+    (root, owner, control)
+}
+
+async fn start(control: &Arc<Control>, snapshot: &Snapshot) -> String {
+    let prepared = Arc::new(
+        control
+            .attachments
+            .prepare_at_revision(
+                &snapshot.thread,
+                CancellationToken::new(),
+                false,
+                snapshot.selection,
+            )
+            .await
+            .unwrap(),
+    );
+    let attempt = id();
+    assert!(
+        admit_attempt(control, snapshot, &attempt, prepared, 0, 0)
+            .await
+            .unwrap()
+    );
+    attempt
+}
+
+async fn step(control: &Control, snapshot: &Snapshot, attempt: &str) {
+    assert!(adoption::settle_delegated_step(control, snapshot, attempt, adoption::DelegatedStep {
+        items: vec![json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"Checking shipping"}]})],
+        results: Vec::new(), approvals: Default::default(), positioned: false, attachments: None,
+    }).await.unwrap().is_some());
+}
+
+async fn finish(control: &Control, snapshot: &Snapshot, attempt: &str) {
+    assert!(
+        adoption::finish_delegated_steps(
+            control,
+            snapshot,
+            attempt,
+            adoption::DelegatedFinish {
+                operation: id(),
+                reported_selection: None
+            },
+            json!({"output": []}),
+            None,
+            None
+        )
+        .await
+        .unwrap()
+    );
+}
+
+async fn complete_history_gc(control: &Control, job: &str) -> bool {
+    for _ in 0..64 {
+        if control.gc.history_step(job).await.unwrap().complete {
+            return true;
+        }
+    }
+    false
+}
+
+#[tokio::test]
+async fn cancelled_ask_is_not_delivered_as_reply_expected_after_retry() {
+    for collect_before_retry in [true, false] {
+        let (_root, owner, control) = agent_fixture().await;
+        let sender = send(&control, &create(&control).await).await;
+        let sender_turn = ready(&control, &sender).await;
+        let sender_attempt = start(&control, &sender_turn).await;
+        let recipient = send(&control, &create(&control).await).await;
+        let recipient_turn = ready(&control, &recipient).await;
+        enter_synthetic_recovery_wait(&control, &recipient, &recipient_turn).await;
+        let held = ask(&control, origin(&owner, &sender_turn), &recipient.thread_id).await;
+        let message = &held.message_id;
+        assert_eq!(
+            details(&control, message).await["context"]["hold_reason"],
+            "recovery_wait"
+        );
+        step(&control, &sender_turn, &sender_attempt).await;
+        finish(&control, &sender_turn, &sender_attempt).await;
+        assert!(matches!(
+            next(&control, &sender_turn.thread, &sender_turn.run)
+                .await
+                .unwrap(),
+            Next::Done
+        ));
+        command(
+            &control,
+            Command::ThreadDelete(ThreadDeleteArgs {
+                thread_id: sender.thread_id,
+                descendants: false,
+                preview_marker: None,
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        if collect_before_retry {
+            let job = control.gc.start_history().await.unwrap().unwrap();
+            assert!(complete_history_gc(&control, &job).await);
+            assert_eq!(
+                details(&control, message).await["reply"]["cancel_reason"],
+                "sender_deleted"
+            );
+        }
+        command(
+            &control,
+            Command::RunRetry(RunRetryArgs::exact(recipient_turn.run.clone())),
+            None,
+        )
+        .await
+        .unwrap();
+        let retried = ready(&control, &recipient).await;
+        assert_eq!(
+            details(&control, message).await["delivery_status"],
+            "cancelled"
+        );
+        assert_eq!(
+            details(&control, message).await["reply"]["cancel_reason"],
+            "sender_deleted"
+        );
+        let prompt = retried
+            .input
+            .as_ref()
+            .unwrap()
+            .items()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let attempt = start(&control, &retried).await;
+        step(&control, &retried, &attempt).await;
+        let reply = answer(&control, origin(&owner, &retried), message).await;
+        close(control, owner).await;
+        assert!(
+            !prompt.contains("check checkout shipping"),
+            "withdrawn body leaked into Retry"
+        );
+        assert!(!prompt.contains(&format!("message reply --message {message}")));
+        assert!(reply.is_err());
+    }
+}
+
+#[tokio::test]
+async fn deleted_asker_after_handoff_does_not_leave_reply_work() {
+    for boundary in [
+        "join",
+        "stop-then-run",
+        "stop-then-gc",
+        "stop-after-gc",
+        "carry",
+    ] {
+        let (_root, owner, control) = agent_fixture().await;
+        let sender = ready(&control, &send(&control, &create(&control).await).await).await;
+        let sender_attempt = start(&control, &sender).await;
+        let receiver = ready(&control, &send(&control, &create(&control).await).await).await;
+        let _receiver_attempt = start(&control, &receiver).await;
+        let ask = ask(&control, origin(&owner, &sender), &receiver.thread).await;
+        let assignment =
+            adoption::assign_mid_turn_input(&control, &receiver, vec![ask.message_id.clone()])
+                .await
+                .unwrap()
+                .unwrap();
+        let [(receipt, node)] = assignment.as_slice() else {
+            panic!("expected one handoff")
+        };
+        finish(&control, &sender, &sender_attempt).await;
+        assert!(matches!(
+            next(&control, &sender.thread, &sender.run).await.unwrap(),
+            Next::Done
+        ));
+        command(
+            &control,
+            Command::ThreadDelete(ThreadDeleteArgs {
+                thread_id: sender.thread.clone(),
+                descendants: false,
+                preview_marker: None,
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        let wait = control
+            .waits
+            .keyed
+            .subscribe([crate::control::wait::wakes::Key::Reply(node.clone())]);
+        if boundary == "join" {
+            assert_eq!(
+                adoption::admit_mid_turn_input(&control, &receiver, receipt, node)
+                    .await
+                    .unwrap(),
+                Some(true)
+            );
+            let saved = details(&control, node).await;
+            assert_eq!(saved["delivery_status"], "applied");
+            assert_eq!(saved["expect_reply"], true);
+        } else if boundary == "carry" {
+            let interrupt = crate::control::turn_interrupt::admit_locked(
+                &control,
+                &receiver.thread,
+                &receiver.turn,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(interrupt["requested"], true);
+            crate::control::turn_interrupt::acknowledge(&control, &receiver.thread, &receiver.run)
+                .await
+                .unwrap();
+            assert!(
+                matches!(
+                    next(&control, &receiver.thread, &receiver.run)
+                        .await
+                        .unwrap(),
+                    Next::Done
+                ),
+                "the deleted ask must not start a replacement Turn"
+            );
+        } else {
+            if boundary == "stop-after-gc" {
+                let job = control.gc.start_history().await.unwrap().unwrap();
+                assert!(complete_history_gc(&control, &job).await);
+                let saved = details(&control, node).await;
+                assert_eq!(saved["delivery_status"], "accepted");
+                assert_eq!(saved["reply"]["cancel_reason"], "sender_deleted");
+            }
+            command(
+                &control,
+                Command::RunStop(RunStopTarget::exact(receiver.run.clone())),
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(stop_without_driver(&control, &receiver.run).await);
+            let returned = details(&control, node).await;
+            if boundary == "stop-after-gc" {
+                assert_eq!(returned["delivery_status"], "cancelled");
+            } else {
+                assert_eq!(returned["delivery_status"], "held");
+                assert_eq!(returned["reply"]["state"], "pending");
+                assert!(wait.notify.notified().now_or_never().is_none());
+            }
+            if boundary == "stop-then-gc" {
+                let job = control.gc.start_history().await.unwrap().unwrap();
+                assert!(complete_history_gc(&control, &job).await);
+                assert_eq!(
+                    details(&control, node).await["delivery_status"],
+                    "cancelled"
+                );
+            }
+            let replacement = ready(&control, &send(&control, &receiver.thread).await).await;
+            assert!(
+                !replacement
+                    .input
+                    .as_ref()
+                    .unwrap()
+                    .items()
+                    .any(|item| item.to_string().contains("check checkout shipping")),
+                "{boundary}"
+            );
+        }
+        let saved = details(&control, node).await;
+        if boundary != "join" {
+            assert_eq!(saved["delivery_status"], "cancelled", "{boundary}");
+        }
+        assert_eq!(
+            saved["reply"]["cancel_reason"], "sender_deleted",
+            "{boundary}"
+        );
+        assert!(
+            wait.notify.notified().now_or_never().is_some(),
+            "reply waiter did not wake: {boundary}"
+        );
+        let thread = receiver.thread.clone();
+        let input = control
+            .store
+            .database
+            .call(move |db| {
+                let replay = crate::control::replay::load_uncached(db, &thread, None, 0)?;
+                Ok(replay.items().cloned().collect::<Vec<_>>())
+            })
+            .await
+            .unwrap();
+        let input = serde_json::to_string(&input).unwrap();
+        assert_eq!(
+            input.contains("check checkout shipping"),
+            boundary == "join",
+            "{boundary}"
+        );
+        assert!(!input.contains(&format!("message reply --message {node}")));
+        close(control, owner).await;
+    }
+}

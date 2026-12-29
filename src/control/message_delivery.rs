@@ -50,7 +50,7 @@ pub(crate) fn joinable_agent_input(
     limit: usize,
 ) -> rusqlite::Result<Vec<(String, String)>> {
     let held = db
-        .prepare("SELECT id,message_node_id FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state='held' AND hold_reason=?2 ORDER BY created_at,rowid LIMIT ?3")?
+        .prepare(concat!("SELECT r.id,r.message_node_id FROM receipt r INDEXED BY receipt_target WHERE r.target_thread_id=?1 AND r.state='held' AND r.hold_reason=?2 AND NOT (COALESCE(", super::reply::open_reply!("r."), ",0) AND json_extract(r.sender_json,'$.kind') IS 'model' AND EXISTS(SELECT 1 FROM thread s WHERE s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL)) ORDER BY r.created_at,r.rowid LIMIT ?3"))?
         .query_map(params![thread, super::revisit::AGENT_TURN, limit as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let nodes = held
@@ -359,7 +359,11 @@ pub(crate) fn append_admitted_tx(
 pub(crate) fn repair_terminal_tx(db: &Connection, at: &str) -> rusqlite::Result<()> {
     db.execute("UPDATE receipt INDEXED BY receipt_recovery_pending SET state='cancelled',hold_reason='target_or_source_unavailable',updated_at=?1 WHERE state IN ('accepted','held') AND (NOT EXISTS(SELECT 1 FROM thread t WHERE t.id=receipt.target_thread_id AND t.deleted_at IS NULL) OR NOT EXISTS(SELECT 1 FROM node n WHERE n.id=receipt.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL))",[at])?;
     db.execute("UPDATE receipt INDEXED BY receipt_recovery_pending SET hold_reason='uncertain_path_admission',updated_at=?1 WHERE state IN ('accepted','held') AND state='held' AND path_admission='unknown' AND run_id IS NULL AND turn_id IS NULL AND hold_reason IS NOT 'uncertain_path_admission'",[at])?;
-    db.execute(&format!("UPDATE receipt INDEXED BY receipt_recovery_pending SET state=CASE WHEN path_admission='admitted' THEN 'applied' ELSE 'held' END,hold_reason=CASE path_admission WHEN 'admitted' THEN 'terminal_after_path_admission' WHEN 'unadmitted' THEN 'terminal_before_path_admission' ELSE 'uncertain_path_admission' END,updated_at=?1 WHERE state IN ('accepted','held') AND {TERMINAL} AND (state<>CASE WHEN path_admission='admitted' THEN 'applied' ELSE 'held' END OR hold_reason IS NOT CASE path_admission WHEN 'admitted' THEN 'terminal_after_path_admission' WHEN 'unadmitted' THEN 'terminal_before_path_admission' ELSE 'uncertain_path_admission' END)"),[at])?;
+    let (returned_state, returned_reason) = super::reply::returned_deleted_ask!(
+        "CASE WHEN path_admission='admitted' THEN 'applied' ELSE 'held' END",
+        "CASE path_admission WHEN 'admitted' THEN 'terminal_after_path_admission' WHEN 'unadmitted' THEN 'terminal_before_path_admission' ELSE 'uncertain_path_admission' END"
+    );
+    db.execute(&format!("UPDATE receipt INDEXED BY receipt_recovery_pending SET state={returned_state},hold_reason={returned_reason},updated_at=?1 WHERE state IN ('accepted','held') AND {TERMINAL} AND (state<>{returned_state} OR hold_reason IS NOT {returned_reason})"),[at])?;
     Ok(())
 }
 
@@ -372,7 +376,11 @@ pub(crate) fn repair_terminal_thread_tx(
 ) -> rusqlite::Result<()> {
     db.execute("UPDATE receipt SET state='cancelled',hold_reason='target_or_source_unavailable',updated_at=?1 WHERE target_thread_id=?2 AND state IN ('accepted','held') AND (NOT EXISTS(SELECT 1 FROM thread t WHERE t.id=receipt.target_thread_id AND t.deleted_at IS NULL) OR NOT EXISTS(SELECT 1 FROM node n WHERE n.id=receipt.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL))",params![at,thread])?;
     db.execute("UPDATE receipt SET hold_reason='uncertain_path_admission',updated_at=?1 WHERE target_thread_id=?2 AND state='held' AND path_admission='unknown' AND run_id IS NULL AND turn_id IS NULL AND hold_reason IS NOT 'uncertain_path_admission'",params![at,thread])?;
-    db.execute(&format!("UPDATE receipt SET state=CASE WHEN path_admission='admitted' THEN 'applied' ELSE 'held' END,hold_reason=CASE path_admission WHEN 'admitted' THEN 'terminal_after_path_admission' WHEN 'unadmitted' THEN 'terminal_before_path_admission' ELSE 'uncertain_path_admission' END,updated_at=?1 WHERE target_thread_id=?2 AND state IN ('accepted','held') AND {TERMINAL} AND (state<>CASE WHEN path_admission='admitted' THEN 'applied' ELSE 'held' END OR hold_reason IS NOT CASE path_admission WHEN 'admitted' THEN 'terminal_after_path_admission' WHEN 'unadmitted' THEN 'terminal_before_path_admission' ELSE 'uncertain_path_admission' END)"),params![at,thread])?;
+    let (returned_state, returned_reason) = super::reply::returned_deleted_ask!(
+        "CASE WHEN path_admission='admitted' THEN 'applied' ELSE 'held' END",
+        "CASE path_admission WHEN 'admitted' THEN 'terminal_after_path_admission' WHEN 'unadmitted' THEN 'terminal_before_path_admission' ELSE 'uncertain_path_admission' END"
+    );
+    db.execute(&format!("UPDATE receipt SET state={returned_state},hold_reason={returned_reason},updated_at=?1 WHERE target_thread_id=?2 AND state IN ('accepted','held') AND {TERMINAL} AND (state<>{returned_state} OR hold_reason IS NOT {returned_reason})"),params![at,thread])?;
     Ok(())
 }
 
@@ -382,10 +390,14 @@ fn repair_thread_batch_tx(db: &Connection, thread: &str, at: &str) -> rusqlite::
     let terminal = format!(
         "({TERMINAL} AND NOT EXISTS(SELECT 1 FROM run live_run WHERE live_run.id=receipt.run_id AND live_run.state IN ('live','stopping')))"
     );
-    let rows = db.prepare(&format!("SELECT id FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state IN ('accepted','held') AND ((NOT EXISTS(SELECT 1 FROM thread t WHERE t.id=receipt.target_thread_id AND t.deleted_at IS NULL) OR NOT EXISTS(SELECT 1 FROM node n WHERE n.id=receipt.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL)) OR (state='held' AND path_admission='unknown' AND run_id IS NULL AND turn_id IS NULL AND hold_reason IS NOT 'uncertain_path_admission') OR ({terminal} AND (state<>CASE WHEN path_admission='admitted' THEN 'applied' ELSE 'held' END OR hold_reason IS NOT CASE path_admission WHEN 'admitted' THEN 'terminal_after_path_admission' WHEN 'unadmitted' THEN 'terminal_before_path_admission' ELSE 'uncertain_path_admission' END))) ORDER BY created_at,rowid LIMIT 128"))?
+    let (returned_state, returned_reason) = super::reply::returned_deleted_ask!(
+        "CASE WHEN path_admission='admitted' THEN 'applied' ELSE 'held' END",
+        "CASE path_admission WHEN 'admitted' THEN 'terminal_after_path_admission' WHEN 'unadmitted' THEN 'terminal_before_path_admission' ELSE 'uncertain_path_admission' END"
+    );
+    let rows = db.prepare(&format!("SELECT id FROM receipt INDEXED BY receipt_target WHERE target_thread_id=?1 AND state IN ('accepted','held') AND ((NOT EXISTS(SELECT 1 FROM thread t WHERE t.id=receipt.target_thread_id AND t.deleted_at IS NULL) OR NOT EXISTS(SELECT 1 FROM node n WHERE n.id=receipt.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL)) OR (state='held' AND path_admission='unknown' AND run_id IS NULL AND turn_id IS NULL AND hold_reason IS NOT 'uncertain_path_admission') OR ({terminal} AND (state<>{returned_state} OR hold_reason IS NOT {returned_reason}))) ORDER BY created_at,rowid LIMIT 128"))?
         .query_map([thread], |r| r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for id in rows {
-        db.execute(&format!("UPDATE receipt SET state=CASE WHEN NOT EXISTS(SELECT 1 FROM thread t WHERE t.id=receipt.target_thread_id AND t.deleted_at IS NULL) OR NOT EXISTS(SELECT 1 FROM node n WHERE n.id=receipt.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL) THEN 'cancelled' WHEN {terminal} AND path_admission='admitted' THEN 'applied' ELSE 'held' END, hold_reason=CASE WHEN NOT EXISTS(SELECT 1 FROM thread t WHERE t.id=receipt.target_thread_id AND t.deleted_at IS NULL) OR NOT EXISTS(SELECT 1 FROM node n WHERE n.id=receipt.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL) THEN 'target_or_source_unavailable' WHEN path_admission='unknown' THEN 'uncertain_path_admission' WHEN {terminal} AND path_admission='admitted' THEN 'terminal_after_path_admission' ELSE 'terminal_before_path_admission' END,updated_at=?2 WHERE id=?1"), params![id,at])?;
+        db.execute(&format!("UPDATE receipt SET state=CASE WHEN NOT EXISTS(SELECT 1 FROM thread t WHERE t.id=receipt.target_thread_id AND t.deleted_at IS NULL) OR NOT EXISTS(SELECT 1 FROM node n WHERE n.id=receipt.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL) THEN 'cancelled' WHEN {terminal} THEN {returned_state} ELSE 'held' END, hold_reason=CASE WHEN NOT EXISTS(SELECT 1 FROM thread t WHERE t.id=receipt.target_thread_id AND t.deleted_at IS NULL) OR NOT EXISTS(SELECT 1 FROM node n WHERE n.id=receipt.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL) THEN 'target_or_source_unavailable' WHEN {terminal} THEN {returned_reason} ELSE 'uncertain_path_admission' END,updated_at=?2 WHERE id=?1"), params![id,at])?;
     }
     Ok(())
 }

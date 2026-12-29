@@ -3050,6 +3050,7 @@ impl Store {
                 .with_recovery_hint());
             }
         }
+        let mut result = MutationResult::default();
         let mut agent_connection = None;
         let MessageAssignment {
             run: assigned_run,
@@ -3088,8 +3089,7 @@ impl Store {
                 caller,
                 args,
                 now,
-                input_operation_id,
-                agent_connection.is_some(),
+                (input_operation_id, agent_connection.is_some(), &mut result),
             )?
         };
         let message_id = uuid::Uuid::new_v4().to_string();
@@ -3152,7 +3152,8 @@ impl Store {
         .map_err(sql_error)?;
         bump_roots(tx)?;
         let accepted_thread = accepted.thread_id.clone();
-        let mut result = MutationResult::value(&accepted)?;
+        result.result = serde_json::to_value(&accepted)
+            .map_err(|_| error(ErrorCode::InvalidState, "Cannot encode message acceptance"))?;
         result
             .named_requests
             .record(super::named_requests::Effect::from_saved(
@@ -3228,8 +3229,7 @@ fn assign_message(
     caller: Option<&Origin>,
     args: &MessageSendArgs,
     now: &str,
-    input_operation_id: Option<&str>,
-    agent: bool,
+    (input_operation_id, agent, effects): (Option<&str>, bool, &mut MutationResult),
 ) -> Result<MessageAssignment> {
     let MessageSendArgs {
         deliver,
@@ -3314,6 +3314,7 @@ fn assign_message(
                     reason = Some("recovery_wait");
                 } else {
                     if state == "recovery_wait" {
+                        withdraw_deleted_senders(tx, id, now, effects).map_err(sql_error)?;
                         if !super::state::resume_recovery_turn_tx(
                             tx, id, &run_id, &turn_id, generation, now,
                         )
@@ -3375,6 +3376,7 @@ fn assign_message(
         // An independent model send does not silently admit recovery input.
         // Previously assigned receipts keep their original Run/Turn forever.
         if caller.is_none() {
+            withdraw_deleted_senders(tx, id, now, effects).map_err(sql_error)?;
             super::message_delivery::recover_on_resume_tx(
                 tx,
                 id,
@@ -3766,6 +3768,7 @@ pub(crate) fn recovery_rewind_tx(
     {
         result.changed_threads.push(branch.to_owned());
     }
+    withdraw_deleted_senders(tx, thread, now, &mut result).map_err(sql_error)?;
     result.quiet_wake_threads = super::reply::terminal_tx(
         tx,
         run,
@@ -4315,48 +4318,59 @@ fn retry_run(
             "Run has no recoverable Turn",
         ));
     };
+    let mut result = MutationResult::default();
     resume_run_with_source_tx(
         tx,
         (&details.thread_id, id, &turn, generation),
         actor(caller),
         caller.is_none(),
         now,
+        &mut result,
     )
     .map_err(StorageError::into_api_error)?;
-    Ok(MutationResult {
-        wait_keys: vec![
-            super::wait::wakes::Key::CallerInput(details.thread_id.clone()),
-            super::wait::wakes::Key::ThreadSettled(details.thread_id.clone()),
-            super::wait::wakes::Key::Run(id.into()),
-            super::wait::wakes::Key::Turn(turn),
-        ],
-        committed_error: None,
-        owner_shutdown: false,
-        revised_reply_thread: None,
-        result: serde_json::to_value(run_details(tx, id)?).unwrap(),
-        changed_threads: vec![],
-        departed_agent_slot: None,
-        hold_retirement_threads: vec![],
-        summary_parents: vec![],
-        execution_threads: details.thread_id.clone().into(),
-        quiet_wake_threads: vec![details.thread_id],
-        stop_runs: vec![],
-        stop_compaction: None,
-        deleted_threads: vec![],
-        compact_threads: vec![],
-        named_requests: Default::default(),
-        outputs: Default::default(),
-    })
+    result.wait_keys.extend([
+        super::wait::wakes::Key::CallerInput(details.thread_id.clone()),
+        super::wait::wakes::Key::ThreadSettled(details.thread_id.clone()),
+        super::wait::wakes::Key::Run(id.into()),
+        super::wait::wakes::Key::Turn(turn),
+    ]);
+    result.result = serde_json::to_value(run_details(tx, id)?).unwrap();
+    result.execution_threads = details.thread_id.clone().into();
+    result.quiet_wake_threads.push(details.thread_id);
+    Ok(result)
 }
 
-/// Manual and owner retry admission share the same transaction, receipt batch and event.
+pub(super) fn withdraw_deleted_senders(
+    tx: &Transaction<'_>,
+    thread: &str,
+    at: &str,
+    effects: &mut MutationResult,
+) -> rusqlite::Result<()> {
+    super::reply::deleted_senders_before_admission_tx(
+        tx,
+        thread,
+        at,
+        &mut effects.wait_keys,
+        &mut effects.changed_threads,
+        &mut effects.named_requests,
+    )
+}
+
 pub(super) fn resume_run_tx(
     tx: &Transaction<'_>,
     (thread, run, turn, generation): (&str, &str, &str, i64),
     actor: Value,
     now: &str,
+    effects: &mut MutationResult,
 ) -> std::result::Result<(), StorageError> {
-    resume_run_with_source_tx(tx, (thread, run, turn, generation), actor, false, now)
+    resume_run_with_source_tx(
+        tx,
+        (thread, run, turn, generation),
+        actor,
+        false,
+        now,
+        effects,
+    )
 }
 
 fn resume_run_with_source_tx(
@@ -4365,7 +4379,9 @@ fn resume_run_with_source_tx(
     actor: Value,
     human_retry: bool,
     now: &str,
+    effects: &mut MutationResult,
 ) -> std::result::Result<(), StorageError> {
+    withdraw_deleted_senders(tx, thread, now, effects)?;
     if !super::state::resume_recovery_turn_with_retry_tx(
         tx,
         (thread, run, turn, generation),
@@ -6884,8 +6900,7 @@ mod interrupted_message_assignment_tests {
                     text: String::new(),
                 },
                 "resume",
-                None,
-                false,
+                (None, false, &mut MutationResult::default()),
             )
             .unwrap();
             assert_eq!(assigned.assignment, Assignment::NewRun);

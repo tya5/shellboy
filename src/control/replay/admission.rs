@@ -30,7 +30,7 @@ fn preamble_where(
 ) -> rusqlite::Result<Option<String>> {
     // Resolve inherited bodies to their creation Thread, not the selected fork.
     let row: Option<(String, bool, Option<String>)> = db.query_row(
-        &format!("SELECT r.sender_json, COALESCE(json_extract(r.result_json,'$.expect_reply')=1,0),
+        &format!("SELECT r.sender_json, COALESCE(json_extract(r.result_json,'$.expect_reply')=1,0) AND json_extract(r.result_json,'$.reply.cancelled_before_admission') IS NOT 1,
             CASE WHEN json_type(r.result_json,'$.reply_to')='text' AND length(CAST(json_extract(r.result_json,'$.reply_to') AS BLOB))<=256 THEN json_extract(r.result_json,'$.reply_to') END
          FROM receipt r JOIN node n ON n.id=r.message_node_id LEFT JOIN turn t ON t.id=n.turn_id
          WHERE r.message_node_id=?1 AND r.target_thread_id=COALESCE(t.thread_id,?2)

@@ -178,9 +178,10 @@ pub(super) enum Step {
     Admitted(String, [super::wait::wakes::Key; 3]),
 }
 
-pub(super) fn step(
+fn step(
     tx: &rusqlite::Transaction<'_>,
     now: DateTime<Utc>,
+    effects: &mut super::db::MutationResult,
 ) -> Result<Step, crate::storage::StorageError> {
     // Select and recheck the saved reason, generation and Run/Turn states at
     // the admission cut. A deadline is a wake-up hint, not retry authority.
@@ -200,6 +201,7 @@ pub(super) fn step(
         ),
         serde_json::json!({"kind":"owner"}),
         &now.to_rfc3339(),
+        effects,
     )?;
     Ok(Step::Admitted(
         candidate.thread.clone(),
@@ -225,13 +227,20 @@ pub(super) async fn drive(
                 return Ok(Step::Waiting(None));
             }
             let tx = db.transaction()?;
-            let result = step(&tx, now())?;
+            let mut effects = super::db::MutationResult::default();
+            let result = step(&tx, now(), &mut effects)?;
             tx.commit()?;
             if let Step::Admitted(thread, keys) = &result {
-                clock.record_lifecycle_commit(db, [], [thread.as_str()], None);
+                clock.record_lifecycle_commit(
+                    db,
+                    effects.changed_threads.iter().map(String::as_str),
+                    [thread.as_str()],
+                    Some(&effects.named_requests),
+                );
                 wakes.publish(
                     keys.iter()
                         .cloned()
+                        .chain(effects.wait_keys)
                         .chain([super::wait::wakes::Key::CallerInput(thread.clone())]),
                 );
             }

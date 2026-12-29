@@ -170,12 +170,16 @@ The history-GC requester owns receipt reclamation. Thread deletion first commits
 up to 16 recipient pending-reply terminal transitions and outcome notices across
 its selected cascade. Remaining legacy duties continue in receipt batches as
 specified below; the per-recipient admission cap is independently 16. Sender
-cancellation is deferred to this receipt phase: each of at most 128 scanned rows
-is checked by receipt primary key for a deleted model sender, then conditionally
-terminalized with cancel_reason=sender_deleted and a recipient cancellation
-notice in the same GC transaction before eligibility is checked. No database-wide
-pending scan or migration is needed; GC never deletes a still-pending reply. History/all collection then
-removes at most 128 eligible receipt rows per background-lane transaction before
+cancellation is handled by this receipt phase or the next Run input admission,
+whichever comes first. GC checks at most 128 scanned receipts per transaction;
+Run input admission checks the receiver's open duties once before selection.
+The same transaction ends the duty with `cancel_reason=sender_deleted` and
+withdraws input not yet admitted or handed off to an agent. Admitted text stays
+and the recipient receives the existing notice. An outstanding agent handoff
+can still join without a reply instruction. Handback reads only the saved
+cancellation: it withdraws already-cancelled input and otherwise returns it to
+held for GC or a later admission to settle. GC never deletes a still-open reply.
+History/all collection then removes at most 128 eligible receipt rows per background-lane transaction before
 node marking, yielding between batches. Deletion, explicit collection, and
 startup resumption of pending history jobs are the existing triggers; no timer
 or separate unbounded collector is introduced.

@@ -247,6 +247,8 @@ pub(super) async fn acknowledge_with_report(
         for event in &admitted { message_delivery::settle_notification_tx(&tx,event,&run,None)?; }
         tx.execute("UPDATE turn SET state='stopped',ended_at=?2 WHERE id=?1",params![turn,at])?;
         message_delivery::repair_terminal_tx(&tx,&at)?;
+        let mut effects = super::db::MutationResult::default();
+        super::db::withdraw_deleted_senders(&tx, &thread, &at, &mut effects)?;
         let carried_count:i64=tx.query_row("SELECT count(*) FROM receipt WHERE turn_id=?1 AND target_thread_id=?2 AND state='held' AND path_admission='unadmitted'",params![turn,thread],|r|r.get(0))?;
         let carried_sources=tx.prepare("SELECT id,message_node_id,run_id,turn_id FROM receipt WHERE turn_id=?1 AND target_thread_id=?2 AND state='held' AND path_admission='unadmitted' ORDER BY created_at,rowid LIMIT 128")?.query_map(params![turn,thread],|r|Ok(json!({"receipt_id":r.get::<_,String>(0)?,"message_id":r.get::<_,String>(1)?,"original_run_id":r.get::<_,Option<String>>(2)?,"original_turn_id":r.get::<_,Option<String>>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let last_carried:Option<String>=tx.query_row("SELECT message_node_id FROM receipt WHERE turn_id=?1 AND target_thread_id=?2 AND state='held' AND path_admission='unadmitted' ORDER BY created_at DESC,rowid DESC LIMIT 1",params![turn,thread],|r|r.get(0)).optional()?;
@@ -333,9 +335,9 @@ pub(super) async fn acknowledge_with_report(
         clock.record_effects(
             [thread.as_str()], |id| super::db::committed_summary(db, id), None,
             Some(super::change_clock::SelectedPathMutation::saved(&thread, mutation)),
-            None, |_| None, None, Some((db, vec![thread.as_str()])), None,
+            None, |_| None, Some((db, &effects.named_requests)), Some((db, vec![thread.as_str()])), None,
         );
-        wait_wakes.publish(super::wait::wakes::Key::recovery(thread, run, turn));
+        wait_wakes.publish(effects.wait_keys.into_iter().chain(super::wait::wakes::Key::recovery(thread, run, turn)));
         Ok(CancellationSettlement::Interrupted)
     }).await.map_err(storage_error)?;
     if changed == CancellationSettlement::Interrupted {

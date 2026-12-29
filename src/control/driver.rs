@@ -920,6 +920,7 @@ async fn next_with_clients(
         let mut keys = Vec::new();
         let mut committed = Vec::new();
         let mut execution = super::thread_execution::Effects::default();
+        let mut named = super::named_requests::Batch::default();
         let status:Option<(String,Option<String>)>=tx.query_row("SELECT state,stop_reason FROM run WHERE thread_id=?1 AND id=?2",params![thread,run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         match status.as_ref().map(|(state, reason)| (state.as_str(), reason.as_deref())) {
             Some(("stopping", Some(super::state::MODEL_REQUEST_CEILING_REACHED))) => return Ok(Next::Drain),
@@ -939,6 +940,7 @@ async fn next_with_clients(
         let had_turn = turn.is_some();
         let recovering:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",[&run],|r|r.get(0))?;
         if recovering{return Ok(Next::Done);}
+        super::reply::deleted_senders_before_admission_tx(&tx, &thread, &now(), &mut keys, &mut committed, &mut named)?;
         let before_selection = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
         let mut outputs = super::outputs::Batch::default();
         let attachment_count = super::attachment_delivery::apply_pending_with_outputs(&tx,&thread,&now(),&mut outputs).map_err(crate::storage::StorageError::from)?;
@@ -979,7 +981,7 @@ async fn next_with_clients(
                 super::state::complete_idle_run(&tx, &run)?;
                 let history_mutation = super::change_clock::HistoryMutation::since(&tx, &thread, before_selection);
                 tx.commit()?;
-                clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), None, std::iter::once(thread.as_str()).chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
+                clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), std::iter::once(thread.as_str()).chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
                 return Ok(Next::Done);
@@ -1012,7 +1014,7 @@ async fn next_with_clients(
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
         let history_mutation = super::change_clock::HistoryMutation::between(before_selection, snapshot.selection);
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
-        clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), None, (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
+        clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
     if matches!(result, Ok(Next::Done | Next::Ready(_))) {
