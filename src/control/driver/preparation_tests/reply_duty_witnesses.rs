@@ -683,3 +683,69 @@ async fn mid_turn_answer_settles_reopened_duty_at_run_completion() {
         duty["reply"]
     );
 }
+
+#[tokio::test]
+async fn a_second_dutys_reminder_keeps_the_first_open_until_run_end() {
+    let (_root, owner, control) = agent_fixture().await;
+    let sender = ready(&control, &send(&control, &create(&control).await).await).await;
+    let _sender_attempt = start(&control, &sender).await;
+    let first = ask(&control, origin(&owner, &sender), &create(&control).await).await;
+    let recipient = ready(&control, &first).await;
+    let attempt = start(&control, &recipient).await;
+    step(&control, &recipient, &attempt).await;
+    finish(&control, &recipient, &attempt).await;
+
+    let Next::Ready(reminder) = next(&control, &recipient.thread, &recipient.run)
+        .await
+        .unwrap()
+    else {
+        panic!("the first duty should get a reminder");
+    };
+    let attempt = start(&control, &reminder).await;
+    step(&control, &reminder, &attempt).await;
+    let second = ask(&control, origin(&owner, &sender), &recipient.thread).await;
+    let assigned =
+        adoption::assign_mid_turn_input(&control, &reminder, vec![second.message_id.clone()])
+            .await
+            .unwrap()
+            .unwrap();
+    let [(receipt, node)] = assigned.as_slice() else {
+        panic!("expected only the second request");
+    };
+    assert_eq!(
+        adoption::admit_mid_turn_input(&control, &reminder, receipt, node)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    finish(&control, &reminder, &attempt).await;
+
+    let Next::Ready(last_reminder) = next(&control, &recipient.thread, &recipient.run)
+        .await
+        .unwrap()
+    else {
+        panic!("the second duty should get a reminder in the same Run");
+    };
+    for request in [&first, &second] {
+        assert_eq!(
+            details(&control, &request.message_id).await["reply"]["state"],
+            "pending"
+        );
+    }
+    let attempt = start(&control, &last_reminder).await;
+    step(&control, &last_reminder, &attempt).await;
+    finish(&control, &last_reminder, &attempt).await;
+    assert!(matches!(
+        next(&control, &recipient.thread, &recipient.run)
+            .await
+            .unwrap(),
+        Next::Done
+    ));
+    for request in [&first, &second] {
+        assert_eq!(
+            details(&control, &request.message_id).await["reply"]["state"],
+            "ignored"
+        );
+    }
+    close(control, owner).await;
+}

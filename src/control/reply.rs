@@ -836,9 +836,6 @@ pub(crate) fn complete_tx(
     thread: &str,
     run: &str,
     at: &str,
-    wakes: &mut Vec<String>,
-    keys: &mut Vec<Key>,
-    (committed, execution): (&mut Vec<String>, &mut ExecutionEffects),
 ) -> rusqlite::Result<Option<String>> {
     let rows = db
         .prepare(RUN_DUTIES)?
@@ -856,7 +853,6 @@ pub(crate) fn complete_tx(
             "UPDATE thread SET revision=revision+1 WHERE id=?1",
             [thread],
         )?;
-        committed.push(thread.to_owned());
     }
     let mut pending = Vec::new();
     for (message, sender, saved) in rows {
@@ -877,17 +873,7 @@ pub(crate) fn complete_tx(
         }
         // A reopened duty already had its one wake: the answer or outcome of
         // the ask it awaited.
-        if reply.get("reminded_at").is_some() || reply.get("reopened_after").is_some() {
-            ignore_tx(
-                db,
-                &message,
-                &sender,
-                at,
-                keys,
-                wakes,
-                (committed, execution),
-            )?;
-        } else {
+        if reply.get("reminded_at").is_none() && reply.get("reopened_after").is_none() {
             db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.reminded_at',?2,'$.reply.reminded_run_id',?3),updated_at=?2 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,at,run])?;
             pending.push(json!({"message_id":message,"sender":crate::protocol::sender::from_saved(Some(&sender))}));
         }

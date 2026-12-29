@@ -437,13 +437,13 @@ are always delivered first), and skipped once the shutdown start gate is closed
    reply-expected messages are not in `P`: the model has not seen them.
 2. `P` empty → complete the Run as today.
 3. A message in `P` whose Thread has a later open own ask becomes
-   `awaiting_own_ask` (#433) and leaves `P`. Every remaining message that already
-   has `reminded_at`, or was reopened after awaiting (`owner_run_id`), becomes
-   `ignored` (one transition each; notice to model senders; waits released).
-4. Messages in `P` without `reminded_at` get `reminded_at`/`reminded_run_id`
-   and one `reply_reminder` event listing them is delivered to this Run; the
-   existing event path creates a new Turn and the Run continues.
-5. If step 4 found none, complete the Run.
+   `awaiting_own_ask` (#433), clears its owner, and leaves `P`.
+4. Each remaining duty with no reminder and no reopening gets its one reminder.
+   A single `reply_reminder` event lists those duties; it starts another Turn.
+   All duties still owned by the Run stay open while it continues.
+5. If no reminder is due, complete the Run and mark every remaining duty it
+   owns `ignored` in the same transaction, releasing waits and notifying model
+   senders.
 
 Steps 1–5 run in the transaction that would otherwise call
 `state::complete_idle_run`, so a reply or cancel committed concurrently is
