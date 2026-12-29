@@ -2498,6 +2498,7 @@ async fn an_active_run_keeps_its_request_settings_after_reload() {
         &snapshot.run,
         pinned.clone(),
         Some(snapshot.profile.clone()),
+        None,
     )
     .await
     .unwrap() else {

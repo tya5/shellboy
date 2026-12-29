@@ -15,20 +15,30 @@ impl Instructions {
     pub(super) fn body(&self) -> Option<&CapturedHead> {
         self.body.as_ref()
     }
+    pub(super) async fn observe(
+        &mut self,
+        control: &Arc<Control>,
+        snapshot: &Snapshot,
+    ) -> Result<bool, ApiError> {
+        if self.turn == snapshot.turn {
+            return Ok(false);
+        }
+        self.body = turn_instructions(control, snapshot).await?;
+        self.turn = snapshot.turn.clone();
+        Ok(true)
+    }
+
     pub(super) async fn refresh(
         &mut self,
         control: &Arc<Control>,
         snapshot: Box<Snapshot>,
         slot: &DriverSlot,
     ) -> Result<Option<Box<Snapshot>>, ApiError> {
-        if self.turn == snapshot.turn {
-            return Ok(Some(snapshot));
-        }
-        self.body = match turn_instructions(control, &snapshot).await {
-            Ok(body) => body,
+        match self.observe(control, &snapshot).await {
+            Ok(false) => return Ok(Some(snapshot)),
+            Ok(true) => {}
             Err(error) => return fail_turn(control, &snapshot, error).await,
-        };
-        self.turn = snapshot.turn.clone();
+        }
         // A known absence is cached too. Observe once per Turn, then reload
         // the append-only observation before the first HTTP request.
         Ok(
@@ -38,6 +48,7 @@ impl Instructions {
                 &slot.run_id,
                 snapshot.clients.clone(),
                 Some(snapshot.profile.clone()),
+                None,
             )
             .await?
             {

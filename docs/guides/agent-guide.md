@@ -1484,10 +1484,9 @@ with a dot, quote the TOML path component, for example:
 ```sh
 shellboy config set --expected-hash HASH --set 'connections."my.proxy".base_url=https://example.com/v1'
 ```
-Connections apply from the next Run. A Run pins its start-time connection generation across tool continuations,
-admission waits, automatic summaries and retries; live changes never split one Run across endpoints or policies.
+Model connection definitions apply from the next Run. A Run pins its start-time model connection generation across tool continuations, admission waits, automatic summaries and retries. Changes to an existing agent definition apply from the next Turn; a removed agent connection cannot start a new Turn.
 Default connection/model apply to new Threads immediately. Credentials keep their next-request lookup semantics.
-Conversation follows the next Run rule even for a name used by embedding. The embedding consumer retains its startup copy until owner restart; `config get` reports it separately in `embedding_connection`.
+The model connection next-Run rule also applies to conversation when embedding uses the same name. The embedding consumer retains its startup copy until owner restart; `config get` reports it separately in `embedding_connection`.
 Removing the running default or embedding connection is refused. A Thread that references a removed connection needs an explicit `thread set --connection Q --model M` before retry.
 Never write a credential value into the config file: set
 `api_key_env` to a variable's name and leave the value to the user's environment. For additional headers,
