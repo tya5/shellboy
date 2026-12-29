@@ -1073,10 +1073,15 @@ Use `shellboy shell read --execution EXECUTION_ID --tail` to see the recent end 
 
 ### Stop Core and confirm it exited
 
-Use `shellboy status` with the same profile options you started with and note
-its `data_dir`. Close the TUI with `/quit` so it can finish saving. This does
-not stop Core. Before sending shutdown, find the owner process for that data
-directory:
+Identify the folder you intend to back up or remove (`DIR`); see the
+[default locations](configuration.md#locations-and-precedence). If you launch
+with `--config`, check that file for `data_dir` unless you override it at launch.
+Run `shellboy status` and compare its `data_dir` with `DIR`. If it reports a
+different folder or no owner, use `shellboy status --data-dir "DIR"` to check
+the intended folder. Do not act on a reply for a different folder.
+
+Close the TUI with `/quit` so it can finish saving; this does not stop Core.
+Before sending shutdown, find the owner process for `DIR`:
 
 - If you started `serve` in a terminal, keep that terminal open and wait for
   `serve` to return to its prompt after shutdown.
@@ -1085,7 +1090,11 @@ directory:
   shutdown, verify that the PID is a `shellboy serve` process for that exact
   `--data-dir` and note its process start time. Replace `PID` with the number:
   - macOS or Linux: `ps -ww -p PID -o lstart=,command=`
-  - Windows PowerShell: `Get-CimInstance Win32_Process -Filter 'ProcessId = PID' | Select-Object CreationDate, CommandLine`
+  - Windows PowerShell:
+
+      ```powershell
+      Get-CimInstance Win32_Process -Filter 'ProcessId = PID' | Select-Object CreationDate, CommandLine
+      ```
 
 In another terminal run `shellboy shutdown --data-dir "DIR"`, substituting the
 selected directory. `accepted` means only that shutdown was requested. For a
@@ -1102,8 +1111,9 @@ profile while working on its files.
 1. Before removing anything, note the executable location, the data directory,
    and the configuration file. Use `command -v shellboy` in a POSIX shell or
    `(Get-Command shellboy).Source` in PowerShell to find the executable.
-   `shellboy status` shows the running owner's `data_dir`. See the
-   [configuration paths](configuration.md#locations-and-precedence).
+   Use the profile selection in the next step to find the data directory. See
+   [configuration paths](configuration.md#locations-and-precedence) for the
+   default configuration file location.
 2. [Stop Core and confirm it exited](#stop-core-and-confirm-it-exited) before
    removing files.
 3. Remove the installed executable and any installer backups you no longer want.

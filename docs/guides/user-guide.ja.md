@@ -657,9 +657,15 @@ TUI は表示位置を調整します。Core との接続が切れた場合は�
 
 ### Core を停止して終了を確認する
 
-起動時と同じプロファイルの指定で `shellboy status` を実行し、`data_dir` を控えます。
+バックアップまたは削除するデータディレクトリ（`DIR`）を確認します。
+[OS ごとの既定の場所](configuration.md#locations-and-precedence)を参照してください。
+`--config` で起動する場合、起動時に上書きしていなければ、そのファイルの `data_dir` を確認します。
+`shellboy status` の `data_dir` を `DIR` と照合してください。異なるディレクトリが表示されたり、
+Core に接続できなかったりした場合は、`shellboy status --data-dir "DIR"` で対象を確認します。
+別のディレクトリへの応答をもとに作業しないでください。
+
 保存が終わるように `/quit` で TUI を閉じます。この操作だけでは Core は停止しません。
-停止を要求する前に、そのデータディレクトリを使っているプロセスを確認します。
+停止を要求する前に、`DIR` を使っているプロセスを確認します。
 
 - 端末から `serve` を起動した場合は、その端末を開いたままにして、停止要求の後に
   プロンプトへ戻るのを待ちます。
@@ -668,7 +674,11 @@ TUI は表示位置を調整します。Core との接続が切れた場合は�
   停止要求の前に、その PID が同じ `--data-dir` の `shellboy serve` であることを確かめ、
   プロセスの開始時刻を控えます。以下の `PID` は実際の番号に置き換えます。
   - macOS または Linux: `ps -ww -p PID -o lstart=,command=`
-  - Windows PowerShell: `Get-CimInstance Win32_Process -Filter 'ProcessId = PID' | Select-Object CreationDate, CommandLine`
+  - Windows PowerShell:
+
+      ```powershell
+      Get-CimInstance Win32_Process -Filter 'ProcessId = PID' | Select-Object CreationDate, CommandLine
+      ```
 
 別の端末から `shellboy shutdown --data-dir "DIR"` を実行します。`DIR` は対象の
 ディレクトリに置き換えてください。`accepted` は停止要求の受付を示すだけです。
@@ -683,8 +693,8 @@ TUI は表示位置を調整します。Core との接続が切れた場合は�
 
 1. 実行ファイル、データディレクトリ、設定ファイルの場所を控えます。実行ファイルは
    POSIX シェルで `command -v shellboy`、PowerShell で `(Get-Command shellboy).Source`
-   を使って確認できます。稼働中の Core の `data_dir` は `shellboy status` に表示されます。
-   設定ファイルの場所は[設定ガイド](configuration.md#locations-and-precedence)を参照してください。
+   を使って確認できます。データディレクトリは次の手順で特定します。
+   既定の設定ファイルの場所は[設定ガイド](configuration.md#locations-and-precedence)を参照してください。
 2. ファイルを削除する前に、[Core を停止して終了を確認](#core-を停止して終了を確認する)します。
 3. インストールした実行ファイルと不要なインストーラーのバックアップを削除します。
    この操作だけでは、保存データや設定は消えません。
