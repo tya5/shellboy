@@ -1675,7 +1675,6 @@ fn table_at(table: &mut Table, position: isize) -> Option<&mut Table> {
 struct ParsedEdit<'a> {
     index: usize,
     path: Vec<String>,
-    name: String,
     value: Option<&'a Value>,
     whole_connection: bool,
 }
@@ -1707,7 +1706,6 @@ fn parse_edits(changes: &[ConfigChange]) -> Result<Vec<ParsedEdit<'_>>, ApiError
             }
             Ok(ParsedEdit {
                 index,
-                name: field_name(&path),
                 path,
                 value: change.value.as_ref(),
                 whole_connection: false,
