@@ -279,9 +279,7 @@ Removing such a key stays allowed, as the way to clean one up. A value or field 
 result over the 1 MiB read bound is refused before the replace, since it could not be read back. Values may be written to `headers`, `extra_headers`, `extra_body` and `shell.env`,
 because those fields hold them today; they then appear only as `sensitive` entries.
 
-**Restart and live connections (#269 stage C).** `default_connection`, `default_model` and connection definitions
-apply to the next Run without restarting. Each Run retains one immutable connection generation through idle/tool
-continuations, admission refresh, retry policy and automatic summaries. Defaults govern newly created root Threads and default catalog selection;
+**Restart and live connections (#269 stage C).** Model connection definitions apply to the next Run without restarting. The Run keeps its client snapshot through idle/tool continuations, admission refresh, retry policy and automatic summaries. If the Thread's selected connection is an agent in both the Run's snapshot and the current snapshot, preparation uses the current definition from the next Turn: the process for a replaced definition is retired. Defaults (`default_connection` and `default_model`) govern newly created root Threads and default catalog selection;
 existing Threads retain their selected connection/model IDs. Startup settings, including `embedding.*`,
 `compaction.*` and `retention.*`, retain restart semantics. Standalone commands that load the file themselves see
 changes on their next invocation. Hand edits do not reload the owner. Use `config adopt --expected-hash HASH` to publish the reviewed live values without rewriting TOML. It shares the configuration write guard, validation, hash fence and generation publication with `config.set`. Set stages only the named edits against both the file and the live configuration; it cannot publish unrelated hand edits. Readback reports pending fields and whether each applies at start, at creation, next Run, next Turn, or at save.
@@ -393,5 +391,5 @@ not release that guard early. There is no new worker, table, queue, event, migra
 `differs` and `loaded.content_hash` still describe startup file bytes (comments included), not restart necessity.
 `restart.all_fields_require_restart` is now false. Each `config.set.changes` entry has `restart_required` and
 `applied_to_running_owner`; the result-level flags are ORs of the corresponding entry flags, so a mixed live/restart
-edit may return both true. No effective changes means both false. A shared connection edit applies to conversation at the next Run. The separate `embedding_connection.field_state` compares the same saved fields with the startup embedding definition and reports pending changes at start. Direct file-only `config_edit::apply` has no running owner and
+edit may return both true. No effective changes means both false. A shared model connection edit applies to conversation at the next Run. The separate `embedding_connection.field_state` compares the same saved fields with the startup embedding definition and reports pending changes at start. Direct file-only `config_edit::apply` has no running owner and
 does not hot-apply. Credentials retain their existing next-request lookup and secret-redaction contract.

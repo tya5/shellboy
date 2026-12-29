@@ -189,7 +189,7 @@ async fn drive_inner(
     thread: String,
     slot: DriverSlot,
 ) -> Result<(), ApiError> {
-    // Keep one connection generation across this Run, including waits and tool loops.
+    // Keep the Run pin immutable; agent preparation can use the current definition.
     let clients = control.store.clients.snapshot();
     let boundary = control.boundary(&thread).await;
     let mut overflow = OverflowBudget::default();
@@ -907,7 +907,7 @@ async fn next_with_clients(
     control: &Arc<Control>,
     thread: &str,
     run_id: &str,
-    clients: Arc<model::http::ClientSnapshot>,
+    run_clients: Arc<model::http::ClientSnapshot>,
 ) -> Result<Next, ApiError> {
     let thread_id = thread.to_owned();
     let run_target = run_id.to_owned();
@@ -916,7 +916,6 @@ async fn next_with_clients(
     let index = control.index.clone();
     let replay = control.replay.clone();
     let mut config = (*control.store.config).clone();
-    config.connections = clients.connections.clone();
     let shutting_down = control.shell.start_gate();
     let wakes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let committed_wakes = wakes.clone();
@@ -938,9 +937,16 @@ async fn next_with_clients(
         })
         .await
         .map_err(storage_error)?;
-    let agent_profile = observed_profile
-        .as_deref()
-        .is_some_and(|profile| clients.agent(profile).is_some());
+    let profile = observed_profile.as_deref();
+    let agent_profile = profile.is_some_and(|profile| run_clients.agent(profile).is_some());
+    let current = control.store.clients.snapshot();
+    let clients =
+        if agent_profile && profile.is_some_and(|profile| current.agent(profile).is_some()) {
+            current
+        } else {
+            run_clients
+        };
+    config.connections = clients.connections.clone();
     let super::agent_handlers::AgentInputDecision {
         open_turn,
         view: agent_view,
@@ -948,7 +954,11 @@ async fn next_with_clients(
         background: agent_background,
         ended_work,
     } = control
-        .prepare_agent_input(&thread_id, &run_target, agent_profile)
+        .prepare_agent_input(
+            &thread_id,
+            &run_target,
+            agent_profile.then_some(clients.as_ref()),
+        )
         .await?;
     let ended_settings = ended_work
         .iter()

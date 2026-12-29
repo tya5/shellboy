@@ -678,7 +678,13 @@ fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value
     let effective_fields = fields(loaded);
     let saved_fields = parsed.as_ref().ok().map(fields);
     let field_state = project_field_state(&effective_fields, saved_fields.as_ref(), |name| {
-        let when = applies_at(name);
+        let when = applies_at(
+            &effective_fields
+                .get(name)
+                .or_else(|| saved_fields.as_ref()?.get(name))
+                .expect("field state projects the saved and effective leaves")
+                .path,
+        );
         (when, startup_consumer(name, when))
     });
     let differing_fields = saved_fields.as_ref().map(|_| {
@@ -998,7 +1004,15 @@ fn apply_runtime(
     let mut entries = Vec::new();
     let mut names = Vec::new();
     for (name, saved, effective) in merge_deltas(&disk_names, &effective_names) {
-        let when = applies_at(name);
+        let when = applies_at(
+            &effective_fields
+                .get(name)
+                .or_else(|| after_fields.get(name))
+                .or_else(|| owner_fields.get(name))
+                .or_else(|| before_fields.as_ref()?.get(name))
+                .expect("a delta has at least one leaf")
+                .path,
+        );
         let live = is_live(when) && effective;
         if !saved && !live && plan.is_some() {
             continue;
@@ -1142,19 +1156,25 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
         }
     }
     for edit in edits {
-        if is_live(applies_at(&edit.name)) {
+        if is_live(applies_at(&edit.path)) {
             edit.apply(&mut doc, true)?;
         }
     }
     parse_candidate(doc.to_string().as_bytes(), path)
 }
 
-fn applies_at(name: &str) -> ConfigAppliesAt {
+fn applies_at(path: &[String]) -> ConfigAppliesAt {
     use ConfigAppliesAt::*;
-    match name {
-        "default_connection" | "default_model" => Creation,
-        "connections" => NextRun,
-        _ if name.starts_with("connections.") => NextRun,
+    match path {
+        [key] if key == "default_connection" || key == "default_model" => Creation,
+        // These are the only definition leaves specific to agent connections.
+        [section, _, field] if section == "connections" && field == "kind" => NextTurn,
+        [section, _, field, subfield]
+            if section == "connections" && field == "handler" && subfield == "command" =>
+        {
+            NextTurn
+        }
+        [section, ..] if section == "connections" => NextRun,
         _ => Start,
     }
 }

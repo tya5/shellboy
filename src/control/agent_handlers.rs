@@ -2,7 +2,7 @@
 use super::notification::Setting;
 use super::*;
 use crate::{
-    model::http::AgentGeneration,
+    model::http::{AgentGeneration, ClientSnapshot},
     shell::{ShellCompletion, ShellExecution, ShellHandle, SpawnRefusal},
 };
 use driver::delegated::{Terminal, TurnCall, TurnLane};
@@ -874,8 +874,9 @@ impl Control {
         &self,
         thread: &str,
         run: &str,
-        agent: bool,
+        agent_clients: Option<&ClientSnapshot>,
     ) -> Result<AgentInputDecision, ApiError> {
+        let agent = agent_clients.is_some();
         loop {
             let run = run.to_owned();
             let open_turn = self
@@ -907,9 +908,9 @@ impl Control {
                     Cleanup::Pending => {}
                 }
                 if handler.invalidated
-                    || self
-                        .require_agent_generation(&handler.slot.connection, &handler.generation)
-                        .is_err()
+                    || !agent_clients
+                        .and_then(|clients| clients.agent(&handler.slot.connection))
+                        .is_some_and(|current| current.same_generation(&handler.generation))
                 {
                     continue;
                 }
@@ -6826,6 +6827,7 @@ mod tests {
                     let changed = [&argv[..], &["--nocapture".into()]].concat();
                     std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.alternate]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&changed).unwrap(), serde_json::to_string(&argv).unwrap())).unwrap();
                     let (config, _) = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {}), None).await;
+                    assert_eq!(config["field_state"]["connections.fixture.handler.command"]["applies_at"], "next Turn");
                     let expected_hash = config["file"]["content_hash"].as_str().unwrap().to_owned();
                     invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash }), None).await;
                     release.send(()).unwrap();
@@ -6934,7 +6936,7 @@ mod tests {
                     thread_id: Some(fenced.clone()), cwd: Some(new_cwd.clone()), ..Default::default()
                 })), None).await;
                 let slot = Slot::turn("fixture", &fenced);
-                let view = control.prepare_agent_input(&fenced, original["run_id"].as_str().unwrap(), true).await.unwrap().view.unwrap();
+                let view = control.prepare_agent_input(&fenced, original["run_id"].as_str().unwrap(), Some(&control.store.clients.snapshot())).await.unwrap().view.unwrap();
                 let (lost, missing) = watch::channel(None);
                 let actual_completion = {
                     let mut entries = control.agent_handlers.entries.lock().await;
