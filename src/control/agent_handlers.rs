@@ -149,6 +149,26 @@ pub(super) struct AgentTurnSettings {
     pub(super) effort: Option<String>,
 }
 
+pub(super) struct AgentInputDecision {
+    pub open_turn: Option<String>,
+    pub view: Option<AgentTurnView>,
+    pub cleanup_confirmed: bool,
+    pub ended_work: Vec<EndedAgentWork>,
+}
+
+pub(super) fn open_agent_decision_turn(
+    db: &rusqlite::Connection,
+    run: &str,
+) -> Result<Option<String>, crate::storage::StorageError> {
+    Ok(db
+        .query_row(
+            "SELECT id FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting')",
+            [run],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 pub(super) struct AgentTurnView {
     pub(super) slot: Slot,
     pub(super) token: String,
@@ -819,60 +839,94 @@ impl Control {
         read_check(receive).await
     }
 
-    pub(super) async fn agent_turn_view(&self, thread: &str) -> Option<AgentTurnView> {
-        let entries = self.agent_handlers.entries.lock().await;
-        entries.values().find_map(|handler| {
-            let slot = &handler.slot;
-            (slot.thread.as_deref() == Some(thread)
-                && !handler.needs_replacement(&handler.generation)
-                && self
-                    .require_agent_generation(&slot.connection, &handler.generation)
-                    .is_ok())
-            .then(|| {
-                Some(AgentTurnView {
-                    slot: slot.clone(),
-                    token: handler.token.clone(),
-                    session_id: handler.session_id.clone(),
-                    wake_turn: handler.wake_turn.clone(),
-                    settings: handler.settings.clone()?,
-                })
-            })
-            .flatten()
-        })
-    }
-
-    pub(super) async fn wait_agent_thread_cleanup(
+    pub(super) async fn prepare_agent_input(
         &self,
         thread: &str,
-        wait: bool,
-    ) -> (bool, Vec<EndedAgentWork>) {
-        let pending: Vec<_> = self
-            .agent_handlers
-            .retiring
-            .lock()
-            .await
-            .iter()
-            .filter(|(slot, _)| slot.thread.as_deref() == Some(thread))
-            .map(|(slot, retirement)| (slot.clone(), retirement.clone()))
-            .collect();
-        let mut work = Vec::new();
-        let mut all_confirmed = true;
-        for (slot, retirement) in pending {
-            let confirmed = if wait {
-                confirm_cleanup(retirement.completion.clone()).await
+        run: &str,
+        agent: bool,
+    ) -> Result<AgentInputDecision, ApiError> {
+        loop {
+            let run = run.to_owned();
+            let open_turn = self
+                .store
+                .database
+                .call(move |db| open_agent_decision_turn(db, &run))
+                .await
+                .map_err(storage_error)?;
+            let entries = if agent {
+                Some(self.agent_handlers.entries.lock().await)
             } else {
-                retirement
-                    .completion
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|status| status.group_cleanup_confirmed)
+                None
             };
-            all_confirmed &= confirmed;
-            if confirmed && retirement.untold.is_some() {
-                work.push(EndedAgentWork { slot, retirement });
+            let retiring = self.agent_handlers.retiring.lock().await;
+            let mut cleanup_confirmed = true;
+            let mut view = None;
+            for handler in entries
+                .iter()
+                .flat_map(|entries| entries.values())
+                .filter(|handler| handler.slot.thread.as_deref() == Some(thread))
+            {
+                let closed = handler.completion.has_changed().is_err();
+                if let Some(status) = handler.completion.borrow().as_ref() {
+                    cleanup_confirmed &= status.group_cleanup_confirmed;
+                    continue;
+                }
+                if closed {
+                    cleanup_confirmed = false;
+                    continue;
+                }
+                if !handler.invalidated
+                    && self
+                        .require_agent_generation(&handler.slot.connection, &handler.generation)
+                        .is_ok()
+                    && let Some(settings) = &handler.settings
+                {
+                    view = Some(AgentTurnView {
+                        slot: handler.slot.clone(),
+                        token: handler.token.clone(),
+                        session_id: handler.session_id.clone(),
+                        wake_turn: handler.wake_turn.clone(),
+                        settings: settings.clone(),
+                    });
+                }
             }
+            let mut ended_work = Vec::new();
+            let mut waiting = None;
+            for (slot, retirement) in retiring
+                .iter()
+                .filter(|(slot, _)| slot.thread.as_deref() == Some(thread))
+            {
+                let closed = retirement.completion.has_changed().is_err();
+                match retirement.completion.borrow().as_ref() {
+                    Some(status) if status.group_cleanup_confirmed => {
+                        if retirement.untold.is_some() {
+                            ended_work.push(EndedAgentWork {
+                                slot: slot.clone(),
+                                retirement: retirement.clone(),
+                            });
+                        }
+                    }
+                    None if !closed && agent => {
+                        waiting = Some(retirement.completion.clone());
+                    }
+                    _ if agent => cleanup_confirmed = false,
+                    _ => {}
+                }
+            }
+            drop(retiring);
+            drop(entries);
+            if cleanup_confirmed && let Some(completion) = waiting {
+                // Take the entire decision again after a wait, including the open Turn ID.
+                let _ = confirm_cleanup(completion).await;
+                continue;
+            }
+            return Ok(AgentInputDecision {
+                open_turn,
+                view,
+                cleanup_confirmed,
+                ended_work,
+            });
         }
-        (all_confirmed, work)
     }
 
     pub(super) async fn acknowledge_ended_agent_work(&self, work: Vec<EndedAgentWork>) {
@@ -1659,7 +1713,7 @@ impl Control {
                 ));
             }
         }
-        // A published lane is a prompted Turn that owns the native cycle. A lane
+        // A published lane owns the native cycle, even before its first pull. A lane
         // whose finish already settled is only waiting to be retired.
         let result = if handler
             .turns
@@ -6713,13 +6767,17 @@ mod tests {
             }).await;
 
             use shellboy_protocol::notification::NotificationDescriptor;
-            let notice_count = async |thread: &str| {
+            let history_window = async |thread: &str| {
                 let (history, _) = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
                     thread_id: thread.into(), ordinal: Some(0), before: 0, after: 50,
                     node_id: None, expect_node_id: None, excerpt_chars: 32, items: false,
                     include_placement: false, include_observation: false, observe_node_ids: vec![],
                     outstanding_operation_ids: vec![], terminal_reply_id: None,
                 }), None).await;
+                history
+            };
+            let notice_count = async |thread: &str| {
+                let history = history_window(thread).await;
                 history["items"].as_array().unwrap().iter().filter_map(|node| {
                     let fact = node.pointer("/provenance/notification")?;
                     Some(serde_json::from_value::<NotificationDescriptor>(fact.clone()).unwrap())
@@ -6820,6 +6878,36 @@ mod tests {
                 assert!(confirm_cleanup(actual_completion).await);
                 // Only tear down the injected marker after proving it never cleared on Retry.
                 assert!(control.agent_handlers.retiring.lock().await.remove(&slot).is_some());
+            }).await;
+
+            Box::pin(async {
+                // An exited idle handler remains in entries. A terminal report that
+                // cannot prove cleanup must fence input, not only the next spawn.
+                let thread = create().await;
+                let (_, original) = send(&thread, "first input before idle exit").await;
+                assert_eq!(finish(&key_of(&thread).await, &original, false).await["kind"], "reported");
+                run_ended(&original["run_id"]).await;
+                let slot = Slot::turn("fixture", &thread);
+                let mut completion = {
+                    let entries = control.agent_handlers.entries.lock().await;
+                    let handler = &entries[&slot];
+                    handler.handle.stop();
+                    handler.completion.clone()
+                };
+                let mut terminal = completion.wait_for(Option::is_some).await.unwrap().clone().unwrap();
+                terminal.group_cleanup_confirmed = false;
+                let (_report, unconfirmed) = watch::channel(Some(terminal));
+                control.agent_handlers.entries.lock().await.get_mut(&slot).unwrap().completion = unconfirmed;
+                let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                    human: true, thread_id: Some(thread.clone()), text: "input waits behind uncertain cleanup".into(),
+                    deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
+                    resume_recovery: false,
+                }), None).await;
+                assert_eq!(grant_settle_run_end(&data, sent["run_id"].as_str().unwrap()).await["status"], "recovery_wait");
+                let history = history_window(&thread).await;
+                assert_eq!(history["items"].as_array().unwrap().iter().filter(|node| node["kind"] == "user").count(), 1, "a refused preparation must not admit its input");
+                // Restore the fixture's actual completion for normal teardown.
+                control.agent_handlers.entries.lock().await.get_mut(&slot).unwrap().completion = completion;
             }).await;
 
             Box::pin(async {
