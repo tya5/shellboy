@@ -261,7 +261,10 @@ async fn drive_inner(
         let profile = preparation_profile(&control, &thread).await?;
         let preparation_clients = if let Some(held) = wake.as_ref() {
             if profile.as_deref() != Some(held.profile.as_str()) {
-                wake_failure = Some(conflict("Agent wake connection changed"));
+                wake_failure = Some(ApiError::new(
+                    ErrorCode::OperationConflict,
+                    "Agent wake connection changed",
+                ));
                 continue;
             }
             let opener = held
