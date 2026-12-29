@@ -1932,10 +1932,6 @@ impl Control {
             self.retire_agent_connection_slot(&connection, &thread, revision)
                 .await;
         }
-        if let Some((connection, thread, revision)) = effects.reset_agent_slot {
-            self.reset_agent_settings_slot(&connection, &thread, revision)
-                .await;
-        }
         for thread in effects.changed_threads {
             self.notify_thread_changed(&thread, false);
         }

@@ -65,7 +65,10 @@ struct Snapshot {
 }
 enum Next {
     Ready(Box<Snapshot>),
-    ReplaceAgentDirectory(super::agent_handlers::AgentTurnView),
+    ReplaceAgentSession(
+        super::agent_handlers::AgentTurnView,
+        Option<super::notification::Setting>,
+    ),
     UnconfirmedAgentCleanup,
     Idle,
     Recheck,
@@ -236,7 +239,7 @@ async fn drive_inner(
         let snapshot =
             match next_with_clients(&control, &thread, &slot.run_id, clients.clone()).await? {
                 Next::Recheck => continue,
-                Next::ReplaceAgentDirectory(_) | Next::UnconfirmedAgentCleanup => {
+                Next::ReplaceAgentSession(_, _) | Next::UnconfirmedAgentCleanup => {
                     unreachable!("replacement handled by next")
                 }
                 Next::Drain => {
@@ -1015,16 +1018,27 @@ async fn next_with_clients(
         let turn=turn.expect("an active or Revisit Turn was established");
         if !cleanup_confirmed { return Ok(Next::UnconfirmedAgentCleanup); }
         let wake_settings = if let Some(view) = agent_view {
-            let (profile, cwd): (String, String) = tx.query_row(
-                "SELECT profile_id,cwd FROM thread WHERE id=?1", [&thread], |r| Ok((r.get(0)?, r.get(1)?)),
+            use super::notification::Setting;
+            let (profile, cwd, saved_session): (String, String, Option<String>) = tx.query_row(
+                "SELECT profile_id,cwd,backend_session FROM thread WHERE id=?1", [&thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             if view.slot.connection() != profile {
-                None
-            } else if view.wake_turn.as_deref() == Some(&turn) {
+                return Ok(Next::ReplaceAgentSession(view, Some(Setting::Connection)));
+            }
+            if view.wake_turn.as_deref() == Some(&turn) {
                 Some((view.token, view.settings))
-            } else if view.settings.cwd != std::path::Path::new(&cwd) {
-                return Ok(Next::ReplaceAgentDirectory(view));
             } else {
+                if view.settings.cwd != std::path::Path::new(&cwd) {
+                    return Ok(Next::ReplaceAgentSession(view, Some(Setting::Cwd)));
+                }
+                let saved_session = saved_session.as_deref().and_then(|raw| {
+                    clients.agent(&profile).and_then(|agent| {
+                        crate::config::AgentSession::recover(raw, &profile, &agent.definition)
+                    })
+                });
+                if view.session_id != saved_session {
+                    return Ok(Next::ReplaceAgentSession(view, None));
+                }
                 None
             }
         } else { None };
@@ -1071,8 +1085,8 @@ async fn next_with_clients(
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
     let result = match result {
-        Ok(Next::ReplaceAgentDirectory(view)) => control
-            .replace_agent_directory(view)
+        Ok(Next::ReplaceAgentSession(view, setting)) => control
+            .replace_agent_session(view, setting)
             .await
             .map(|()| Next::Recheck),
         Ok(Next::UnconfirmedAgentCleanup) => Err(super::agent_handlers::unconfirmed_cleanup()),
