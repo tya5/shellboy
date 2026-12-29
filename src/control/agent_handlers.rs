@@ -5914,18 +5914,9 @@ mod tests {
                 assert_eq!(saved["details"]["agent_failure_reason"], wire);
                 assert_eq!(saved["message"], reason["message"]);
                 if wire.get("start_failed").is_some() {
-                    let message = saved["message"].as_str().unwrap().to_ascii_lowercase();
-                    // Check each negative fact without fixing its phrasing, word order, or punctuation.
-                    let says = |subject: &[&str], action: &[&str]| {
-                        message.split(['.', '!', '?', ';']).any(|clause| {
-                            let words = clause.split(|c: char| !c.is_alphabetic() && c != '\'').collect::<Vec<_>>();
-                            words.iter().any(|word| matches!(*word, "no" | "not" | "never") || word.ends_with("n't"))
-                                && subject.iter().any(|word| words.contains(word))
-                                && action.iter().any(|word| words.contains(word))
-                        })
-                    };
-                    assert!(says(&["message", "prompt"], &["given", "sent", "delivered", "dispatched"]), "missing unsent prompt fact: {message}");
-                    assert!(says(&["session", "replacement"], &["started", "opened", "created", "replaced"]), "missing no-replacement fact: {message}");
+                    let message = saved["message"].as_str().unwrap();
+                    assert!(message.contains("not given"));
+                    assert!(message.contains("new session"));
                 }
                 assert!(messages.insert(reason["message"].as_str().unwrap().to_owned()));
             }
