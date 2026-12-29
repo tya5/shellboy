@@ -4735,6 +4735,11 @@ async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
         .unwrap()
         .result;
     assert_eq!(status["state"], "stopped");
+    control.apply_effects(Some(between_effect)).await;
+    crate::test_watchdog::watchdog("intervening compaction settles", between_settled)
+        .await
+        .unwrap()
+        .unwrap();
     let hold = boundary.lock().await;
     let edit_id = owner.operation_epoch.mint();
     let edit = control
@@ -4766,7 +4771,6 @@ async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
     let ended = control.store.execute(stop(), None).await.unwrap();
     assert_eq!(ended.result["state"], "stopped");
 
-    control.apply_effects(Some(between_effect)).await;
     control.apply_effects(Some(edit)).await;
     control.apply_effects(Some(after_effect)).await;
     crate::test_watchdog::watchdog("later batch starts", running(edit_id, &mut changes))
@@ -4774,11 +4778,16 @@ async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
         .unwrap();
     control.apply_effects(Some(late)).await;
     drop(hold);
-    for (operation, receiver) in [(between_id, between_settled)].into_iter().chain(later) {
-        crate::test_watchdog::watchdog("later operation settles", receiver)
-            .await
-            .unwrap()
-            .unwrap();
+    for (operation, receiver) in [(between_id, None)]
+        .into_iter()
+        .chain(later.map(|(id, receiver)| (id, Some(receiver))))
+    {
+        if let Some(receiver) = receiver {
+            crate::test_watchdog::watchdog("later operation settles", receiver)
+                .await
+                .unwrap()
+                .unwrap();
+        }
         let result = control
             .store
             .execute(read(operation), None)
