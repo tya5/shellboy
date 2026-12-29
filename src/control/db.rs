@@ -3768,7 +3768,6 @@ pub(crate) fn recovery_rewind_tx(
     {
         result.changed_threads.push(branch.to_owned());
     }
-    withdraw_deleted_senders(tx, thread, now, &mut result).map_err(sql_error)?;
     result.quiet_wake_threads = super::reply::terminal_tx(
         tx,
         run,

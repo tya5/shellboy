@@ -222,9 +222,9 @@ pub(crate) fn plan_admission_tx(
     // lies before the caller frontier, defer that caller suffix rather than
     // admitting a reply whose question fell outside this transaction's window.
     const QUESTION_PREFIX: usize = 129;
-    let questions=db.prepare(
-        "SELECT r.message_node_id, r.created_at, n.rowid FROM receipt r JOIN node n ON n.id=r.message_node_id WHERE r.target_thread_id=?1 AND r.state='applied' AND r.path_admission='unadmitted' AND r.run_id IS NULL AND r.turn_id IS NULL AND json_extract(r.result_json,'$.to_human')=1 AND json_extract(r.result_json,'$.reply.state') IN ('pending','replied') ORDER BY r.created_at,n.rowid LIMIT 130",
-    )?.query_map([thread],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let questions=db.prepare(concat!(
+        "SELECT r.message_node_id, r.created_at, n.rowid FROM receipt r JOIN node n ON n.id=r.message_node_id WHERE r.target_thread_id=?1 AND r.state='applied' AND r.path_admission='unadmitted' AND r.run_id IS NULL AND r.turn_id IS NULL AND json_extract(r.result_json,'$.to_human')=1 AND json_extract(r.result_json,'$.reply.state') IN ('pending','replied') AND ", super::reply::excludes_deleted_asker!(), " ORDER BY r.created_at,n.rowid LIMIT 130",
+    ))?.query_map([thread],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut cutoff: Option<(String, i64)> = None;
     let mut deferred_reply_nodes = Vec::new();
     for (index, (question, created, rowid)) in questions.into_iter().enumerate() {

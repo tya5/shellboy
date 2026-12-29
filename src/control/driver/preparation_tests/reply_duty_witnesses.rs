@@ -435,13 +435,21 @@ async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
     let (root, owner, control) = agent_fixture().await;
     let sender = create(&control).await;
     let receiver = create(&control).await;
-    let ask = id();
-    let (s, r, m) = (sender.clone(), receiver.clone(), ask.clone());
+    let candidates = [(id(), "accepted"), (id(), "held"), (id(), "applied")];
+    let stored = candidates.clone();
+    let (s, r) = (sender.clone(), receiver.clone());
     control.store.database.call(move |db| {
         let tx = db.transaction()?;
-        // Seed an earlier accepted, unselected Ask on an otherwise idle Thread.
-        tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user',?2,'{}')", params![m, now()])?;
-        tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES(?1,?1,?2,?3,?1,'accepted','unadmitted',?4,?5)", params![m, json!({"kind":"model","thread_id":s}).to_string(),r,now(),json!({"expect_reply":true,"reply":{"state":"pending"}}).to_string()])?;
+        // The attachment merges the accepted prefix and then staged named questions.
+        for (m, state) in stored {
+            let mut request = json!({"expect_reply":true,"reply":{"state":"pending"}});
+            if state == "applied" {
+                request["to_human"] = json!(1);
+                request["ask_name"] = json!("reviewer");
+            }
+            tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user',?2,'{}')", params![m, now()])?;
+            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES(?1,?1,?2,?3,?1,?4,'unadmitted',?5,?6)", params![m,json!({"kind":"model","thread_id":s}).to_string(),r,state,now(),request.to_string()])?;
+        }
         tx.commit()?;
         Ok(())
     }).await.unwrap();
@@ -494,27 +502,33 @@ async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
         .unwrap()
         .result;
     assert_eq!(added[0]["delivery_status"], "applied");
-    let (r, m) = (receiver, ask.clone());
-    let selected = control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM thread_path WHERE thread_id=?1 AND node_id=?2)",
-                params![r, m],
-                |row| row.get::<_, bool>(0),
-            )?)
-        })
-        .await
-        .unwrap();
-    assert!(!selected);
-    let before = details(&control, &ask).await;
-    assert_eq!(before["delivery_status"], "accepted");
-    assert_eq!(before["reply"]["state"], "pending");
+    let source = added[0]["source_node_id"].as_str().unwrap();
+    let history = command(
+        &control,
+        Command::HistoryWindow(
+            serde_json::from_value(json!({
+                "thread_id": receiver, "node_id":source, "before":16, "after":0, "items":true
+            }))
+            .unwrap(),
+        ),
+        None,
+    )
+    .await
+    .unwrap();
+    let history = history["items"].as_array().unwrap();
+    assert!(history.iter().any(|row| row["node_id"] == source));
+    for (ask, expected) in &candidates {
+        assert!(!history.iter().any(|row| row["node_id"] == ask.as_str()));
+        let before = details(&control, ask).await;
+        assert_eq!(before["delivery_status"], *expected);
+        assert_eq!(before["reply"]["state"], "pending");
+    }
     let job = control.gc.start_history().await.unwrap().unwrap();
     assert!(complete_history_gc(&control, &job).await);
-    let after = details(&control, &ask).await;
-    assert_eq!(after["delivery_status"], "cancelled");
-    assert_eq!(after["reply"]["cancel_reason"], "sender_deleted");
+    for (ask, _) in &candidates {
+        let after = details(&control, ask).await;
+        assert_eq!(after["delivery_status"], "cancelled");
+        assert_eq!(after["reply"]["cancel_reason"], "sender_deleted");
+    }
     close(control, owner).await;
 }
