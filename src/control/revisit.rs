@@ -85,7 +85,7 @@ pub(super) fn release_tx(
         |r| r.get(0),
     )?;
     let turn =
-        super::state::create_turn_tx(tx, thread, run, at, at, input_operation_id.as_deref(), None)?;
+        super::state::create_turn_tx(tx, thread, run, at, at, input_operation_id.as_deref())?;
     let context = json!({"reason":reason,"run_id":run,"turn_id":turn,"admitted_at":at}).to_string();
     for (receipt, node) in rows {
         tx.execute("UPDATE receipt SET state='accepted',hold_reason=NULL,run_id=?2,turn_id=?3,updated_at=?4,result_json=json_set(COALESCE(result_json,'{}'),'$.assignment','new_turn','$.delivery_status','accepted','$.run_id',?2,'$.turn_id',?3,'$.delivery_context',json(?5)) WHERE id=?1",params![receipt,run,turn,at,context])?;

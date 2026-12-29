@@ -910,13 +910,24 @@ async fn manual_recovery_wakes_idle_asker_and_retry_delivers_reply() {
 }
 
 #[tokio::test]
-async fn failure_before_notice_link_returns_notice_to_thread() {
-    recovery_notice_witness(NoticeCase::FailBeforeLink).await;
+async fn preparation_failure_parks_and_retry_admits_pending_notice() {
+    recovery_notice_witness(NoticeCase::Preparation).await;
 }
 
 #[tokio::test]
 async fn failure_after_notice_link_settles_delivery() {
     recovery_notice_witness(NoticeCase::FailAfterLink).await;
+}
+
+#[tokio::test]
+async fn delegated_failure_after_notice_admission_settles_delivery() {
+    recovery_notice_witness(NoticeCase::Delegated).await;
+}
+
+#[tokio::test]
+async fn additional_driving_input_preserves_recovery_wait() {
+    recovery_notice_witness(NoticeCase::Message).await;
+    recovery_notice_witness(NoticeCase::ShellEnd).await;
 }
 
 #[tokio::test]
@@ -930,23 +941,53 @@ async fn unadmitted_recovery_notice_survives_owner_restart() {
     recovery_notice_witness(NoticeCase::Restart).await;
 }
 
+#[tokio::test]
+async fn interrupted_recovery_keeps_partial_attempt_without_waking_asker() {
+    recovery_notice_witness(NoticeCase::Interrupted).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NoticeCase {
     Reply,
-    FailBeforeLink,
+    Preparation,
     FailAfterLink,
+    Delegated,
+    Message,
+    ShellEnd,
     AutoResume,
     ManualResume,
+    Interrupted,
     Restart,
 }
 
 async fn recovery_notice_witness(case: NoticeCase) {
-    let extra = if case == NoticeCase::ManualResume {
-        "[recovery]\nauto_retry_usage_limit=false\n"
-    } else {
-        ""
+    let extra = match case {
+        NoticeCase::ManualResume => "[recovery]\nauto_retry_usage_limit=false\n",
+        NoticeCase::Delegated => {
+            "[connections.notice_agent]\nkind='agent'\nhandler.command=['unused-fixture-handler']\n"
+        }
+        _ => "",
     };
     let (root, owner, control, initial) = fixture_with_config("http://127.0.0.1:9/v1", extra).await;
+    let initial = if case == NoticeCase::Delegated {
+        let result = command(
+            &control,
+            Command::ThreadCreate(ThreadCreateArgs {
+                agents: None,
+                connection: Some("notice_agent".into()),
+                cwd: None,
+                model: Some("fixture".into()),
+                effort: None,
+                parent_thread_id: None,
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        send(&control, result["thread_id"].as_str().unwrap()).await
+    } else {
+        initial
+    };
     let asker = ready(&control, &initial).await;
     let asker_attempt = start(&control, &asker).await;
     let recipient = create(&control).await;
@@ -977,6 +1018,65 @@ async fn recovery_notice_witness(case: NoticeCase) {
             json!({"usage_limit":{"kind":"usage_limit_reached","resets_at":2_000_000_000}}),
         );
     }
+    if case == NoticeCase::Interrupted {
+        let turn = parked.turn.clone();
+        let partial = attempt.clone();
+        control
+            .store
+            .database
+            .call(move |db| {
+                let tx = db.transaction()?;
+                // Exercise an interruption marker with an otherwise matching report;
+                // a stale generation would be refused independently of the marker.
+                tx.execute(
+                    "UPDATE turn SET interrupt_requested_at=?2 WHERE id=?1",
+                    params![turn, now()],
+                )?;
+                crate::model::request_path::incomplete_attempt(
+                    &tx,
+                    &partial,
+                    &json!({"raw_response":{"output_text":"partial recovery witness"}}),
+                    &now(),
+                )?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(
+            recover_with_observation(&control, &parked, failure, None, None, vec![attempt], None)
+                .await
+                .unwrap()
+        );
+        let audit_turn = parked.turn.clone();
+        control.store.database.call(move |db| {
+            // Incomplete output stays in the audit, not the selected path.
+            let output: String = db.query_row("SELECT json_extract(payload_json,'$.raw_response.output_text') FROM node WHERE turn_id=?1 AND kind='incomplete_response'", [audit_turn], |row| row.get(0))?;
+            assert_eq!(output, "partial recovery witness");
+            Ok(())
+        }).await.unwrap();
+        let status = command(
+            &control,
+            Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                thread_id: Some(asker.thread.clone()),
+                display: false,
+                include_execution: false,
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(status["run_id"].is_null());
+        super::super::super::turn_interrupt::acknowledge(&control, &parked.thread, &parked.run)
+            .await
+            .unwrap();
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        close(control, owner).await;
+        return;
+    }
     recover(&control, &parked, failure.clone(), None)
         .await
         .unwrap();
@@ -1005,10 +1105,6 @@ async fn recovery_notice_witness(case: NoticeCase) {
     assert_eq!(
         details(&control, &request.message_id).await["reply"]["state"],
         "pending"
-    );
-    let notice = format!(
-        "event-reply-recovery-{}-{}-{}",
-        parked.turn, parked.generation, asker.thread
     );
     if case == NoticeCase::Restart {
         control
@@ -1042,7 +1138,9 @@ async fn recovery_notice_witness(case: NoticeCase) {
         let normal = ready(&control, &send(&control, &asker.thread).await).await;
         assert_ne!(normal.run, run);
         assert_eq!(
-            recovery_notice_count(&control, &asker.thread, &notice).await,
+            recovery_notices(&control, &asker.thread, &parked.run)
+                .await
+                .len(),
             1
         );
         let attempt = start(&control, &normal).await;
@@ -1054,64 +1152,98 @@ async fn recovery_notice_witness(case: NoticeCase) {
         close(control, owner).await;
         return;
     }
-    if case == NoticeCase::FailBeforeLink {
-        assert_eq!(
-            recovery_notice_count(&control, &asker.thread, &notice).await,
-            0
+    if case == NoticeCase::Preparation {
+        assert!(
+            recovery_notices(&control, &asker.thread, &parked.run)
+                .await
+                .is_empty()
         );
         recover_preparation(&control, asker.thread.clone(), run.clone(), failure.clone())
             .await
             .unwrap();
-    } else {
-        let Next::Ready(snapshot) = next(&control, &asker.thread, &run).await.unwrap() else {
-            panic!("notice did not open a Turn");
-        };
+        assert_notice_parked(&control, &run).await;
+        read(Command::RunRetry(RunRetryArgs::exact(run.clone())))
+            .await
+            .unwrap();
+    }
+    if case == NoticeCase::Message {
+        send(&control, &asker.thread).await;
+    } else if case == NoticeCase::ShellEnd {
+        let (thread, run) = (asker.thread.clone(), run.clone());
+        control.store.database.call(move |db| {
+            let tx = db.transaction()?;
+            let event = id();
+            tx.execute("INSERT INTO event(id,kind,source_json,target_thread_id,target_run_id,payload_ref_json,created_at) VALUES(?1,'shell_ended','{}',?2,?3,?4,?5)",params![event,thread,run,json!({"execution_id":"fixture","state":"exited","exit_code":0}).to_string(),now()])?;
+            tx.execute("INSERT INTO delivery(event_id,recipient_id,state) VALUES(?1,?2,'pending')",params![event,run])?;
+            tx.commit()?;
+            Ok(())
+        }).await.unwrap();
+    }
+    let Next::Ready(snapshot) = next(&control, &asker.thread, &run).await.unwrap() else {
+        panic!("notice did not join a Turn");
+    };
+    let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+    assert_eq!(notices.len(), 1);
+    let ids = notices[0].1["change"]["message_ids"].as_array().unwrap();
+    assert!(ids.contains(&json!(request.message_id)));
+    if let Some(second) = &second {
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&json!(second.message_id)));
         assert_eq!(
-            recovery_notice_count(&control, &asker.thread, &notice).await,
-            1
+            details(&control, &second.message_id).await["reply"]["state"],
+            "pending"
         );
-        if let Some(second) = &second {
-            let notices: Vec<_> = snapshot
-                .input
-                .as_ref()
-                .unwrap()
-                .items()
-                .map(Value::to_string)
-                .filter(|item| item.contains("reply_recovery_wait"))
-                .collect();
-            assert_eq!(notices.len(), 1);
-            for request in [&request, second] {
-                assert!(notices[0].contains(&request.message_id));
-                assert_eq!(
-                    details(&control, &request.message_id).await["reply"]["state"],
-                    "pending"
-                );
-            }
-        }
-        if case == NoticeCase::FailAfterLink {
-            recover(&control, &snapshot, failure.clone(), None)
-                .await
-                .unwrap();
-        } else {
-            let attempt = start(&control, &snapshot).await;
-            finish(&control, &snapshot, &attempt).await;
-        }
+    }
+    if matches!(case, NoticeCase::Message | NoticeCase::ShellEnd) {
+        assert!(fail_turn::<()>(&control, &snapshot, failure).await.is_err());
+        assert_notice_parked(&control, &run).await;
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        close(control, owner).await;
+        return;
+    }
+    if case == NoticeCase::FailAfterLink {
+        fail_turn::<()>(&control, &snapshot, failure.clone())
+            .await
+            .unwrap();
+    } else if case == NoticeCase::Delegated {
+        let attempt = start(&control, &snapshot).await;
+        assert!(
+            recover_with_observation(
+                &control,
+                &snapshot,
+                failure.clone(),
+                Some(attempt),
+                None,
+                Vec::new(),
+                Some(AgentFailureReport {
+                    usage: None,
+                    reason: None,
+                    reported_selection: None
+                })
+            )
+            .await
+            .unwrap()
+        );
+    } else {
+        let attempt = start(&control, &snapshot).await;
+        finish(&control, &snapshot, &attempt).await;
     }
     assert!(matches!(
         next(&control, &asker.thread, &run).await.unwrap(),
         Next::Done
     ));
-    if matches!(case, NoticeCase::FailBeforeLink | NoticeCase::FailAfterLink) {
-        let admitted = case == NoticeCase::FailAfterLink;
-        assert_eq!(
-            recovery_notice_count(&control, &asker.thread, &notice).await,
-            usize::from(admitted)
-        );
+    if matches!(
+        case,
+        NoticeCase::Preparation | NoticeCase::FailAfterLink | NoticeCase::Delegated
+    ) {
         let normal = ready(&control, &send(&control, &asker.thread).await).await;
         assert_ne!(normal.run, run);
         assert_eq!(
-            recovery_notice_count(&control, &asker.thread, &notice).await,
-            1
+            recovery_notices(&control, &asker.thread, &parked.run).await,
+            notices
         );
     } else if case == NoticeCase::Reply {
         read(Command::RunRetry(RunRetryArgs::exact(parked.run.clone())))
@@ -1138,14 +1270,13 @@ async fn recovery_notice_witness(case: NoticeCase) {
         else {
             panic!("second park did not open a Turn");
         };
-        let second_notice = format!(
-            "event-reply-recovery-{}-{}-{}",
-            retried.turn, retried.generation, asker.thread
-        );
-        assert_ne!(notice, second_notice);
-        assert_eq!(
-            recovery_notice_count(&control, &asker.thread, &second_notice).await,
-            1
+        let after = recovery_notices(&control, &asker.thread, &parked.run).await;
+        assert_eq!(after.len(), 2);
+        assert!(after.contains(&notices[0]));
+        assert!(
+            after
+                .iter()
+                .any(|(_, notice)| notice["change"]["generation"] == retried.generation)
         );
         let attempt = start(&control, &second_turn).await;
         finish(&control, &second_turn, &attempt).await;
@@ -1176,8 +1307,23 @@ async fn recovery_notice_witness(case: NoticeCase) {
     close(control, owner).await;
 }
 
-async fn recovery_notice_count(control: &Control, thread: &str, node: &str) -> usize {
-    command(
+async fn assert_notice_parked(control: &Control, run: &str) {
+    let status = command(
+        control,
+        Command::RunGet(crate::protocol::RunTarget { run_id: run.into() }),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(status["recovery_hint"].is_string());
+}
+
+async fn recovery_notices(
+    control: &Control,
+    thread: &str,
+    recipient_run: &str,
+) -> Vec<(String, Value)> {
+    let history = command(
         control,
         Command::HistoryWindow(
             serde_json::from_value(json!({"thread_id":thread,"before":40,"after":0})).unwrap(),
@@ -1185,10 +1331,34 @@ async fn recovery_notice_count(control: &Control, thread: &str, node: &str) -> u
         None,
     )
     .await
-    .unwrap()["items"]
+    .unwrap();
+    let mut notices = Vec::new();
+    for item in history["items"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|item| item["node_id"] == node)
-        .count()
+        .filter(|item| item["kind"] == "event")
+    {
+        let node = item["node_id"].as_str().unwrap();
+        let body = command(
+            control,
+            Command::HistoryRead(serde_json::from_value(json!({"node_id":node})).unwrap()),
+            None,
+        )
+        .await
+        .unwrap();
+        let Some(text) = body["text"].as_str() else {
+            continue;
+        };
+        let Some(json_start) = text.find('{') else {
+            continue;
+        };
+        if let Ok(notice) = serde_json::from_str::<Value>(&text[json_start..])
+            && notice["kind"] == "reply_recovery_wait"
+            && notice["change"]["run_id"] == recipient_run
+        {
+            notices.push((node.to_owned(), notice));
+        }
+    }
+    notices
 }

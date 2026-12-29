@@ -1840,7 +1840,7 @@ impl Control {
                         return refused("turn_active");
                     }
                     let now = state::now();
-                    let turn = state::create_turn_tx(&tx, &target, &run, &now, &now, None, None)?;
+                    let turn = state::create_turn_tx(&tx, &target, &run, &now, &now, None)?;
                     tx.commit()?;
                     Ok(json!({"kind":"started","run_id":run,"turn_id":turn}))
                 })

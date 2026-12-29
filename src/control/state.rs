@@ -22,22 +22,13 @@ pub(super) fn create_turn_tx(
     created_at: &str,
     started_at: &str,
     input_operation_id: Option<&str>,
-    opening_notice: Option<&str>,
 ) -> rusqlite::Result<String> {
     let turn = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES(?1,?2,?3,'preparing',?4)",
         params![turn, thread, run, created_at],
     )?;
-    super::context::turn_started(
-        tx,
-        thread,
-        run,
-        &turn,
-        started_at,
-        input_operation_id,
-        opening_notice,
-    )?;
+    super::context::turn_started(tx, thread, run, &turn, started_at, input_operation_id)?;
     Ok(turn)
 }
 
@@ -308,7 +299,7 @@ pub(super) fn recover_turn_with_outputs(
 ) -> Result<bool, crate::storage::StorageError> {
     let (outputs, notices) = effects;
     let reason = recovery_reason(error, super::usage_limit_retry::retained_reset(tx, turn)?);
-    let changed=tx.execute("UPDATE turn SET state='recovery_wait',recovery_reason_json=?2 WHERE id=?1 AND generation=?3 AND state IN ('preparing','running','waiting') AND interrupt_requested_at IS NULL AND EXISTS(SELECT 1 FROM run r WHERE r.id=turn.run_id AND r.state='live')",params![turn,reason.to_string(),generation])?;
+    let changed=tx.execute("UPDATE turn SET state='recovery_wait',recovery_reason_json=?2 WHERE id=?1 AND generation=?3 AND state IN ('preparing','running','waiting')",params![turn,reason.to_string(),generation])?;
     if changed > 0 {
         let mut stmt = tx.prepare("UPDATE attachment_delivery SET status='held' WHERE thread_id=?1 AND status='accepted' RETURNING node_id")?;
         let nodes = stmt.query_map([thread], |row| row.get::<_, String>(0))?;
@@ -326,50 +317,6 @@ pub(super) fn recover_turn_with_outputs(
         notices.record(tx, thread, run, turn, generation, &reason)?;
     }
     Ok(changed > 0)
-}
-
-/// A notice-only failure releases the unadmitted offer or settles its linked delivery.
-pub(super) fn fail_recovery_notice_tx(
-    tx: &rusqlite::Transaction<'_>,
-    run: &str,
-    turn: &str,
-    generation: i64,
-    error: &ApiError,
-) -> Result<bool, StorageError> {
-    let opening: Option<String> = tx
-        .query_row(
-            "SELECT json_extract(e.payload_ref_json,'$.change.opening_notice_event_id')
-         FROM event e JOIN turn u ON u.id=e.id JOIN run r ON r.id=u.run_id
-         WHERE e.id=?1 AND r.id=?2 AND r.state='live' AND u.interrupt_requested_at IS NULL
-         AND NOT EXISTS(SELECT 1 FROM receipt a WHERE a.run_id=?2 AND a.turn_id=?1)
-         AND NOT EXISTS(SELECT 1 FROM node n JOIN event other ON other.id=n.notification_event_id
-                        WHERE n.turn_id=?1 AND other.kind<>'context_changed')
-         AND json_extract(e.payload_ref_json,'$.change.attachment_admitted') IS NOT 1",
-            params![turn, run],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten();
-    let Some(opening) = opening else {
-        return Ok(false);
-    };
-    if !fail_turn_tx(tx, turn, generation, error)? {
-        return Ok(false);
-    }
-    let mut stmt = tx.prepare("SELECT e.id FROM node n JOIN event e ON e.id=n.notification_event_id WHERE n.turn_id=?1 AND e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait'")?;
-    let mut admitted_opening = false;
-    for event in stmt.query_map([turn], |r| r.get::<_, String>(0))? {
-        let event = event?;
-        admitted_opening |= event == opening;
-        super::message_delivery::settle_notification_tx(tx, &event, run, None)?;
-    }
-    if !admitted_opening {
-        tx.execute(
-            "DELETE FROM delivery WHERE event_id=?1 AND recipient_id=?2 AND state='pending'",
-            params![opening, run],
-        )?;
-    }
-    Ok(true)
 }
 
 /// Settle an open Turn as failed with its reason, without recovery. Used for a

@@ -731,8 +731,8 @@ The recovery-wait write stages one `reply_recovery_wait` context notice per
 live model asker of an applied request owned by the parking Run, unless Core
 can resume this wait itself. It saves idle asker activation in the transaction,
 wakes after commit, and never
-resumes parked or stopping askers. A Turn start records the notice that opened
-it. If the Turn fails with no assigned message or other driving input, it
-fails rather than parking: linked notices settle; an unlinked opening notice
-returns to the Thread without driving another Turn. Restart does not start a
+resumes parked or stopping askers. If a Turn fails after preparation with at least one admitted recovery notice,
+no assigned or applied message, and no other driving notice, it fails without
+parking and settles those notices. Preparation failure still parks normally;
+Retry can admit the pending notice. Restart does not start a
 Run for a saved notice.
