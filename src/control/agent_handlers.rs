@@ -5973,7 +5973,7 @@ mod tests {
             assert_eq!(exited.result.unwrap()["kind"], "retired");
             // The exited process's origin is revoked with it (#720).
             let refused = crate::ipc::call(&data, reply(message.clone()), None, Some(origin)).await.unwrap();
-            assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+            assert_eq!(refused.error.unwrap().details.unwrap()["reason"], "revoked");
             let not_a_launch = Command::AgentProcessRetire(ProcessRetireArgs { handler: handler.clone(), launch_id: quiet_pull });
             let refused = relay(not_a_launch, "pull-is-not-launch".into()).await;
             assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
@@ -6830,7 +6830,7 @@ mod tests {
                     invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash }), None).await;
                     release.send(()).unwrap();
                 });
-                assert_eq!(refused.error.unwrap().details.unwrap()["reason"], "revoked");
+                assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
                 loop {
                     publication.notify.notified().await;
                     let entries = control.agent_handlers.entries.lock().await;
