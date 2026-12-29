@@ -426,3 +426,95 @@ async fn deleted_asker_after_handoff_does_not_leave_reply_work() {
         close(control, owner).await;
     }
 }
+
+#[tokio::test]
+async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
+    use crate::attachments::{AttachmentInput, AttachmentService};
+    use crate::protocol::{AttachmentAddArgs, AttachmentKind};
+
+    let (root, owner, control) = agent_fixture().await;
+    let sender = create(&control).await;
+    let receiver = create(&control).await;
+    let ask = id();
+    let (s, r, m) = (sender.clone(), receiver.clone(), ask.clone());
+    control.store.database.call(move |db| {
+        let tx = db.transaction()?;
+        // Seed an earlier accepted, unselected Ask on an otherwise idle Thread.
+        tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user',?2,'{}')", params![m, now()])?;
+        tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES(?1,?1,?2,?3,?1,'accepted','unadmitted',?4,?5)", params![m, json!({"kind":"model","thread_id":s}).to_string(),r,now(),json!({"expect_reply":true,"reply":{"state":"pending"}}).to_string()])?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    command(
+        &control,
+        Command::ThreadDelete(ThreadDeleteArgs {
+            thread_id: sender,
+            descendants: false,
+            preview_marker: None,
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let path = root.path().join("idle.txt");
+    std::fs::write(&path, b"synthetic attachment").unwrap();
+    let services = AttachmentService::new(
+        control.store.database.clone(),
+        &control.store.config,
+        root.path().into(),
+        owner.instance_id.clone(),
+    );
+    let plan = services
+        .plan_explicit_add(
+            &receiver,
+            vec![AttachmentInput {
+                path: path.clone(),
+                kind: AttachmentKind::File,
+            }],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let added = control
+        .store
+        .execute_with_plan(
+            Request::new(
+                owner.operation_epoch.mint(),
+                Command::AttachmentAdd(AttachmentAddArgs {
+                    thread_id: Some(receiver.clone()),
+                    paths: vec![path.to_str().unwrap().into()],
+                    kind: AttachmentKind::File,
+                }),
+            ),
+            None,
+            plan,
+        )
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(added[0]["delivery_status"], "applied");
+    let (r, m) = (receiver, ask.clone());
+    let selected = control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM thread_path WHERE thread_id=?1 AND node_id=?2)",
+                params![r, m],
+                |row| row.get::<_, bool>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(!selected);
+    let before = details(&control, &ask).await;
+    assert_eq!(before["delivery_status"], "accepted");
+    assert_eq!(before["reply"]["state"], "pending");
+    let job = control.gc.start_history().await.unwrap().unwrap();
+    assert!(complete_history_gc(&control, &job).await);
+    let after = details(&control, &ask).await;
+    assert_eq!(after["delivery_status"], "cancelled");
+    assert_eq!(after["reply"]["cancel_reason"], "sender_deleted");
+    close(control, owner).await;
+}

@@ -25,6 +25,14 @@ macro_rules! open_reply {
 }
 pub(crate) use open_reply;
 
+/// Read-only input selection guard for a candidate receipt aliased as `r`.
+macro_rules! excludes_deleted_asker {
+    () => {
+        concat!("NOT (COALESCE(", $crate::control::reply::open_reply!("r."), ",0) AND json_extract(r.sender_json,'$.kind') IS 'model' AND EXISTS(SELECT 1 FROM thread s WHERE s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL))")
+    };
+}
+pub(super) use excludes_deleted_asker;
+
 /// A duty's owner Run: its delivery Run, or once reopened after an own ask, the
 /// Run that admitted that ask's answer or outcome (none until one does).
 /// Delivery provenance (`receipt.run_id`) never changes. Matches index

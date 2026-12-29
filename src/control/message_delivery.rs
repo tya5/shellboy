@@ -50,7 +50,7 @@ pub(crate) fn joinable_agent_input(
     limit: usize,
 ) -> rusqlite::Result<Vec<(String, String)>> {
     let held = db
-        .prepare(concat!("SELECT r.id,r.message_node_id FROM receipt r INDEXED BY receipt_target WHERE r.target_thread_id=?1 AND r.state='held' AND r.hold_reason=?2 AND NOT (COALESCE(", super::reply::open_reply!("r."), ",0) AND json_extract(r.sender_json,'$.kind') IS 'model' AND EXISTS(SELECT 1 FROM thread s WHERE s.id=json_extract(r.sender_json,'$.thread_id') AND s.deleted_at IS NOT NULL)) ORDER BY r.created_at,r.rowid LIMIT ?3"))?
+        .prepare(concat!("SELECT r.id,r.message_node_id FROM receipt r INDEXED BY receipt_target WHERE r.target_thread_id=?1 AND r.state='held' AND r.hold_reason=?2 AND ", super::reply::excludes_deleted_asker!(), " ORDER BY r.created_at,r.rowid LIMIT ?3"))?
         .query_map(params![thread, super::revisit::AGENT_TURN, limit as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let nodes = held

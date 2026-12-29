@@ -178,7 +178,9 @@ withdraws input not yet admitted or handed off to an agent. Admitted text stays
 and the recipient receives the existing notice. An outstanding agent handoff
 can still join without a reply instruction. Handback reads only the saved
 cancellation: it withdraws already-cancelled input and otherwise returns it to
-held for GC or a later admission to settle. GC never deletes a still-open reply.
+held for GC or a later admission to settle. Agent offer and assignment and
+attachment prefix selection skip open asks from deleted senders without writing
+to the receipt. GC never deletes a still-open reply.
 History/all collection then removes at most 128 eligible receipt rows per background-lane transaction before
 node marking, yielding between batches. Deletion, explicit collection, and
 startup resumption of pending history jobs are the existing triggers; no timer
