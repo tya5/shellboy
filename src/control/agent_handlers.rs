@@ -1417,8 +1417,6 @@ impl Control {
             .is_some_and(|capabilities| capabilities.mid_turn_input)
     }
 
-    /// Whether this Turn was opened for the agent's own cycle (#713).
-
     async fn drain_origins(&self, handler: &mut Handler) {
         let mut origins = self.origins.lock().await;
         for (_, process) in handler.processes.drain() {
