@@ -285,6 +285,39 @@ class PublicUpgradeArguments(unittest.TestCase):
         self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 51)
         self.assertEqual(db.execute('SELECT value FROM app_meta WHERE key=?', (key,)).fetchone(), ('{}',))
 
+    def test_open_reply_duties_require_native_staging_at_owner_cutover(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript((ROOT / 'tests/fixtures/storage-current-schema43.sql').read_text())
+        start = upgrade.OPEN_REPLY_DUTIES
+        upgrade.prepare_schema(db, start)
+        db.execute("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('t','/','','p','m','now')")
+        db.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES('ask','user','now','{}')")
+        db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES('ask','ask','{}','t','ask','applied','admitted','now',?)",
+                   (json.dumps({'expect_reply': True, 'reply': {'state': 'pending'}}),))
+        db.commit()
+        version = upgrade.REPLY_ADMITTING_RUN
+        # The unnumbered checkout still exercises refusal before any SQL write.
+        with patch.object(upgrade, 'REPLY_ADMITTING_RUN', version or upgrade.CURRENT_SCHEMA_VERSION):
+            before = upgrade.ledger(db)
+            with self.assertRaisesRegex(AssertionError, 'reply_admitting_run duties require the native startup converter'):
+                upgrade.prepare_schema(db, upgrade.CURRENT_SCHEMA_VERSION)
+            self.assertEqual(upgrade.ledger(db), before)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone(), (start,))
+        # Older targets still accept the store and keep the historical index.
+        target = (version or upgrade.CURRENT_SCHEMA_VERSION + 1) - 1
+        upgrade.prepare_schema(db, target)
+        index = "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='receipt_reply_owner_pending'"
+        self.assertEqual(db.execute(index).fetchone(), (1,))
+        if version is not None:
+            with self.assertRaisesRegex(AssertionError, 'native startup converter'):
+                upgrade.apply_migration(db, version)
+            self.assertEqual(db.execute('PRAGMA user_version').fetchone(), (target,))
+            db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','replied') WHERE id='ask'")
+            db.commit()
+            upgrade.prepare_schema(db, version)
+            self.assertEqual(db.execute(index).fetchone(), (0,))
+
     def test_empty_schema44_and45_staging_converges_without_a_second_converter(self):
         for start in (44, 45):
             with self.subTest(start=start):
