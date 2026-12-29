@@ -40,6 +40,33 @@ fn run(command: &mut Command) -> (bool, Value, String) {
     });
     (output.status.success(), json, stdout)
 }
+#[cfg(not(windows))]
+fn launch_arguments(next: &str) -> Vec<String> {
+    shlex::split(next).unwrap()
+}
+
+#[cfg(windows)]
+fn launch_arguments(next: &str) -> Vec<String> {
+    // Let PowerShell parse its command; a local function captures argv without
+    // opening a TUI or starting an owner.
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "function shellboy { ConvertTo-Json -Compress -InputObject (@('shellboy') + $args) }; & ([scriptblock]::Create($env:SHELLBOY_TEST_LAUNCH))",
+        ])
+        .env("SHELLBOY_TEST_LAUNCH", next)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 fn drain_connections(listener: std::net::TcpListener) -> usize {
     listener.set_nonblocking(true).unwrap();
     let mut count = 0;
@@ -424,7 +451,7 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
         .unwrap();
         let home = root.path().to_path_buf();
         let file = path.clone();
-        let data = root.path().join("data with spaces");
+        let data = root.path().join("owner's data");
         let passed_data = data.clone();
         let (ok, value, text) = tokio::task::spawn_blocking(move || {
             run(command(&home)
@@ -446,7 +473,7 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
             let setup = &value["result"]["setup"];
             assert_eq!(value["result"]["model_advertised"], true);
             assert_eq!(setup["missing"], serde_json::json!([]));
-            let argv = shlex::split(setup["next"].as_str().unwrap()).unwrap();
+            let argv = launch_arguments(setup["next"].as_str().unwrap());
             assert_eq!(argv.first().map(String::as_str), Some("shellboy"));
             let launch = shellboy::cli::Cli::try_parse_from(argv).unwrap();
             assert!(launch.command.is_none());
