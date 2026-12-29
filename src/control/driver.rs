@@ -217,8 +217,9 @@ async fn admit_attempt_with_digest(
         .map_err(storage_error);
     if let Err(error) = &result
         && error.code != ErrorCode::OperationConflict
+        && !error.is_storage_failure()
     {
-        return fail_turn(control, snapshot, error.clone()).await;
+        recover(control, snapshot, error.clone(), None).await?;
     }
     if matches!(result, Ok(true)) {
         // A hidden observer may already have consumed the preparing snapshot.
@@ -358,7 +359,7 @@ async fn drive_inner(
                 refuse_wake(&control, &mut wake, error, &slot, boundary_guard).await?;
                 continue;
             }
-            fail_turn::<()>(&control, &snapshot, error).await?;
+            fail_turn(&control, &snapshot, error).await?;
             continue;
         }
         if let Some(generation) = snapshot.clients.agent(&snapshot.profile).cloned() {
@@ -425,7 +426,9 @@ async fn drive_inner(
                     } else {
                         use delegated::Refusal::*;
                         match refusal {
-                            Grant(error) => fail_turn::<()>(&control, &snapshot, error).await?,
+                            Grant(error) => {
+                                fail_turn(&control, &snapshot, error).await?;
+                            }
                             HandlerExited(error) => {
                                 recover(&control, &snapshot, error, None).await?
                             }
@@ -491,12 +494,12 @@ async fn drive_inner(
         let rate_client = match model_client(&control, &snapshot) {
             Ok(client) => client,
             Err(error) => {
-                fail_turn::<()>(&control, &snapshot, error).await?;
+                fail_turn(&control, &snapshot, error).await?;
                 continue;
             }
         };
         let Some(connection) = clients.connections.get(&snapshot.profile) else {
-            fail_turn::<()>(
+            fail_turn(
                 &control,
                 &snapshot,
                 invalid("Model connection not configured"),
@@ -624,7 +627,7 @@ async fn drive_inner(
                 continue;
             }
             Ok(Execution::BudgetExhausted) => {
-                fail_turn::<()>(
+                fail_turn(
                     &control,
                     &snapshot,
                     ApiError::new(ErrorCode::IoFailed, "Model retry budget exhausted"),
@@ -964,11 +967,22 @@ pub(super) fn publish_attempt_change(control: &Control, thread: &str) {
     control.notify_thread_changed(thread, false);
 }
 
-async fn fail_turn<T: Default>(
+#[derive(PartialEq, Eq)]
+enum RecoveryDisposition {
+    Stale,
+    Parked,
+    AgentWakeFailed,
+    NoticeOnlyFailed,
+}
+
+async fn fail_turn(
     control: &Arc<Control>,
     snapshot: &Snapshot,
     error: ApiError,
-) -> Result<T, ApiError> {
+) -> Result<(), ApiError> {
+    if error.is_storage_failure() {
+        return Err(error);
+    }
     if recover_target(
         control,
         snapshot.into(),
@@ -979,9 +993,9 @@ async fn fail_turn<T: Default>(
         None,
     )
     .await?
-    .1
+        == RecoveryDisposition::NoticeOnlyFailed
     {
-        Ok(T::default())
+        Ok(())
     } else {
         Err(error)
     }
@@ -1626,7 +1640,7 @@ async fn recover_with_observation(
         agent_report,
     )
     .await
-    .map(|(settled, _)| settled)
+    .map(|disposition| disposition != RecoveryDisposition::Stale)
 }
 
 async fn recover_target(
@@ -1637,7 +1651,7 @@ async fn recover_target(
     observation: Option<trim_observation::DriverTrimObservation>,
     partial_attempts: Vec<String>,
     agent_report: Option<AgentFailureReport>,
-) -> Result<(bool, bool), ApiError> {
+) -> Result<RecoveryDisposition, ApiError> {
     let error = crate::config_setup::enrich(
         &control.store.config,
         Some(&snapshot.profile),
@@ -1663,7 +1677,7 @@ async fn recover_target(
     let wait_wakes = control.waits.keyed.clone();
     let reply_clock = control.change_clock.clone();
     let auto_retry_usage_limit = control.store.config.recovery.auto_retry_usage_limit;
-    let (recovered, notice_failure, notices) = control
+    let (disposition, notices) = control
         .store
         .database
         .call(move |db| {
@@ -1699,7 +1713,7 @@ async fn recover_target(
                 )?
             };
             if !recovered {
-                return Ok((false, false, Vec::new()));
+                return Ok((RecoveryDisposition::Stale, Vec::new()));
             }
             save_partial_attempts(&tx, &snapshot.turn, snapshot.generation, &partial_attempts)?;
             let mut settled_delegated = None;
@@ -1727,19 +1741,22 @@ async fn recover_target(
             reply_clock.publish_terminal_with_outputs(db, std::iter::once(snapshot.thread.as_str()).chain(notices.changed.iter().map(String::as_str)), None, None, std::iter::once(snapshot.thread.as_str()).chain(notices.execution.iter()).collect(), (!notice_failure).then_some(snapshot.thread.as_str()), &kept,
                 settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[], Some(&outputs));
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
-            Ok((recovered, notice_failure, notices.wake))
+            Ok((if notice_failure { RecoveryDisposition::NoticeOnlyFailed } else if wake { RecoveryDisposition::AgentWakeFailed } else { RecoveryDisposition::Parked }, notices.wake))
         })
         .await
         .map_err(storage_error)?;
     wake_recovery_askers(control, notices).await;
-    if recovered && !notice_failure {
+    if matches!(
+        disposition,
+        RecoveryDisposition::Parked | RecoveryDisposition::AgentWakeFailed
+    ) {
         control.notify_committed_recovery(&thread_id);
     } else {
         // Local observers may be waiting for work to settle even when this report is stale.
         control.notify_thread_changed(&thread_id, false);
     }
 
-    Ok((recovered, notice_failure))
+    Ok(disposition)
 }
 pub(super) async fn stop_without_driver(control: &Arc<Control>, run_id: &str) -> bool {
     match try_stop_without_driver(control, run_id).await {
