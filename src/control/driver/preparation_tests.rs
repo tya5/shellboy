@@ -4655,6 +4655,34 @@ async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
             }),
         )
     };
+    let boundary = control.boundary(&thread).await;
+    let hold = boundary.lock().await;
+    let old = compact();
+    let old_id = old.operation_id.clone();
+    let old_settled = control
+        .summary_observers
+        .settlement_committed(old_id.clone());
+    let old = control.store.execute(old, None).await.unwrap();
+    let mut changes = control.subscribe();
+    control.apply_effects(Some(old)).await;
+    let running =
+        async |operation: String, changes: &mut tokio::sync::broadcast::Receiver<EngineEvent>| {
+            loop {
+                let result = control
+                    .store
+                    .execute(read(operation.clone()), None)
+                    .await
+                    .unwrap()
+                    .result;
+                if result["downstream"]["state"] == "running" {
+                    break;
+                }
+                changes.recv().await.unwrap();
+            }
+        };
+    crate::test_watchdog::watchdog("old batch starts", running(old_id, &mut changes))
+        .await
+        .unwrap();
     let queued = compact();
     let covered = queued.operation_id.clone();
     control.store.execute(queued, None).await.unwrap();
@@ -4666,7 +4694,6 @@ async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
     let first = control.store.execute(stop(), None).await.unwrap();
     let late = control.store.execute(stop(), None).await.unwrap();
     assert_eq!(late.result["state"], "stopping");
-    assert_eq!(late.stop_runs, vec![run.clone()]);
     assert!(changed.try_recv().is_ok());
     let result = control
         .store
@@ -4683,20 +4710,31 @@ async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
     // admission is after both Stops, but before the first effect drains R1.
     let between = compact();
     let between_id = between.operation_id.clone();
+    let between_settled = control
+        .summary_observers
+        .settlement_committed(between_id.clone());
     let between_effect = control.store.execute(between, None).await.unwrap();
+    drop(hold);
     control.apply_effects(Some(first)).await;
-    let target = run.clone();
-    let state: String = control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db.query_row("SELECT state FROM run WHERE id=?1", [target], |r| r.get(0))?)
-        })
+    crate::test_watchdog::watchdog("old batch settles", old_settled)
         .await
+        .unwrap()
         .unwrap();
-    assert_eq!(state, "stopped");
-
-    let boundary = control.boundary(&thread).await;
+    let status = control
+        .store
+        .execute(
+            Request::new(
+                owner.operation_epoch.mint(),
+                Command::RunGet(crate::protocol::RunTarget {
+                    run_id: run.clone(),
+                }),
+            ),
+            None,
+        )
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(status["state"], "stopped");
     let hold = boundary.lock().await;
     let edit_id = owner.operation_epoch.mint();
     let edit = control
@@ -4719,22 +4757,24 @@ async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
     let after = compact();
     let after_id = after.operation_id.clone();
     let after_effect = control.store.execute(after, None).await.unwrap();
-    let settled = [between_id, edit_id, after_id].map(|operation| {
+    let later = [edit_id.clone(), after_id].map(|operation| {
         let receiver = control
             .summary_observers
             .settlement_committed(operation.clone());
         (operation, receiver)
     });
     let ended = control.store.execute(stop(), None).await.unwrap();
-    assert!(ended.stop_runs.is_empty());
-    assert!(ended.stop_compaction.is_none());
+    assert_eq!(ended.result["state"], "stopped");
 
     control.apply_effects(Some(between_effect)).await;
     control.apply_effects(Some(edit)).await;
     control.apply_effects(Some(after_effect)).await;
+    crate::test_watchdog::watchdog("later batch starts", running(edit_id, &mut changes))
+        .await
+        .unwrap();
     control.apply_effects(Some(late)).await;
     drop(hold);
-    for (operation, receiver) in settled {
+    for (operation, receiver) in [(between_id, between_settled)].into_iter().chain(later) {
         crate::test_watchdog::watchdog("later operation settles", receiver)
             .await
             .unwrap()

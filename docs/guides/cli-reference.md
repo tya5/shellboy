@@ -697,7 +697,7 @@ in completion, so it is delivered then.
 Inspect with `message get` and cancel with `message cancel`. Acceptance still
 does not mean delivery or completion.
 
-Any model or human caller may cancel queued input in the target Thread, including input sent by another Thread. Check each result: admission may win the race. Same-operation replay returns saved outcomes, without cancelling or
+Any model or human caller may cancel queued input in the target Thread, including input sent by another Thread. Check each result: history admission or committed mid-turn assignment may win the race. Same-operation replay returns saved outcomes, without cancelling or
 restoring twice. A human can retrieve archived input with TUI `/restore list`
 or `/restore draft ID`; restoration does not send it automatically. See
 [queued messages](agent-guide.md#queued-messages-and-human-turn-interruption).
@@ -1927,9 +1927,7 @@ own request uses `message cancel` instead. A refused cancellation of a settled
 named Ask reports the saved `reply_state` on its result item.
 
 For the external `reply_received` wait example and result meanings, see
-[Reply-expected delegation](#reply-expected-delegation). `thread get` includes `pending_replies` `{owed_by, asked_by}` counts (`{count, exact}`, exact through 16); `message list --reply-state awaiting` pages the duties oldest first. Cancelling a queued request cancels both input and duty;
-cancelling an admitted duty returns `reply_cancelled`, retains history, and
-notifies the recipient without waking it.
+[Reply-expected delegation](#reply-expected-delegation). `thread get` includes `pending_replies` `{owed_by, asked_by}` counts (`{count, exact}`, exact through 16); `message list --reply-state awaiting` pages the duties oldest first. Before handoff, cancellation withdraws the queued input and ends its duty. After history admission or committed mid-turn assignment, `reply_cancelled` ends only the duty. It does not withdraw or archive the input.
 
 A successful `index remove` reports `removed: true` when the space is no longer
 searchable and `reclaim_pending: true` while background reclamation remains.
