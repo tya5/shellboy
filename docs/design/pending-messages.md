@@ -66,7 +66,9 @@ deleted attachment or changed owner from breaking commit-before-ack replay.
 
 `message cancel --message ID [--message ID ...]` accepts 1..128 fixed unique IDs
 under one operation receipt and transaction. Return each ID's outcome:
-cancelled, already_cancelled, already_admitted, not_found or unavailable.
+`cancelled`, `already_cancelled`, `already_admitted`, `already_answered`,
+`reply_cancelled`, `not_found`, `forbidden` or `unavailable`.
+An accepted answer stays; send a correction instead.
 Per-item domain outcomes permit partial success; SQL/storage failure rolls back
 the whole transaction. Ordinary operation replay returns the saved outcomes.
 Any model or human caller may cancel queued input in the target Thread. Origin
@@ -80,7 +82,7 @@ No cancellation wakes the model. Admitted-but-rewound messages are too late.
 For mid-turn agent input, the committed assignment is the cutoff even before
 path admission. Cancellation then returns `already_admitted`, or
 `reply_cancelled` if it ends a pending reply duty, without removing input.
-If the Turn gives the unjoined message back as held input, it can be cancelled
+If the Turn gives ordinary unjoined input back as held, it can be cancelled
 again. The join must transition the exact accepted receipt before appending.
 
 Archive each newly cancelled message independently using an existing archived

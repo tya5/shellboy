@@ -387,7 +387,9 @@ Thread 宛ての依頼、通常メッセージ、返信では省略します。�
 
 ### `message cancel`
 
-Unchanged for ordinary messages. For a reply-expected message with
+An accepted answer stays; send a correction instead.
+
+For a reply-expected message with
 `reply.state = pending`:
 
 - still queued (not yet admitted): cancelled exactly as today; `reply.state`

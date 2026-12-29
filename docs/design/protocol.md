@@ -687,7 +687,8 @@ boundary. Neither mode cancels response generation.
 
 `message.cancel` is a receipt-backed database mutation with `message_ids`, a fixed
 list of1..128 distinct nonempty IDs. Its `items` retain each ID and typed outcome
-(cancelled, already_cancelled, already_admitted, not_found, unavailable),
+(`cancelled`, `already_cancelled`, `already_admitted`, `already_answered`,
+`reply_cancelled`, `not_found`, `forbidden`, `unavailable`),
 with optional thread_id/archive_draft_id. Per-ID domain failures permit partial
 success; a storage failure rolls back the transaction. Any model or human caller can cancel queued input in the target Thread. Admission/path facts
 are checked in that transaction. Replay returns the original saved result.

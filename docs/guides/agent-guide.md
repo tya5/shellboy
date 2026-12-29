@@ -354,6 +354,7 @@ it as `ignored`, not as a decline, and does not apply to Thread recipients.
 Do not use it for your own timeout as the sender; withdraw the Ask instead.
 
 To withdraw a pending question, use `shellboy message cancel --message MESSAGE_ID`.
+An accepted answer stays; send a correction instead.
 
 ### Ask for structured answers
 

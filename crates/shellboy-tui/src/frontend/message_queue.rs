@@ -291,6 +291,9 @@ pub(super) async fn cancel<H: Host>(
             MessageCancelOutcome::AlreadyCancelled => "取消済み",
             MessageCancelOutcome::ReplyCancelled => "返信依頼の取消",
             MessageCancelOutcome::AlreadyAdmitted => "すでに会話へ反映済み",
+            MessageCancelOutcome::AlreadyAnswered => {
+                "受理済みの回答は残ります。訂正は別のメッセージで送信してください"
+            }
             MessageCancelOutcome::NotFound => "見つかりません",
             MessageCancelOutcome::Unavailable => "対象を利用できません",
             MessageCancelOutcome::Forbidden => "このメッセージをキャンセルする権限がありません",
@@ -339,6 +342,14 @@ fn cancelled_summary(outcome: MessageCancelOutcome, count: usize) -> String {
         MessageCancelOutcome::AlreadyAdmitted => {
             format!("{count} {noun} already applied to the conversation")
         }
+        MessageCancelOutcome::AlreadyAnswered => {
+            let answers = if count == 1 {
+                "answer stays"
+            } else {
+                "answers stay"
+            };
+            format!("{count} accepted {answers}; send a correction instead")
+        }
         MessageCancelOutcome::NotFound => format!("{count} {noun} not found"),
         MessageCancelOutcome::Unavailable => format!("{count} {noun} unavailable"),
         MessageCancelOutcome::Forbidden => format!("{count} {noun} forbidden"),
@@ -351,6 +362,90 @@ mod tests {
 
     use crate::host::DraftValidation;
     use crate::ui::test_host::{TestHost, expecting_draft_validation};
+
+    #[tokio::test]
+    async fn answer_refusal_restores_only_cancelled_input() {
+        use crate::ui::test_host::{DRAFT_VALIDATION, QUEUE_CANCEL, QUEUE_RESTORE};
+        use shellboy_protocol::thread_reply::{MessageCancelItem, MessageCancelResult};
+
+        for mixed in [false, true] {
+            let answer = MessageCancelItem {
+                message_id: "answer".into(),
+                outcome: MessageCancelOutcome::AlreadyAnswered,
+                thread_id: Some("thread".into()),
+                reply_state: None,
+                archive_draft_id: None,
+                archive_order: None,
+            };
+            let mut items = vec![answer];
+            if mixed {
+                items.push(MessageCancelItem {
+                    message_id: "ordinary".into(),
+                    outcome: MessageCancelOutcome::Cancelled,
+                    thread_id: Some("thread".into()),
+                    reply_state: None,
+                    archive_draft_id: Some("archive-ordinary".into()),
+                    archive_order: Some(0),
+                });
+            }
+            let ids: Vec<_> = items.iter().map(|item| item.message_id.clone()).collect();
+            let (updates, received) = std::sync::mpsc::sync_channel(1);
+            let target = DraftRecoveryTarget {
+                draft_id: "composer".into(),
+                revision: 0,
+                generation: 0,
+                thread_id: Some("thread".into()),
+            };
+            let restore = mixed.then(|| {
+                (
+                    "archive-ordinary".into(),
+                    DraftSnapshot {
+                        text: "ordinary input".into(),
+                        cursor: 14,
+                        literal_paste: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            let validation = restore
+                .as_ref()
+                .map(|(_, draft)| (draft.clone(), DraftValidation::Restore(4096)));
+            DRAFT_VALIDATION
+                .scope(
+                    std::cell::Cell::new(validation),
+                    QUEUE_CANCEL.scope(
+                        std::cell::Cell::new(Some((ids.clone(), MessageCancelResult { items }))),
+                        QUEUE_RESTORE.scope(std::cell::Cell::new(restore), async {
+                            cancel(
+                                &crate::selected_history::Owner::<TestHost>::new(
+                                    std::path::Path::new("."),
+                                    "owner",
+                                ),
+                                UiLanguage::En,
+                                4096,
+                                &updates,
+                                target,
+                                ids,
+                            )
+                            .await;
+                            assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
+                            assert!(QUEUE_CANCEL.with(std::cell::Cell::take).is_none());
+                            assert!(QUEUE_RESTORE.with(std::cell::Cell::take).is_none());
+                        }),
+                    ),
+                )
+                .await;
+            let UiUpdate::DraftRecovery { draft, message, .. } = received.try_recv().unwrap()
+            else {
+                panic!("expected a draft recovery update");
+            };
+            assert_eq!(
+                draft.as_ref().map(|draft| draft.text.as_str()),
+                mixed.then_some("ordinary input")
+            );
+            assert!(message.contains("answer stays"));
+        }
+    }
 
     #[test]
     fn cancellation_summary_uses_english_for_all_outcomes_and_counts() {

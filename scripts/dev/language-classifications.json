@@ -624,6 +624,11 @@
     "reason": "Reviewed cancellation outcome labels: values are internal grouping keys; Japanese presentation renders them only for UiLanguage::Ja, while English uses cancelled_summary. The labels map one-to-one to cancellation outcomes.",
     "source_tokens_sha256": "cbffd7ecd9cd1567f50a884264bea3491336dc4a401f3ad4dc6b0b980309c291"
   },
+  "crates/shellboy-tui/src/frontend/message_queue.rs:785d5da68b865569:1": {
+    "category": "a",
+    "reason": "Japanese queue status for an accepted answer that cannot be cancelled; English uses cancelled_summary.",
+    "source_tokens_sha256": "d50f0cd63ffdf816112a735bf9fc75b086acf0b0631122bd40e78f6f2cbbc3cf"
+  },
   "crates/shellboy-tui/src/frontend/message_queue.rs:7f700320a8e9130b:1": {
     "category": "a",
     "reason": "Reviewed cancellation outcome labels: values are internal grouping keys; Japanese presentation renders them only for UiLanguage::Ja, while English uses cancelled_summary. The labels map one-to-one to cancellation outcomes.",

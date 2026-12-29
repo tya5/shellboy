@@ -745,6 +745,7 @@ For a named recipient, the person or program serving that name can use
 answer came. Exact reply waits are released and a model sender is notified.
 Thread recipients keep their existing Run-end rule. A sender who stops waiting
 can withdraw the Ask with `message cancel`; that is not an ignore.
+An accepted answer stays; send a correction instead.
 
 To send local bytes with text, run `shellboy message send --thread THREAD_ID
 --sender-label Zed --text 'see this' --attach-file shot.png`. Repeat

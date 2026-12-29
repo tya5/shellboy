@@ -100,6 +100,7 @@ states!(MessageCancelOutcome {
     Cancelled,
     AlreadyCancelled,
     AlreadyAdmitted,
+    AlreadyAnswered,
     NotFound,
     Forbidden,
     Unavailable
