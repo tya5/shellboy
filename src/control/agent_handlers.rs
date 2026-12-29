@@ -150,6 +150,7 @@ pub(super) struct AgentTurnSettings {
 pub(super) struct AgentTurnView {
     pub(super) slot: Slot,
     pub(super) token: String,
+    pub(super) session_id: Option<String>,
     pub(super) wake_turn: Option<String>,
     pub(super) settings: AgentTurnSettings,
 }
@@ -190,6 +191,7 @@ struct Handler {
     stderr: super::handler_stderr::TailReceiver,
     profile_revision: Option<i64>,
     settings: Option<AgentTurnSettings>,
+    session_id: Option<String>,
     invalidated: bool,
     connection_departed: bool,
     turns: Vec<TurnLane>,
@@ -595,6 +597,7 @@ impl Control {
                 stderr,
                 profile_revision,
                 settings: None,
+                session_id: None,
                 invalidated: false,
                 connection_departed: false,
                 turns: Vec::new(),
@@ -829,6 +832,7 @@ impl Control {
                 Some(AgentTurnView {
                     slot: slot.clone(),
                     token: handler.token.clone(),
+                    session_id: handler.session_id.clone(),
                     wake_turn: handler.wake_turn.clone(),
                     settings: handler.settings.clone()?,
                 })
@@ -874,9 +878,10 @@ impl Control {
         }
     }
 
-    pub(super) async fn replace_agent_directory(
+    pub(super) async fn replace_agent_session(
         &self,
         view: AgentTurnView,
+        setting: Option<Setting>,
     ) -> Result<(), ApiError> {
         let mut entries = self.agent_handlers.entries.lock().await;
         let Some(handler) = entries
@@ -887,7 +892,7 @@ impl Control {
         };
         let pending = handler.background && handler.completion.borrow().is_none();
         let handler = self
-            .stop_agent_slot(&mut entries, &view.slot, pending.then_some(Setting::Cwd))
+            .stop_agent_slot(&mut entries, &view.slot, setting.filter(|_| pending))
             .await
             .expect("checked slot");
         drop(entries);
@@ -965,7 +970,6 @@ impl Control {
             handler.settings.get_or_insert_with(|| settings.clone());
             ("input", settings)
         };
-        handler.profile_revision = Some(profile_revision);
         handler.turns.push(lane);
         self.waits.keyed.publish([wake(slot)]);
         Ok(Some(PublishedAgentTurn {
@@ -1069,27 +1073,6 @@ impl Control {
         thread: &str,
         revision: i64,
     ) {
-        self.invalidate_agent_settings_slot(connection, thread, revision, true)
-            .await;
-    }
-
-    pub(super) async fn reset_agent_settings_slot(
-        &self,
-        connection: &str,
-        thread: &str,
-        revision: i64,
-    ) {
-        self.invalidate_agent_settings_slot(connection, thread, revision, false)
-            .await;
-    }
-
-    async fn invalidate_agent_settings_slot(
-        &self,
-        connection: &str,
-        thread: &str,
-        revision: i64,
-        departed: bool,
-    ) {
         #[cfg(test)]
         let cut = self.agent_handlers.departure_cut.lock().await.take();
         #[cfg(test)]
@@ -1108,7 +1091,7 @@ impl Control {
                 .is_some_and(|prior| prior < revision)
         }) {
             let handler = entries.get_mut(&slot).expect("checked slot");
-            handler.connection_departed = departed;
+            handler.connection_departed = true;
             self.invalidate_turn_slot(&mut entries, &slot).await;
         }
         #[cfg(test)]
@@ -1373,18 +1356,19 @@ impl Control {
         })
     }
 
-    /// Record the capabilities a new agent process declared in its handshake,
-    /// on the slot whose live Turn accepted its session report (#721).
-    pub(super) async fn record_agent_capabilities(
+    /// Remember the session and capabilities this slot reported and Core accepted.
+    pub(super) async fn record_agent_session(
         &self,
         slot: &Slot,
         attempt: &str,
+        session_id: &str,
         capabilities: shellboy_protocol::agent::SessionCapabilities,
     ) {
         let mut entries = self.agent_handlers.entries.lock().await;
         if let Some(handler) = entries.get_mut(slot)
             && handler.turns.iter().any(|turn| turn.attempt == attempt)
         {
+            handler.session_id = Some(session_id.to_owned());
             handler.capabilities = Some(capabilities);
             drop(entries);
             // A parked attempt wait reads these facts: every change to state a

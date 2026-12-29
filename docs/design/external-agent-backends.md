@@ -105,12 +105,14 @@ At `agent.turn.wait`, a saved ID with the current connection name and argv ident
 A follow-up grant belongs to the handler that opened it. Its context, grant and
 attempt use the directory and selection of that session. If the handler is no
 longer eligible, the Turn is prepared as prompted input instead. Model and effort
-changes go to the kept session on the next prompted Turn. A directory change
-replaces the handler on that prompted Turn; connection changes retire the prior
-handler when its active Turn ends, or immediately if idle. Confirm old handler
-cleanup before starting its replacement. When a settings change ends confirmed
-pending work, the existing settings notice carries that fact into History and
-the next input, without waking a Turn by itself.
+changes go to the kept session on the next prompted Turn. A prompted Turn keeps
+an existing handler only when its directory and confirmed session ID still match
+(the settings revision alone is not a replacement cause). A reset or a switch
+away and back clears the saved ID. A connection change retires the prior handler
+when its active Turn ends, or immediately if idle. Confirm old handler cleanup
+before starting its replacement. When a settings-driven retirement ends known
+pending work, keep that fact on the retirement until the existing settings notice
+is accepted with the replacement's input; it does not wake a Turn by itself.
 
 After opening the session and before its first prompt, the handler calls `agent.turn.append` with `update: {kind: session, session: {start, id, cause?}, capabilities: {load_session, mid_turn_input?}}`. `capabilities` holds only what the new process declared in its own ACP `initialize` (`load_session` is `agentCapabilities.loadSession`; `mid_turn_input` says the handler can give a message to the running prompt, [#730](#mid-turn-input-730)); it has no model-list or `cwd_change` fields, so nothing is sent as a placeholder. Core records it on the Thread's handler slot, and only there; the idle-slot retirement decision reads it, so it never depends on whether a connection check ran since the owner started ([#721](https://github.com/tya5/shellboy/issues/721)). A slot with no report opened no session and is kept as before. Connection-level facts used before any slot exists (`cwd_change` admission, the model list) still come from the check. A continue accepts `loaded` with exactly the grant ID, or `handoff` with a new ID and typed `not_found`. Fresh accepts `fresh`; handoff accepts `handoff` without a handler-supplied cause. A matching loaded ID needs no new write. A fresh start or handoff atomically saves the opaque reference and identity and appends one `agent_session_started_fresh` History notice. Its `start` is `fresh` or `handoff`, with cause `not_found`, `identity_changed`, or `no_saved`. An empty field means `no_saved` regardless of why it was cleared. Finish settles the Turn without session fields.
 

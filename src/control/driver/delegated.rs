@@ -1125,7 +1125,7 @@ pub(super) async fn drive(
                                             Ok(true) => {
                                                 session_reported = true;
                                                 session_id = Some(update.id().to_owned());
-                                                control.record_agent_capabilities(&slot, &attempt, capabilities).await;
+                                                control.record_agent_session(&slot, &attempt, update.id(), capabilities).await;
                                                 Ok(json!({"kind":"accepted"}))
                                             }
                                             Ok(false) => Ok(cancellation()),
