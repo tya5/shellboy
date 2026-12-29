@@ -967,7 +967,7 @@ pub(super) fn publish_attempt_change(control: &Control, thread: &str) {
     control.notify_thread_changed(thread, false);
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 enum RecoveryDisposition {
     Stale,
     Parked,
@@ -1629,7 +1629,7 @@ async fn recover_with_observation(
     observation: Option<trim_observation::DriverTrimObservation>,
     partial_attempts: Vec<String>,
     agent_report: Option<AgentFailureReport>,
-) -> Result<bool, ApiError> {
+) -> Result<RecoveryDisposition, ApiError> {
     recover_target(
         control,
         snapshot.into(),
@@ -1640,7 +1640,6 @@ async fn recover_with_observation(
         agent_report,
     )
     .await
-    .map(|disposition| disposition != RecoveryDisposition::Stale)
 }
 
 async fn recover_target(

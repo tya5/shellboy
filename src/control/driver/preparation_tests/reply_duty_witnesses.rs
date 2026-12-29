@@ -1198,8 +1198,8 @@ async fn recovery_notice_witness(case: NoticeCase) {
             };
             assert_eq!(resumed.turn, snapshot.turn);
             assert_ne!(resumed.generation, snapshot.generation);
-            assert!(
-                !recover_with_observation(
+            assert_eq!(
+                recover_with_observation(
                     &control,
                     &snapshot,
                     failure.clone(),
@@ -1209,7 +1209,8 @@ async fn recovery_notice_witness(case: NoticeCase) {
                     None
                 )
                 .await
-                .unwrap()
+                .unwrap(),
+                RecoveryDisposition::Stale
             );
             assert!(fail_turn(&control, &resumed, failure).await.is_err());
             assert_notice_parked(&control, &run).await;
