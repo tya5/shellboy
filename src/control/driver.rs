@@ -988,11 +988,8 @@ async fn fail_turn(
     snapshot: &Snapshot,
     error: ApiError,
 ) -> Result<(), ApiError> {
-    let disposition = recover(control, snapshot, error.clone(), None).await;
-    if error.is_storage_failure() {
-        return Err(error);
-    }
-    if disposition? == RecoveryDisposition::NoticeOnlyFailed {
+    let disposition = recover(control, snapshot, error.clone(), None).await?;
+    if disposition == RecoveryDisposition::NoticeOnlyFailed && !error.is_storage_failure() {
         Ok(())
     } else {
         Err(error)
