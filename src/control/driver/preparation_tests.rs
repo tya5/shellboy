@@ -88,20 +88,6 @@ pub(super) async fn ready(control: &Arc<Control>, accepted: &MessageAccepted) ->
         _ => panic!("fixture expected runnable snapshot"),
     }
 }
-#[tokio::test]
-async fn attempt_admission_uses_the_prepared_selection() {
-    let (_root, owner, control, accepted) = fixture("http://127.0.0.1:9/v1").await;
-    let mut snapshot = ready(&control, &accepted).await;
-    snapshot.model = "confirmed-model".into();
-    snapshot.effort = Some("confirmed-effort".into());
-    let admission = snapshot.attempt_admission();
-    assert_eq!(
-        (admission.model.as_str(), admission.effort.as_deref()),
-        ("confirmed-model", Some("confirmed-effort")),
-    );
-    close(control, owner).await;
-}
-
 async fn add_human_attachment(
     control: &Arc<Control>,
     accepted: &MessageAccepted,

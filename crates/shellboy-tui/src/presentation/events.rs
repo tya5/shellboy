@@ -369,11 +369,6 @@ pub fn changes(value: &serde_json::Value) -> Vec<String> {
                 ))
             }
         })
-        .chain(agent_background_ended(value).then(|| {
-            crate::presentation::messages::Text::AgentBackgroundEnded
-                .render(shellboy_protocol::startup::UiLanguage::Ja)
-                .to_owned()
-        }))
         .collect()
 }
 

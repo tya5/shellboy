@@ -945,6 +945,7 @@ async fn next_with_clients(
         open_turn,
         view: agent_view,
         cleanup_confirmed,
+        background: agent_background,
         ended_work,
     } = control
         .prepare_agent_input(&thread_id, &run_target, agent_profile)
@@ -953,7 +954,6 @@ async fn next_with_clients(
         .iter()
         .map(|work| work.setting())
         .collect::<Vec<_>>();
-    let agent_background = agent_profile && control.agent_background_pending(&thread_id).await;
     #[cfg(test)]
     let fail_replacement_input = if ended_settings.is_empty() {
         false
