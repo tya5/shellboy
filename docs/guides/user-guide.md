@@ -1073,12 +1073,12 @@ Use `shellboy shell read --execution EXECUTION_ID --tail` to see the recent end 
 
 ### Stop Core and confirm it exited
 
-Identify the folder you intend to back up or remove (`DIR`); see the
-[default locations](configuration.md#locations-and-precedence). If you launch
-with `--config`, check that file for `data_dir` unless you override it at launch.
-Run `shellboy status` and compare its `data_dir` with `DIR`. If it reports a
-different folder or no owner, use `shellboy status --data-dir "DIR"` to check
-the intended folder. Do not act on a reply for a different folder.
+`DIR` is the first of these you set: `--data-dir` at launch, the environment
+variable `SHELLBOY_DATA_DIR`, or `data_dir` in your configuration file; otherwise
+use the [default folder for your system](configuration.md#locations-and-precedence).
+Use the configuration file given by `--config`, or the default file at that
+same link; a relative path in the file starts from the file's folder.
+Run `shellboy status --data-dir "DIR"` to check the owner before shutdown.
 
 Close the TUI with `/quit` so it can finish saving; this does not stop Core.
 Before sending shutdown, find the owner process for `DIR`:

@@ -54,7 +54,7 @@ fn launch_arguments(next: &str) -> Vec<String> {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "function shellboy { ConvertTo-Json -Compress -InputObject (@('shellboy') + $args) }; & ([scriptblock]::Create($env:SHELLBOY_TEST_LAUNCH))",
+            "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); function shellboy { ConvertTo-Json -Compress -InputObject (@('shellboy') + $args) }; & ([scriptblock]::Create($env:SHELLBOY_TEST_LAUNCH))",
         ])
         .env("SHELLBOY_TEST_LAUNCH", next)
         .output()
@@ -451,7 +451,9 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
         .unwrap();
         let home = root.path().to_path_buf();
         let file = path.clone();
-        let data = root.path().join("owner's data");
+        let data = root
+            .path()
+            .join("owner's \u{2018}\u{2019}\u{201a}\u{201b} \u{96ea} data");
         let passed_data = data.clone();
         let (ok, value, text) = tokio::task::spawn_blocking(move || {
             run(command(&home)
