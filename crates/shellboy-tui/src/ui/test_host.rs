@@ -14,9 +14,10 @@ use std::{future::Future, path::Path};
 pub(crate) struct TestHost<C = std::convert::Infallible>(std::marker::PhantomData<C>);
 
 tokio::task_local! {
-    pub(crate) static DRAFT_VALIDATION: std::cell::Cell<Option<(
+    static DRAFT_VALIDATION: std::cell::Cell<Option<(
         shellboy_protocol::draft::DraftSnapshot,
         crate::host::DraftValidation,
+        bool,
     )>>;
 }
 
@@ -34,11 +35,30 @@ pub(crate) fn expecting_draft_validation<T>(
     validation: crate::host::DraftValidation,
     run: impl FnOnce() -> T,
 ) -> T {
-    DRAFT_VALIDATION.sync_scope(std::cell::Cell::new(Some((snapshot, validation))), || {
-        let result = run();
-        assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
-        result
-    })
+    DRAFT_VALIDATION.sync_scope(
+        std::cell::Cell::new(Some((snapshot, validation, false))),
+        || {
+            let result = run();
+            assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
+            result
+        },
+    )
+}
+
+pub(crate) async fn expecting_fresh_restore<T>(
+    snapshot: Option<shellboy_protocol::draft::DraftSnapshot>,
+    limit: u64,
+    run: impl Future<Output = T>,
+) -> T {
+    let expected =
+        snapshot.map(|draft| (draft, crate::host::DraftValidation::Restore(limit), true));
+    DRAFT_VALIDATION
+        .scope(std::cell::Cell::new(expected), async {
+            let result = run.await;
+            assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
+            result
+        })
+        .await
 }
 
 pub(super) type TraceLog =
@@ -1008,10 +1028,14 @@ impl<C: FixtureClient> Host for TestHost<C> {
         validation: crate::host::DraftValidation,
     ) -> Result<(), Self::Error> {
         use crate::host::DraftValidation::*;
-        let (expected, mode) = DRAFT_VALIDATION
+        let (mut expected, mode, fresh_id) = DRAFT_VALIDATION
             .try_with(std::cell::Cell::take)
             .expect("draft validation must be seeded")
             .expect("expected one draft validation");
+        if fresh_id {
+            assert_ne!(snapshot.draft_id, expected.draft_id);
+            expected.draft_id.clone_from(&snapshot.draft_id);
+        }
         assert_eq!(snapshot, &expected);
         match (mode, validation) {
             (Positions(n), Positions(m)) | (Restore(n), Restore(m)) => assert_eq!(n, m),
