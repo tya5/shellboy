@@ -45,7 +45,7 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
         "turn_started" => &["kind", "input_operation_id"],
         "recovery_resumed" => &["kind"],
         "instructions_observed" => &["kind", "observation"],
-        "thread_settings_changed" => &["kind", "changed_fields"],
+        "thread_settings_changed" => &["kind", "changed_fields", "agent_background_ended"],
         "shell_ended" => &["kind", "execution_id", "state", "exit_code"],
         _ => return None,
     };
@@ -70,6 +70,12 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
             }
         }
         "thread_settings_changed" => {
+            if fields
+                .get("agent_background_ended")
+                .is_some_and(|value| value != &Value::Bool(true))
+            {
+                return None;
+            }
             let entries = fields.get("changed_fields")?.as_array()?;
             if entries.is_empty() || entries.len() > 4 {
                 return None;

@@ -46,6 +46,7 @@ struct Snapshot {
     human_retry: bool,
     selection: i64,
     profile_revision: i64,
+    agent_wake: Option<String>,
     profile: String,
     model: String,
     cache_comparison_response_id: Option<String>,
@@ -64,6 +65,8 @@ struct Snapshot {
 }
 enum Next {
     Ready(Box<Snapshot>),
+    ReplaceAgentDirectory(super::agent_handlers::AgentTurnView),
+    UnconfirmedAgentCleanup,
     Idle,
     Recheck,
     Drain,
@@ -233,6 +236,9 @@ async fn drive_inner(
         let snapshot =
             match next_with_clients(&control, &thread, &slot.run_id, clients.clone()).await? {
                 Next::Recheck => continue,
+                Next::ReplaceAgentDirectory(_) | Next::UnconfirmedAgentCleanup => {
+                    unreachable!("replacement handled by next")
+                }
                 Next::Drain => {
                     drop(boundary_guard);
                     control.live.cancel_join_proactive_job(&thread, &slot).await;
@@ -915,6 +921,8 @@ async fn next_with_clients(
     let wait_wakes = control.waits.keyed.clone();
     // An agent's reported background work keeps the Run live like an owned shell (#713).
     let agent_background = control.agent_background_pending(&thread_id).await;
+    let agent_view = control.agent_turn_view(&thread_id).await;
+    let cleanup_confirmed = control.wait_agent_thread_cleanup(&thread_id).await;
     let result = control.store.database.call(move|db|{
         let tx=db.transaction()?;
         let mut keys = Vec::new();
@@ -988,13 +996,34 @@ async fn next_with_clients(
             }
         }
         let turn=turn.expect("an active or Revisit Turn was established");
+        if !cleanup_confirmed { return Ok(Next::UnconfirmedAgentCleanup); }
+        let wake_settings = if let Some(view) = agent_view {
+            let (profile, cwd): (String, String) = tx.query_row(
+                "SELECT profile_id,cwd FROM thread WHERE id=?1", [&thread], |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if view.slot.connection() != profile {
+                None
+            } else if view.wake_turn.as_deref() == Some(&turn) {
+                Some((view.token, view.settings))
+            } else if view.settings.cwd != PathBuf::from(cwd) {
+                return Ok(Next::ReplaceAgentDirectory(view));
+            } else {
+                None
+            }
+        } else { None };
         index.record_context_observations_tx(&tx,&thread,&now()).map_err(crate::storage::StorageError::from)?;
         // Context-only observations have no delivery until an actual Turn is
         // already runnable: settings never wake background/recovery waits.
         tx.execute("INSERT OR IGNORE INTO delivery(event_id,recipient_id,state) SELECT e.id,?2,'pending' FROM event e WHERE e.target_thread_id=?1 AND e.kind='context_changed' AND e.id NOT GLOB 'reply-admission-?*' AND e.target_run_id IS NULL AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_row' AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_header' AND (json_extract(e.payload_ref_json,'$.kind') IS NOT 'agents_reference' OR json_extract(e.payload_ref_json,'$.change.excluded_turn_id') IS NOT ?3) AND NOT EXISTS(SELECT 1 FROM delivery d WHERE d.event_id=e.id AND d.state='processed')",params![thread,run,turn])?;
         super::reply::offer_unadmitted_outcomes_tx(&tx,&thread,&run)?;
         let events:Vec<(String,String)>=tx.prepare("SELECT e.id,json_object('event_id',e.id,'kind',e.kind,'payload',json(e.payload_ref_json)) FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND NOT (e.kind='context_changed' AND e.id GLOB 'reply-admission-?*') AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_row' AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_header' AND (json_extract(e.payload_ref_json,'$.kind') IS NOT 'agents_reference' OR json_extract(e.payload_ref_json,'$.change.excluded_turn_id') IS NOT ?2) AND (e.kind<>'context_changed' OR NOT EXISTS(SELECT 1 FROM delivery done WHERE done.event_id=e.id AND done.state='processed')) ORDER BY e.created_at,e.id")?.query_map(params![run,turn],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
-        let mut snapshot=tx.query_row("SELECT u.generation,t.selection_revision,t.profile_revision,t.profile_id,t.model_id,t.effort,t.reasoning_epoch,t.cwd,COALESCE((SELECT s.source_path FROM instruction_snapshot s WHERE s.id=u.instruction_snapshot_id),t.agents_path),t.max_tokens,u.recovery_reason_json FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=?1",[&turn],|r|Ok(Snapshot{clients:clients.clone(),thread:thread.clone(),run:run.clone(),turn:turn.clone(),generation:r.get(0)?,human_retry:super::usage_limit_retry::is_human_retry(r.get::<_, Option<String>>(10)?.as_deref(), r.get(0)?),selection:r.get(1)?,profile_revision:r.get(2)?,profile:r.get(3)?,model:r.get(4)?,effort:r.get(5)?,max_tokens:r.get::<_,Option<i64>>(9)?.map(|v|v as u64),epoch:r.get(6)?,cwd:PathBuf::from(r.get::<_,String>(7)?),agents:PathBuf::from(r.get::<_,String>(8)?),cache_comparison_response_id:None,cache_diagnostics_enabled:false,input_bytes:None,input:None,receipts:vec![],events:events.iter().map(|v|v.0.clone()).collect()}))?;
+        let mut snapshot=tx.query_row("SELECT u.generation,t.selection_revision,t.profile_revision,t.profile_id,t.model_id,t.effort,t.reasoning_epoch,t.cwd,COALESCE((SELECT s.source_path FROM instruction_snapshot s WHERE s.id=u.instruction_snapshot_id),t.agents_path),t.max_tokens,u.recovery_reason_json FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=?1",[&turn],|r|Ok(Snapshot{clients:clients.clone(),thread:thread.clone(),run:run.clone(),turn:turn.clone(),generation:r.get(0)?,human_retry:super::usage_limit_retry::is_human_retry(r.get::<_, Option<String>>(10)?.as_deref(), r.get(0)?),selection:r.get(1)?,profile_revision:r.get(2)?,agent_wake:None,profile:r.get(3)?,model:r.get(4)?,effort:r.get(5)?,max_tokens:r.get::<_,Option<i64>>(9)?.map(|v|v as u64),epoch:r.get(6)?,cwd:PathBuf::from(r.get::<_,String>(7)?),agents:PathBuf::from(r.get::<_,String>(8)?),cache_comparison_response_id:None,cache_diagnostics_enabled:false,input_bytes:None,input:None,receipts:vec![],events:events.iter().map(|v|v.0.clone()).collect()}))?;
+        if let Some((token, settings)) = wake_settings {
+            snapshot.agent_wake = Some(token);
+            snapshot.cwd = settings.cwd;
+            snapshot.model = settings.model;
+            snapshot.effort = settings.effort;
+        }
         if config.connections.get(&snapshot.profile).is_some_and(|c| c.prompt_cache_diagnostics) {
             snapshot.cache_comparison_response_id = model::cache_diagnostics::last_response_id(&tx, &thread)?;
         }
@@ -1017,6 +1046,14 @@ async fn next_with_clients(
         clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
         wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
     }).await.map_err(storage_error);
+    let result = match result {
+        Ok(Next::ReplaceAgentDirectory(view)) => control
+            .replace_agent_directory(view)
+            .await
+            .map(|()| Next::Recheck),
+        Ok(Next::UnconfirmedAgentCleanup) => Err(super::agent_handlers::unconfirmed_cleanup()),
+        other => other,
+    };
     if matches!(result, Ok(Next::Done | Next::Ready(_))) {
         let wakes = std::mem::take(&mut *committed_wakes.lock().unwrap());
         for thread in wakes {
