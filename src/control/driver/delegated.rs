@@ -196,9 +196,7 @@ fn start_failure_message(step: AgentStartStep, cause: AgentStartCause) -> String
     } else {
         ""
     };
-    format!(
-        "Could not {action}: {why}.{session} The message was not given to the agent, so it is safe to retry."
-    )
+    format!("Could not {action}: {why}.{session} The message was not given to the agent.")
 }
 
 pub(super) fn reported_failure(
