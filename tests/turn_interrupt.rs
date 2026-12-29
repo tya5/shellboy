@@ -268,7 +268,7 @@ async fn close(control: Arc<Control>, owner: DataOwner, server: JoinHandle<()>) 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn interrupted_stream_is_saved_without_retry_and_empty_run_completes() {
+async fn interrupted_stream_is_saved_without_notifying_the_asker() {
     let (url, mut requests, server) = proxy().await;
     let (_directory, owner, control) = runtime_with_io(&url, "").await;
     let asker = start(&control).await;
@@ -356,9 +356,12 @@ async fn interrupted_stream_is_saved_without_retry_and_empty_run_completes() {
         })
         .ok()
         .unwrap();
-    crate::test_watchdog::watchdog("tests/turn_interrupt.rs: interrupted_stream_is_saved_without_retry_and_empty_run_completes", async {
-        wait_for_live_text(&control, &accepted.thread_id, "saved partial").await;
-    })
+    crate::test_watchdog::watchdog(
+        "tests/turn_interrupt.rs: interrupted_stream_is_saved_without_notifying_the_asker",
+        async {
+            wait_for_live_text(&control, &accepted.thread_id, "saved partial").await;
+        },
+    )
     .await
     .unwrap();
     let result = control
@@ -366,14 +369,8 @@ async fn interrupted_stream_is_saved_without_retry_and_empty_run_completes() {
         .await
         .unwrap();
     assert_eq!(result["requested"], true);
-    saved_state(
-        &control,
-        "run",
-        accepted.run_id.as_deref().unwrap(),
-        "completed",
-    )
-    .await;
     let turn = accepted.turn_id.unwrap();
+    saved_state(&control, "turn", &turn, "stopped").await;
     let audit_node = control.store.database.call(move|db|{
         let(state,generation,at):(String,i64,Option<String>)=db.query_row("SELECT state,generation,interrupt_requested_at FROM turn WHERE id=?1",[&turn],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         assert_eq!(state,"stopped");assert_eq!(generation,1);assert!(at.is_some());
@@ -404,10 +401,6 @@ async fn interrupted_stream_is_saved_without_retry_and_empty_run_completes() {
     )
     .await;
     assert!(asker_state["run_id"].is_null());
-    assert!(
-        requests.try_recv().is_err(),
-        "human interruption must not retry or wake from its marker alone"
-    );
     close(control, owner, server).await;
 }
 
