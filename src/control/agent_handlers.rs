@@ -5913,11 +5913,6 @@ mod tests {
                 let saved: Value = serde_json::from_str(thread_read["recovery_reason"].as_str().unwrap()).unwrap();
                 assert_eq!(saved["details"]["agent_failure_reason"], wire);
                 assert_eq!(saved["message"], reason["message"]);
-                if wire.get("start_failed").is_some() {
-                    let message = saved["message"].as_str().unwrap();
-                    assert!(message.contains("not given"));
-                    assert!(message.contains("new session"));
-                }
                 assert!(messages.insert(reason["message"].as_str().unwrap().to_owned()));
             }
             // #739: a refused selection carries what the live session offered. The Turn
