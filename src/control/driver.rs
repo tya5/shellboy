@@ -195,6 +195,9 @@ async fn drive_inner(
     let mut overflow = OverflowBudget::default();
     let mut retry_budget = retry::RetryBudget::default();
     let mut instructions = Instructions::default();
+    // Keep the chosen wake across preparation rechecks, but never pin its input lease.
+    let mut wake: Option<Snapshot> = None;
+    let mut wake_failure: Option<ApiError> = None;
     loop {
         if slot.stop.is_cancelled() {
             drain_and_stop(&control, &slot.run_id, &thread).await;
@@ -236,43 +239,89 @@ async fn drive_inner(
             return Ok(());
         }
         super::turn_interrupt::acknowledge(&control, &thread, &slot.run_id).await?;
+        if let Some(held) = wake.as_ref() {
+            if !wake_still_open(&control, held).await? {
+                wake = None;
+                wake_failure = None;
+            } else if let Some(error) = wake_failure.take() {
+                if error.is_storage_failure() {
+                    return Err(error);
+                }
+                if !control
+                    .shell
+                    .start_gate()
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    recover(&control, held, error, None).await?;
+                    wake = None;
+                    continue;
+                }
+            }
+        }
         let profile = preparation_profile(&control, &thread).await?;
-        let current = control.store.clients.snapshot();
-        let preparation_clients = if profile.as_deref().is_some_and(|profile| {
-            clients.agent(profile).is_some() && current.agent(profile).is_some()
-        }) {
-            current
+        let preparation_clients = if let Some(held) = wake.as_ref() {
+            if profile.as_deref() != Some(held.profile.as_str()) {
+                wake_failure = Some(conflict("Agent wake connection changed"));
+                continue;
+            }
+            let opener = held
+                .clients
+                .agent(&held.profile)
+                .expect("a wake has an agent definition");
+            if let Err(error) = control.require_agent_generation(&held.profile, opener) {
+                wake_failure = Some(error);
+                continue;
+            }
+            held.clients.clone()
         } else {
-            clients.clone()
+            let current = control.store.clients.snapshot();
+            if profile.as_deref().is_some_and(|profile| {
+                clients.agent(profile).is_some() && current.agent(profile).is_some()
+            }) {
+                current
+            } else {
+                clients.clone()
+            }
         };
-        let snapshot = match next_with_clients(
+        let prepared = next_with_clients(
             &control,
             &thread,
             &slot.run_id,
             preparation_clients,
             profile,
+            wake.as_ref(),
         )
-        .await?
-        {
-            Next::Recheck => continue,
-            Next::ReplaceAgentSession(_, _) | Next::UnconfirmedAgentCleanup => {
+        .await;
+        let snapshot = match prepared {
+            Err(error) if wake.is_some() => {
+                wake_failure = Some(error);
+                continue;
+            }
+            Err(error) => return Err(error),
+            Ok(Next::Recheck) => continue,
+            Ok(Next::ReplaceAgentSession(_, _) | Next::UnconfirmedAgentCleanup) => {
                 unreachable!("replacement handled by next")
             }
-            Next::Drain => {
+            Ok(Next::Drain) => {
                 drop(boundary_guard);
                 control.live.cancel_join_proactive_job(&thread, &slot).await;
                 drain_and_stop(&control, &slot.run_id, &thread).await;
                 return Ok(());
             }
-            Next::Done => return Ok(()),
-            Next::Idle => {
+            Ok(Next::Done) => return Ok(()),
+            Ok(Next::Idle) => {
                 instructions.clear();
                 drop(boundary_guard);
                 tokio::select! {_=slot.stop.cancelled()=>{},_=slot.nudge.notified()=>{}};
                 continue;
             }
-            Next::Ready(snapshot) => snapshot,
+            Ok(Next::Ready(snapshot)) => snapshot,
         };
+        if wake.is_none() && snapshot.agent_wake.is_some() {
+            let mut chosen = (*snapshot).clone();
+            chosen.input = None;
+            wake = Some(chosen);
+        }
         let turn_binding = slot.bind_turn(&control, &snapshot.turn).await?;
         if turn_binding.cancel.is_cancelled() {
             continue;
@@ -283,23 +332,78 @@ async fn drive_inner(
         overflow.observe(&snapshot.turn, snapshot.generation);
         retry_budget.observe(&snapshot.turn, snapshot.generation);
         if let Err(error) = control.gc.require_capacity().await {
+            if wake.is_some() {
+                wake_failure = Some(error);
+                continue;
+            }
             return fail_turn(&control, &snapshot, error).await;
         }
         if let Some(generation) = snapshot.clients.agent(&snapshot.profile).cloned() {
-            let refreshed = instructions
-                .refresh(&control, snapshot, &request_slot)
-                .await?;
-            if let Some(snapshot) = refreshed
-                && !turn_binding.cancel.is_cancelled()
+            let snapshot = if wake.is_some() {
+                #[cfg(test)]
+                control
+                    .pause_agent_preparation(
+                        &thread,
+                        super::agent_handlers::FinishCutAt::BeforeInstructions,
+                    )
+                    .await;
+                let observed = instructions.observe(&control, &snapshot).await;
+                #[cfg(test)]
+                control
+                    .pause_agent_preparation(
+                        &thread,
+                        super::agent_handlers::FinishCutAt::AfterInstructions,
+                    )
+                    .await;
+                match observed {
+                    Ok(true) => continue, // Reload the saved observation with this same wake.
+                    Ok(false) => snapshot,
+                    Err(error) => {
+                        wake_failure = Some(error);
+                        continue;
+                    }
+                }
+            } else {
+                let Some(snapshot) = instructions
+                    .refresh(&control, snapshot, &request_slot)
+                    .await?
+                else {
+                    continue;
+                };
+                snapshot
+            };
+            if turn_binding.cancel.is_cancelled() {
+                continue;
+            }
+            match delegated::drive(
+                &control,
+                &snapshot,
+                &turn_binding.cancel,
+                generation,
+                instructions.body(),
+            )
+            .await
             {
-                delegated::drive(
-                    &control,
-                    &snapshot,
-                    &turn_binding.cancel,
-                    generation,
-                    instructions.body(),
-                )
-                .await?;
+                Ok(true) => wake = None,
+                Ok(false) => {}
+                Err(failure) if failure.admitted => return Err(failure.error),
+                Err(failure) if wake.is_some() => {
+                    if !turn_binding.cancel.is_cancelled() {
+                        wake_failure = Some(failure.error);
+                    }
+                }
+                Err(failure) => {
+                    use delegated::PromptedFailure::*;
+                    match failure.prompted {
+                        Return => return Err(failure.error),
+                        RecoverAndReturn => {
+                            return fail_turn(&control, &snapshot, failure.error).await;
+                        }
+                        RecoverAndContinue => {
+                            recover(&control, &snapshot, failure.error, None).await?
+                        }
+                    }
+                }
             }
             continue;
         }
@@ -733,6 +837,7 @@ impl RequestCaller for ConversationCaller<'_, '_> {
                 &self.slot.run_id,
                 self.snapshot.clients.clone(),
                 Some(self.snapshot.profile.clone()),
+                None,
             )
             .await?
             else {
@@ -924,6 +1029,7 @@ async fn next(control: &Arc<Control>, thread: &str, run_id: &str) -> Result<Next
         run_id,
         control.store.clients.snapshot(),
         preparation_profile(control, thread).await?,
+        None,
     )
     .await
 }
@@ -946,12 +1052,22 @@ async fn preparation_profile(control: &Control, thread: &str) -> Result<Option<S
         .map_err(storage_error)
 }
 
+async fn wake_still_open(control: &Control, wake: &Snapshot) -> Result<bool, ApiError> {
+    let turn = wake.turn.clone();
+    let generation = wake.generation;
+    control.store.database.call(move |db| Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turn WHERE id=?1 AND generation=?2 AND state IN ('preparing','running','waiting') AND interrupt_requested_at IS NULL)",
+        params![turn, generation], |row| row.get(0),
+    )?)).await.map_err(storage_error)
+}
+
 async fn next_with_clients(
     control: &Arc<Control>,
     thread: &str,
     run_id: &str,
     clients: Arc<model::http::ClientSnapshot>,
     observed_profile: Option<String>,
+    held_wake: Option<&Snapshot>,
 ) -> Result<Next, ApiError> {
     let thread_id = thread.to_owned();
     let run_target = run_id.to_owned();
@@ -970,19 +1086,32 @@ async fn next_with_clients(
         .as_deref()
         .is_some_and(|profile| clients.agent(profile).is_some());
     config.connections = clients.connections.clone();
+    let wake_chosen = held_wake.is_some();
+    let decision = if let Some(held) = held_wake {
+        super::agent_handlers::AgentInputDecision {
+            open_turn: Some(held.turn.clone()),
+            view: None,
+            cleanup_confirmed: true,
+            background: false,
+            ended_work: Vec::new(),
+        }
+    } else {
+        control
+            .prepare_agent_input(
+                &thread_id,
+                &run_target,
+                agent_profile.then_some(clients.as_ref()),
+            )
+            .await?
+    };
     let super::agent_handlers::AgentInputDecision {
         open_turn,
         view: agent_view,
         cleanup_confirmed,
         background: agent_background,
         ended_work,
-    } = control
-        .prepare_agent_input(
-            &thread_id,
-            &run_target,
-            agent_profile.then_some(clients.as_ref()),
-        )
-        .await?;
+    } = decision;
+    let held_wake = held_wake.cloned();
     let ended_settings = ended_work
         .iter()
         .map(|work| work.setting())
@@ -1070,7 +1199,13 @@ async fn next_with_clients(
         }
         let turn=turn.expect("an active or Revisit Turn was established");
         if agent_profile && !cleanup_confirmed { return Ok(Next::UnconfirmedAgentCleanup); }
-        let wake_settings = if let Some(view) = agent_view {
+        let wake_settings = if let Some(held) = held_wake {
+            let generation: i64 = tx.query_row("SELECT generation FROM turn WHERE id=?1", [&turn], |r| r.get(0))?;
+            if generation != held.generation { return Ok(Next::Recheck); }
+            Some((held.agent_wake.expect("a held wake has its opener"), super::agent_handlers::AgentTurnSettings {
+                cwd: held.cwd, model: held.model, effort: held.effort,
+            }))
+        } else if let Some(view) = agent_view {
             use super::notification::Setting;
             let (profile, cwd, saved_session): (String, String, Option<String>) = tx.query_row(
                 "SELECT profile_id,cwd,backend_session FROM thread WHERE id=?1", [&thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -1161,6 +1296,7 @@ async fn next_with_clients(
         control.notify_thread_changed(&thread_id, false);
     }
     if let Err(error) = &result
+        && !wake_chosen
         && !error.is_storage_failure()
         && error.code != ErrorCode::OperationConflict
     {

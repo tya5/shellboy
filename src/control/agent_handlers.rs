@@ -107,6 +107,8 @@ pub(super) enum FinishCutAt {
     Sampled,
     Settled,
     Published,
+    BeforeInstructions,
+    AfterInstructions,
     Swept,
 }
 
@@ -998,6 +1000,21 @@ impl Control {
         Ok(())
     }
 
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
+    pub(super) async fn pause_agent_preparation(&self, thread: &str, at: FinishCutAt) {
+        let cut = self
+            .agent_handlers
+            .publication_cut
+            .lock()
+            .await
+            .take_if(|cut| cut.thread == thread && cut.at == at);
+        if let Some(cut) = cut {
+            let _ = cut.reached.send(());
+            let _ = cut.resume.await;
+        }
+    }
+
     pub(super) async fn publish_agent_turn(
         &self,
         slot: &Slot,
@@ -1008,18 +1025,8 @@ impl Control {
         expected_wake: Option<&str>,
     ) -> Result<PublishedAgentTurn, ApiError> {
         #[cfg(test)]
-        {
-            let cut = self
-                .agent_handlers
-                .publication_cut
-                .lock()
-                .await
-                .take_if(|cut| cut.thread == lane.scope[0]);
-            if let Some(cut) = cut {
-                let _ = cut.reached.send(());
-                let _ = cut.resume.await;
-            }
-        }
+        self.pause_agent_preparation(&lane.scope[0], FinishCutAt::Published)
+            .await;
         let mut entries = loop {
             let mut entries = self.lock_agent_slot(slot, &generation).await?;
             if let Some(token) = expected_wake {
@@ -6330,15 +6337,16 @@ mod tests {
     // opens a Turn in that Run; Stop, process exit and a "none pending" report end it.
     #[tokio::test]
     async fn agent_wake_refusal_after_switch_preserves_direct_input_for_retry() {
-        assert_direct_retry_after_agent_wake_failure(false).await;
+        assert_direct_retry_after_agent_wake_failure(Some(FinishCutAt::Published)).await;
+        assert_direct_retry_after_agent_wake_failure(Some(FinishCutAt::AfterInstructions)).await;
     }
 
     #[tokio::test]
     async fn published_unpulled_wake_exit_preserves_direct_input_for_retry() {
-        assert_direct_retry_after_agent_wake_failure(true).await;
+        assert_direct_retry_after_agent_wake_failure(None).await;
     }
 
-    async fn assert_direct_retry_after_agent_wake_failure(published: bool) {
+    async fn assert_direct_retry_after_agent_wake_failure(phase: Option<FinishCutAt>) {
         use shellboy_protocol::agent::{FinishArgs, Outcome, TurnStartArgs};
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         crate::test_watchdog::watchdog("direct Retry after agent wake failure", async {
@@ -6385,16 +6393,14 @@ mod tests {
             })).await;
             assert_eq!(finish["kind"], "reported");
             let publication = control.waits.keyed.subscribe([wake(&slot)]);
-            let cut = if published {
-                None
-            } else {
+            let cut = if let Some(at) = phase {
                 let (reached, at_cut) = tokio::sync::oneshot::channel();
                 let (release, resume) = tokio::sync::oneshot::channel();
                 *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
-                    thread: thread.into(), at: FinishCutAt::Published, reached, resume,
+                    thread: thread.into(), at, reached, resume,
                 });
                 Some((at_cut, release))
-            };
+            } else { None };
             let wake_turn = invoke(Command::AgentTurnStart(TurnStartArgs { handler: key })).await;
             assert_eq!(wake_turn["kind"], "started");
             let release = if let Some((at_cut, release)) = cut {
@@ -6422,6 +6428,7 @@ mod tests {
             }
             let run = initial["run_id"].as_str().unwrap();
             assert_eq!(grant_settle_run_end(&data, run).await["status"], "recovery_wait");
+            assert!(futures_util::FutureExt::now_or_never(listener.accept()).is_none(), "the refused wake must not reach the model");
             invoke(Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.into()))).await;
             let (stream, _) = listener.accept().await.unwrap();
             let mut stream = BufReader::new(stream);
@@ -6795,6 +6802,69 @@ mod tests {
                     && item.pointer("/content/0/text").and_then(Value::as_str).is_some_and(|text| text.contains("already held at exit"))));
                 assert_eq!(finish(&successor, &grant, false).await["kind"], "reported");
                 run_ended(&grant["run_id"]).await;
+            }).await;
+
+            Box::pin(async {
+                for capture_fails in [false, true] {
+                    let thread = create().await;
+                    let (key, original) = send(&thread, "open the session before a wake preparation failure").await;
+                    assert_eq!(finish(&key, &original, true).await["kind"], "reported");
+                    let stage = if capture_fails { FinishCutAt::BeforeInstructions } else { FinishCutAt::AfterInstructions };
+                    let (reached, at_cut) = tokio::sync::oneshot::channel();
+                    let (release, resume) = tokio::sync::oneshot::channel();
+                    *control.agent_handlers.publication_cut.lock().await = Some(FinishCut { thread: thread.clone(), at: stage, reached, resume });
+                    let (started, _) = invoke(start(&key), None).await;
+                    assert_eq!(started["kind"], "started");
+                    at_cut.await.unwrap();
+                    let text = "held while wake preparation stops";
+                    let (held, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                        human: true, thread_id: Some(thread.clone()), text: text.into(),
+                        deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
+                        resume_recovery: false,
+                    }), None).await;
+                    assert_eq!(held["delivery_status"], "held");
+                    let publication = subscribe(&thread);
+                    if capture_fails {
+                        let agents = root.path().join("AGENTS.md");
+                        std::fs::create_dir(&agents).unwrap();
+                        let (reached, captured) = tokio::sync::oneshot::channel();
+                        let (repair, resume) = tokio::sync::oneshot::channel();
+                        *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                            thread: thread.clone(), at: FinishCutAt::AfterInstructions, reached, resume,
+                        });
+                        release.send(()).unwrap();
+                        captured.await.unwrap();
+                        std::fs::remove_dir(&agents).unwrap();
+                        repair.send(()).unwrap();
+                    } else {
+                        let completion = {
+                            let entries = control.agent_handlers.entries.lock().await;
+                            let opener = &entries[&Slot::turn("fixture", &thread)];
+                            opener.handle.stop();
+                            opener.completion.clone()
+                        };
+                        assert!(confirm_cleanup(completion).await);
+                        release.send(()).unwrap();
+                    }
+                    loop {
+                        publication.notify.notified().await;
+                        let entries = control.agent_handlers.entries.lock().await;
+                        if entries.get(&Slot::turn("fixture", &thread)).is_some_and(|handler| !handler.turns.is_empty()) { break; }
+                    }
+                    let successor = key_of(&thread).await;
+                    let granted = pull(&successor).await;
+                    let (failed, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
+                        turn_id: started["turn_id"].as_str().unwrap().into(),
+                    }), None).await;
+                    assert_eq!(failed["state"], "failed");
+                    assert_eq!(granted["trigger"], "input");
+                    assert_eq!(granted["run_id"], original["run_id"]);
+                    assert_ne!(granted["turn_id"], started["turn_id"]);
+                    assert!(granted["input"].as_array().unwrap().iter().any(|item| item["role"] == "user"
+                        && item.pointer("/content/0/text").and_then(Value::as_str).is_some_and(|input| input.contains(text))));
+                    assert_eq!(finish(&successor, &granted, false).await["kind"], "reported");
+                    run_ended(&granted["run_id"]).await;
+                }
             }).await;
 
             Box::pin(async {

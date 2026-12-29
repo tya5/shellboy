@@ -119,7 +119,7 @@ shellboy credentials clear --connection proxy
   receipt keeps only a digest salted with a random value that exists while the owner runs), and the key is never accepted as a command-line argument: it comes from standard input (a terminal
   is refused so it is not echoed). A pasted key does not appear in `config.toml`, so its `content_hash` is unchanged.
 - **The connection must exist.** `credentials set` needs the name in the configuration file (add it with
-  `config set` first). Stored keys are looked up on the next request. Adopted conversation definitions apply from the next Run; embedding keeps its startup copy. `credentials clear` also removes the entry of a connection that is gone.
+  `config set` first). Stored keys are looked up on the next request. Adopted model connection definitions apply from the next Run; changes to an existing agent definition apply from the next Turn. Embedding keeps its startup copy. `credentials clear` also removes the entry of a connection that is gone.
 - **`config get` states the source** per connection under `loaded.credential_source` (what this owner would use now)
   and `file.credential_source` (the file's connections): `env`, `stored` or `none`. It states presence, not that the
   key works. `credentials_file` says whether the file exists and parses. On Unix it warns if the opened file has broader permissions than `0600` or belongs to another user; inspection does not modify the file or block normal use. A hand edit of `credentials.toml` is used by
@@ -151,7 +151,8 @@ shellboy config set --expected-hash HASH --set default_model=my-model
 `config adopt` validates the whole file, rejects a stale hash, and publishes its live settings without rewriting it. There is no automatic reload. `config set` saves and applies only the named edits. Adopt a hand-added connection before setting its individual fields, or explicitly set the whole connection definition. You can unset a saved-only nested field without adopting the connection.
 
 - **At creation:** `default_connection` selects the default connection for new root Threads. `default_model` applies only to model connections; an agent Thread may start without a model. Existing Threads keep their selections.
-- **Next Run:** conversation connection definitions apply to the next Run, even when embedding uses the same name. Already-started Runs keep their connection generation.
+- **Next Run:** model connection definitions apply to the next Run, even when embedding uses the same name. Already-started Runs keep their model connection generation.
+- **Next Turn:** changes to an existing agent definition apply when the next Turn is prepared. A removed agent connection cannot start another Turn.
 - **At start:** startup settings and the embedding consumer's own copy of its connection definition still require [reopening the relevant process](#decide-whether-to-reopen-the-tui-or-restart-the-owner). `config get` reports that copy separately in `embedding_connection`, with redacted values and its own `field_state`.
 - **Credentials stay out of `config.toml`.** Use the environment, or the stored key above. `config get` never returns the value of `headers`, `extra_headers`,
   `extra_body`, `extra_body_env` or `shell.env`; it shows environment declarations but never their resolved values, and hides any credential-looking `base_url` path part or name. Each
@@ -173,8 +174,8 @@ shellboy config set --expected-hash HASH --set default_model=my-model
 - Add a connection with an object, `--set 'connections.new={"base_url":"https://x.example/v1","api_key_env":"X_KEY"}'`,
   and remove one with `--unset connections.new`. Other tables are changed one field at a time.
 - Removing the running default or embedding connection is refused before writing. Change the default in a separate
-  operation first. Removing another connection a Thread uses is accepted: its current Run (including retries)
-  finishes on the old generation, but its next Run stops in `recovery_wait` with `config_invalid`. Move it with
+  operation first. Removing another connection a Thread uses is accepted. For a model connection, the current Run (including retries)
+  finishes on the old generation and the next Run stops in `recovery_wait` with `config_invalid`. For an agent connection, no new Turn starts on the removed definition. Move the Thread with
   `thread set --connection NAME --model MODEL`; `--model` alone fails too.
 - A change that would make the file larger than 1 MiB is refused.
 
