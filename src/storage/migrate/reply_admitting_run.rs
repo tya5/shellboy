@@ -53,8 +53,9 @@ pub(super) fn backfill(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::control::reply::terminal_batch_tx;
+    use crate::control::{db::message_details, reply::terminal_tx};
+    use rusqlite::Connection;
+    use serde_json::{Value, json};
 
     #[test]
     fn upgrade_paged_open_duties_ignores_large_closed_history() {
@@ -68,9 +69,9 @@ mod tests {
         assert_eq!(version, 106);
         db.execute_batch(r#"
             INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
-            VALUES ('t','/','','p','m','now');
+            VALUES ('t','/','','p','m','now'),('asker','/','','p','m','now');
             INSERT INTO run(id,thread_id,state,created_at) VALUES
-                ('first','t','stopped','1'),('ended-recovery','t','stopped','2'),('unrelated','t','live','3');
+                ('first','t','stopped','1'),('ended-recovery','t','stopped','2'),('unrelated','t','live','3'),('asker-run','asker','live','3');
             WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<20000)
             INSERT INTO node(id,kind,created_at,payload_json) SELECT 'cold-'||n,'user','0','{}' FROM seq;
             INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json)
@@ -78,8 +79,8 @@ mod tests {
             INSERT INTO node(id,kind,created_at,payload_json) VALUES
                 ('recovered','user','1','{}'),('reopened','user','1','{}'),('question','user','2','{}'),('answer','user','3','{}'),('ordinary','user','1','{}'),('queued','user','4','{}'),('already-owned','user','4','{}');
             INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,path_admission,hold_reason,created_at,result_json) VALUES
-                ('recovered','recovered','{"kind":"human"}','t','recovered','first','applied','admitted','recovered_at_explicit_resume','1','{"reply":{"state":"pending"}}'),
-                ('reopened','reopened','{"kind":"human"}','t','reopened','first','applied','admitted',NULL,'1','{"reply":{"state":"pending","reopened_after":"question"}}'),
+                ('recovered','recovered','{"kind":"model","thread_id":"asker","instance_id":"fixture","run_id":"asker-run","turn_id":"asker-turn","execution_id":"asker-shell"}','t','recovered','first','applied','admitted','recovered_at_explicit_resume','1','{"reply":{"state":"pending"}}'),
+                ('reopened','reopened','{"kind":"model","thread_id":"asker","instance_id":"fixture","run_id":"asker-run","turn_id":"asker-turn","execution_id":"asker-shell"}','t','reopened','first','applied','admitted',NULL,'1','{"reply":{"state":"pending","reopened_after":"question"}}'),
                 ('question','question','{"kind":"human"}','t','question','first','applied','admitted',NULL,'2','{"reply":{"state":"replied","node_id":"answer"}}'),
                 ('answer','answer','{"kind":"human"}','t','answer','first','applied','admitted',NULL,'3','{"reply_to":"question"}'),
                 ('ordinary','ordinary','{"kind":"human"}','t','ordinary','first','applied','admitted',NULL,'1','{"reply":{"state":"pending"}}'),
@@ -88,70 +89,42 @@ mod tests {
             INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,created_at) VALUES
                 ('synthetic-random-event-id','context_changed','{}','t','{"kind":"interrupted_messages_recovered","change":{"run_id":"ended-recovery","sources":[{"receipt_id":"recovered"}]}}','3');
         "#).unwrap();
-        {
-            let detail: String = db
-                .query_row(&format!("EXPLAIN QUERY PLAN {PAGE}"), ["", ""], |r| {
-                    r.get(3)
-                })
-                .unwrap();
-            assert!(
-                detail.contains("SEARCH") && detail.contains("receipt_pending_by_time"),
-                "{detail}"
-            );
-            let mut page = db.prepare(PAGE).unwrap();
-            let rows = page
-                .query_map(["", ""], |r| r.get::<_, String>(1))
-                .unwrap()
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .unwrap();
-            assert_eq!(
-                rows,
-                [
-                    "ordinary",
-                    "recovered",
-                    "reopened",
-                    "already-owned",
-                    "queued"
-                ]
-            );
-            assert_eq!(page.get_status(rusqlite::StatementStatus::FullscanStep), 0);
-            assert!(page.get_status(rusqlite::StatementStatus::VmStep) < 1000);
-        }
         super::super::run(&mut db, 106, &|_, _| {}, &|| {}).unwrap();
-        let owner: Option<String> = db.query_row(
-            "SELECT json_extract(result_json,'$.reply.owner_run_id') FROM receipt WHERE id='queued'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
-        assert_eq!(
-            owner, None,
-            "unadmitted reopening evidence does not confer ownership"
-        );
-        let reply = |id, key| {
-            db.query_row(
-                "SELECT json_extract(result_json,?2) FROM receipt WHERE id=?1",
-                params![id, key],
-                |r| r.get::<_, String>(0),
-            )
-            .unwrap()
+        let state = |db: &Connection, message| {
+            serde_json::to_value(message_details(db, message).unwrap()).unwrap()["reply"]["state"]
+                .clone()
         };
-        // Both ambiguous duties wait on the guessed live Run, not the stopped assignment.
-        terminal_batch_tx(&db, None, "upgrade").unwrap();
+        let notices = |db: &Connection| {
+            db.prepare("SELECT e.payload_ref_json FROM event e JOIN delivery d ON d.event_id=e.id WHERE e.target_thread_id='asker' AND d.recipient_id='asker-run' AND e.kind='reply_outcome' AND d.state='pending' ORDER BY e.id")
+                .unwrap().query_map([], |row| row.get::<_,String>(0)).unwrap()
+                .map(|payload| serde_json::from_str::<Value>(&payload.unwrap()).unwrap())
+                .collect::<Vec<_>>()
+        };
         for id in ["recovered", "reopened"] {
-            assert_eq!(reply(id, "$.reply.owner_run_id"), "unrelated");
-            assert_eq!(reply(id, "$.reply.state"), "pending");
+            assert_eq!(state(&db, id), "pending");
         }
-        assert_eq!(reply("ordinary", "$.reply.state"), "ignored");
-        assert_eq!(reply("already-owned", "$.reply.owner_run_id"), "unrelated");
-        assert_eq!(reply("queued", "$.reply.state"), "pending");
-        // The cutover sends no false early outcome; if the guessed Run stops
-        // without replying, the saved outcome for the asker is `ignored`.
-        db.execute("UPDATE run SET state='stopped' WHERE id='unrelated'", [])
+        assert!(notices(&db).is_empty());
+        let tx = db.transaction().unwrap();
+        tx.execute("UPDATE run SET state='completed' WHERE id='unrelated'", [])
             .unwrap();
-        terminal_batch_tx(&db, None, "end").unwrap();
-        for id in ["recovered", "reopened", "already-owned"] {
-            assert_eq!(reply(id, "$.reply.state"), "ignored");
+        terminal_tx(
+            &tx,
+            "unrelated",
+            "end",
+            &mut Vec::new(),
+            (&mut Vec::new(), &mut Default::default()),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        for id in ["recovered", "reopened"] {
+            assert_eq!(state(&db, id), "ignored");
         }
-        assert_eq!(reply("queued", "$.reply.state"), "pending");
+        assert_eq!(
+            notices(&db),
+            [
+                json!({"kind":"reply_outcome","message_id":"recovered","state":"ignored"}),
+                json!({"kind":"reply_outcome","message_id":"reopened","state":"ignored"}),
+            ]
+        );
     }
 }

@@ -1329,7 +1329,7 @@ async fn next_with_clients(
         super::message_delivery::append_admission_plan_tx(&tx,&thread,snapshot.selection as u64,Some(super::message_delivery::AdmittingRun { run: &run, turn: Some(&turn) }),&plan,&now())?;
         for (event,payload)in &events {
             let admission = notification_admission::admit_notification_tx(&tx,&thread,&run,&turn,event,payload,&now())?;
-            if matches!(admission, notification_admission::AdmissionOutcome::Inserted | notification_admission::AdmissionOutcome::SameAdmission) {
+            if let notification_admission::AdmissionOutcome::Inserted(event) | notification_admission::AdmissionOutcome::SameAdmission(event) = admission {
                 super::reply::admit_tx(&tx, &thread, Some(super::message_delivery::AdmittingRun { run: &run, turn: Some(&turn) }), super::reply::AdmissionEvidence::LinkedNotification(event), &now())?;
             }
         }

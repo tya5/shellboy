@@ -373,7 +373,7 @@ async fn foreign_shell_origin_waits_for_its_own_group_even_when_target_is_idle()
 }
 
 #[tokio::test]
-async fn earlier_human_receipt_precedes_cli_source_and_later_human_stays_pending() {
+async fn idle_attachment_cannot_overtake_an_earlier_message() {
     let (_root, store) = fixture().await;
     let before = store
         .execute(
@@ -414,33 +414,42 @@ async fn earlier_human_receipt_precedes_cli_source_and_later_human_stays_pending
         .await
         .unwrap()
         .result;
-    assert_eq!(apply(&store).await, 1);
-    let before = before["message_id"].as_str().unwrap().to_owned();
-    let source = attachment[0]["source_node_id"].as_str().unwrap().to_owned();
-    let after = after["message_id"].as_str().unwrap().to_owned();
-    store
-        .database
-        .call(move |db| {
-            let path: Vec<String> = db
-                .prepare(
-                    "SELECT node_id FROM thread_path WHERE thread_id='thread' ORDER BY ordinal",
-                )?
-                .query_map([], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            assert_eq!(path, vec![before, source]);
-            assert!(!path.contains(&after));
-            assert_eq!(
-                db.query_row(
-                    "SELECT count(*) FROM receipt WHERE state='accepted'",
-                    [],
-                    |r| r.get::<_, i64>(0)
-                )?,
-                2
-            );
-            Ok(())
-        })
+    assert_eq!(attachment[0]["delivery_status"], "accepted");
+    assert_eq!(apply(&store).await, 0);
+    let history = store
+        .execute(
+            Request::new(
+                "instance.0:history",
+                Command::HistoryWindow(
+                    serde_json::from_value(
+                        json!({"thread_id":"thread","items":true,"before":16,"after":0}),
+                    )
+                    .unwrap(),
+                ),
+            ),
+            None,
+        )
         .await
-        .unwrap();
+        .unwrap()
+        .result;
+    assert_eq!(history["total"], 0);
+    for (operation, receipt) in [("get-before", before), ("get-after", after)] {
+        let details = store
+            .execute(
+                Request::new(
+                    format!("instance.0:{operation}"),
+                    Command::MessageGet(MessageTarget {
+                        message_id: receipt["message_id"].as_str().unwrap().into(),
+                        source_thread_id: None,
+                    }),
+                ),
+                None,
+            )
+            .await
+            .unwrap()
+            .result;
+        assert_eq!(details["delivery_status"], "accepted");
+    }
     store.database.shutdown().await.unwrap();
 }
 

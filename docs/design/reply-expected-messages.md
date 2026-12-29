@@ -72,6 +72,10 @@ that owns them.
   at Turn start, mid-Turn, on carry and on recovery. It takes an ownerless reopened
   duty when appending the answer to its exact question or linking that question's
   outcome to this Run and Turn. Merely offering input does not assign a duty.
+  Without a Run, an idle attachment does not append ordinary messages or pass
+  an earlier accepted message; the next Run admits them in order. Held messages
+  from a stopped Run do not block attachments. Staged named questions keep their
+  separate admission rule.
   A model must use the recorded Run when one exists; Thread authority for an
   ownerless open duty and a person's reply are unchanged.
 - **Outcome notice until admission.** A `reply_outcome` event stays untargeted

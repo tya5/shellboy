@@ -1118,11 +1118,10 @@ pub(super) fn admit_tx(
             }
         }
         AdmissionEvidence::LinkedNotification(event) => {
-            let blocker: Option<String> = tx.query_row(
-                "SELECT substr(e.id,15) FROM event e JOIN node n ON n.id='event-'||e.id AND n.notification_event_id=e.id JOIN turn u ON u.id=n.turn_id WHERE e.id=?1 AND e.kind='reply_outcome' AND e.target_thread_id=?2 AND u.thread_id=?2 AND u.run_id=?3 AND u.id=?4 AND e.id GLOB 'reply-outcome-?*'",
-                params![event,thread,source.run,source.turn], |r|r.get(0),
-            ).optional()?;
-            if let Some(blocker) = blocker {
+            if let Some(blocker) = event
+                .strip_prefix("reply-outcome-")
+                .filter(|id| !id.is_empty())
+            {
                 claim.execute(params![thread, source.run, at, blocker])?;
             }
         }
