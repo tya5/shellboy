@@ -2143,7 +2143,8 @@ impl Control {
         // observation and map removal. Recheck after releasing its slot.
         if !self.stop.is_cancelled() {
             let thread = thread_id.clone();
-            let pending=self.store.database.call(move|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM turn t JOIN run r ON r.id=t.run_id WHERE t.thread_id=?1 AND r.state='live' AND (t.state IN ('preparing','running','waiting') OR (t.state='recovery_wait' AND t.interrupt_requested_at IS NOT NULL)))",[thread],|row|row.get::<_,bool>(0))?)).await;
+            let run = slot.run_id;
+            let pending=self.store.database.call(move|db|Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM turn t JOIN run r ON r.id=t.run_id WHERE t.thread_id=?1 AND r.state='live' AND (t.state IN ('preparing','running','waiting') OR (t.state='recovery_wait' AND t.interrupt_requested_at IS NOT NULL))) OR EXISTS(SELECT 1 FROM run r JOIN turn u ON u.id=(SELECT id FROM turn WHERE run_id=r.id ORDER BY created_at DESC LIMIT 1) JOIN event e ON e.id=u.id WHERE r.id=?2 AND r.state='live' AND u.state='failed' AND json_type(e.payload_ref_json,'$.change.opening_notice_event_id')='text')",rusqlite::params![thread,run],|row|row.get::<_,bool>(0))?)).await;
             match pending {
                 Ok(true) => self.kick_quiet(thread_id).await,
                 Err(error) => self.fail_storage(error.sqlite_primary_code()).await,

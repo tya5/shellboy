@@ -1172,3 +1172,11 @@ requests do not cause repeated sweeps without a new signal. Receipt CAS and the 
 revisiting a committed batch idempotent. Delivery admission and the post-commit quiet wakes use the existing ordinary
 message mechanism. No new table, queue, worker or durable cursor is introduced. The schema-39 independent-Runs migration gains
 only the partial Run/pending index; wire remains protocol 5.
+
+### Recovery is not a reply outcome
+
+A manual recovery wait may notify the model Threads whose applied, pending
+requests belong to that Run. One `reply_recovery_wait` notice groups their own
+request IDs per Turn generation. A later Retry failure is a distinct notice;
+a reply, cancellation or terminal outcome does not retract old notices. The
+notice neither claims a duty nor changes its state or retry authority.

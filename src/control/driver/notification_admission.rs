@@ -98,7 +98,8 @@ fn compact_record(payload: &str) -> Option<String> {
     let fact = envelope.get("payload")?;
     let record = match envelope.get("kind")?.as_str()? {
         "context_changed" => match fact.get("kind")?.as_str()? {
-            kind @ ("run_started" | "turn_started" | "recovery_resumed") => {
+            kind
+            @ ("run_started" | "turn_started" | "recovery_resumed" | "reply_recovery_wait") => {
                 json!({"event_id":event,"kind":kind,"at":fact.get("observed_at"),
                     "timezone":fact.get("timezone"),"change":fact.get("change")})
             }

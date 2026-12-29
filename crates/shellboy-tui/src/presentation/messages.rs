@@ -903,6 +903,7 @@ pub fn event_title(kind: &str, language: UiLanguage) -> &str {
     match kind {
         "reply_reminder" => "Reply reminder",
         "reply_outcome" => "Reply outcome",
+        "reply_recovery_wait" => "Request awaiting recovery",
         "index_state" => "Index state",
         "previous_instance_interrupted" => "Previous interruption record",
         "app_shutdown" => "Saved shutdown record",
@@ -1056,7 +1057,11 @@ pub(super) fn event_messages(
         value
     };
     let kind = event["kind"].as_str().unwrap_or("context_changed");
-    let payload = event.get("payload").unwrap_or(event);
+    let payload = if kind == "reply_recovery_wait" {
+        event.get("change").unwrap_or(event)
+    } else {
+        event.get("payload").unwrap_or(event)
+    };
     let identity = [
         "execution_id",
         "child_thread_id",
@@ -1197,6 +1202,15 @@ pub(super) fn event_messages(
                     });
                 }
             }
+        }
+    } else if kind == "reply_recovery_wait" {
+        if let Some(ids) = payload["message_ids"].as_array() {
+            body.extend(
+                ids.iter()
+                    .take(16)
+                    .filter_map(Value::as_str)
+                    .map(|id| Message::Raw { text: clipped(id) }),
+            );
         }
     } else if kind == "reply_outcome" {
         for key in ["message_id", "state"] {

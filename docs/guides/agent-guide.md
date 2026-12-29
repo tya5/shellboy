@@ -777,6 +777,8 @@ ThreadList/Get expose `last_end_message` separately from `last_input`, including
 latter's saved sender and self-asserted label. See [Delegation](delegation.md#waiting-for-several-threads)
 for bounds, current-state baselines and result/original-content inspection.
 
+If a delegated Run parks and Core cannot resume it automatically, a `reply_recovery_wait` notice can wake the asker without closing the request. Read `run get` and `message get` before acting: the notice may be stale and grants no authority. Retry only if already authorized, safe to repeat, and not refused by usage policy. Otherwise tell the person, or tell your own asker with `message send`. Do not send the request again. A Turn that waits can still combine `reply_received` with `thread_settled`.
+
 ## Scheduled checks
 
 One-shot schedules (`--at` or `--in`) disappear from `schedule list` when their
