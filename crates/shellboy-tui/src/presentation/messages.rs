@@ -47,6 +47,7 @@ pub enum Text {
     Delivered,
     ResultUnknown,
     IndexPaused,
+    AgentBackgroundEnded,
     ResultUncertain,
     NoReplay,
     SavedTargets,
@@ -243,6 +244,11 @@ impl Text {
             Self::ResultUnknown => {
                 crate::i18n::local!(language, "結果未記録", "Result not recorded")
             }
+            Self::AgentBackgroundEnded => crate::i18n::local!(
+                language,
+                "エージェントのバックグラウンド作業を終了",
+                "Agent background work ended"
+            ),
             Self::IndexPaused => crate::text_width::glyphs::localized!(
                 language,
                 "索引更新の停止記録です。現在の状態確認と再試行: /index → T。会話は続行できます。",
@@ -1133,6 +1139,9 @@ pub(super) fn event_messages(
     if kind == "index_state" && event.pointer("/change/after/paused") == Some(&Value::Bool(true)) {
         body.push(Message::Text(Text::IndexPaused));
     }
+    if super::events::agent_background_ended(event) {
+        body.push(Message::Text(Text::AgentBackgroundEnded));
+    }
     let change = &event["change"];
     for key in [
         "parent_id",
@@ -1465,6 +1474,27 @@ mod tests {
         for text in ["request-one", "request-two", "fixture", "external_cli"] {
             assert!(rendered.contains(text), "{rendered}");
         }
+    }
+
+    #[test]
+    fn ended_agent_work_is_localized_in_the_settings_notice() {
+        let mut event = serde_json::json!({"kind":"context_changed","payload":{
+            "kind":"thread_settings","change":{"changed_field":"cwd"}
+        }});
+        let (_, unchanged) = event_messages(&event, "event", false, &[]);
+        assert!(!unchanged.contains(&Message::Text(Text::AgentBackgroundEnded)));
+        event["payload"]["change"]["agent_background_ended"] = true.into();
+        let (_, body) = event_messages(&event, "event", false, &[]);
+        let message = body
+            .iter()
+            .find(|message| **message == Message::Text(Text::AgentBackgroundEnded))
+            .unwrap();
+        assert!(
+            message
+                .render(UiLanguage::En)
+                .contains("background work ended")
+        );
+        assert!(message.render(UiLanguage::Ja).contains("作業を終了"));
     }
 
     #[test]

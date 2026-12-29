@@ -941,25 +941,18 @@ async fn next_with_clients(
     let agent_profile = observed_profile
         .as_deref()
         .is_some_and(|profile| clients.agent(profile).is_some());
-    let (cleanup_confirmed, ended_work) = control
-        .wait_agent_thread_cleanup(&thread_id, agent_profile)
-        .await;
+    let super::agent_handlers::AgentInputDecision {
+        open_turn,
+        view: agent_view,
+        cleanup_confirmed,
+        ended_work,
+    } = control
+        .prepare_agent_input(&thread_id, &run_target, agent_profile)
+        .await?;
     let ended_settings = ended_work
         .iter()
         .map(|work| work.setting())
         .collect::<Vec<_>>();
-    let observed_run = run_target.clone();
-    let open_turn = control
-        .store
-        .database
-        .call(move |db| open_agent_decision_turn(db, &observed_run))
-        .await
-        .map_err(storage_error)?;
-    let agent_view = if agent_profile {
-        control.agent_turn_view(&thread_id).await
-    } else {
-        None
-    };
     let agent_background = agent_profile && control.agent_background_pending(&thread_id).await;
     #[cfg(test)]
     let fail_replacement_input = if ended_settings.is_empty() {
@@ -970,7 +963,7 @@ async fn next_with_clients(
     };
     let result = control.store.database.call(move|db|{
         let tx=db.transaction()?;
-        let mut turn = open_agent_decision_turn(&tx, &run_id)?;
+        let mut turn = super::agent_handlers::open_agent_decision_turn(&tx, &run_id)?;
         let profile: Option<String> = tx.query_row("SELECT profile_id FROM thread WHERE id=?1", [&thread], |r| r.get(0)).optional()?;
         if turn != open_turn || profile != observed_profile { return Ok(Next::Recheck); }
         let mut keys = Vec::new();
@@ -1141,19 +1134,6 @@ async fn next_with_clients(
         recover_preparation(control, thread_id, run_target, error.clone()).await?;
     }
     result
-}
-
-fn open_agent_decision_turn(
-    db: &rusqlite::Connection,
-    run: &str,
-) -> Result<Option<String>, crate::storage::StorageError> {
-    Ok(db
-        .query_row(
-            "SELECT id FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting')",
-            [run],
-            |r| r.get(0),
-        )
-        .optional()?)
 }
 
 /// Preparation can fail before a Snapshot exists. Preserve the failed source,

@@ -289,6 +289,10 @@ pub fn attention(fields: &[PresentationField]) -> Vec<String> {
     parts
 }
 
+pub(super) fn agent_background_ended(event: &serde_json::Value) -> bool {
+    event["kind"] == "thread_settings" && event["change"]["agent_background_ended"] == true
+}
+
 pub fn changes(value: &serde_json::Value) -> Vec<String> {
     use serde_json::Value;
     let kind = value.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -365,10 +369,11 @@ pub fn changes(value: &serde_json::Value) -> Vec<String> {
                 ))
             }
         })
-        .chain(
-            (kind == "thread_settings" && change["agent_background_ended"] == Value::Bool(true))
-                .then(|| "エージェントのバックグラウンド作業を終了".to_owned()),
-        )
+        .chain(agent_background_ended(value).then(|| {
+            super::messages::Text::AgentBackgroundEnded
+                .render(shellboy_protocol::startup::UiLanguage::Ja)
+                .to_owned()
+        }))
         .collect()
 }
 
