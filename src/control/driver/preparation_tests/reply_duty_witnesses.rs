@@ -941,10 +941,16 @@ async fn unadmitted_recovery_notice_survives_owner_restart() {
     recovery_notice_witness(NoticeCase::Restart).await;
 }
 
+#[tokio::test]
+async fn interrupted_preparation_still_parks_without_notifying_the_asker() {
+    recovery_notice_witness(NoticeCase::InterruptedPreparation).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NoticeCase {
     Reply,
     Preparation,
+    InterruptedPreparation,
     FailAfterLink,
     Delegated,
     Message,
@@ -1025,6 +1031,50 @@ async fn recovery_notice_witness(case: NoticeCase) {
         failure = failure.details(
             json!({"usage_limit":{"kind":"usage_limit_reached","resets_at":2_000_000_000}}),
         );
+    }
+    if case == NoticeCase::InterruptedPreparation {
+        let recipient_driver = control
+            .live
+            .register_or_nudge_driver(&parked.thread, parked.run.clone(), &control.stop)
+            .await
+            .unwrap();
+        let interrupted = control.interrupt_turn(parked.turn.clone()).await.unwrap();
+        assert_eq!(interrupted["requested"], true);
+        assert_eq!(
+            details(&control, &request.message_id).await["reply"]["state"],
+            "pending"
+        );
+        recover_preparation(&control, parked.thread.clone(), parked.run.clone(), failure)
+            .await
+            .unwrap();
+        assert_notice_parked(&control, &parked.run).await;
+        let asker_state = command(
+            &control,
+            Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                thread_id: Some(asker.thread.clone()),
+                display: false,
+                include_execution: false,
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(asker_state["run_id"].is_null());
+        assert!(
+            recovery_notices(&control, &asker.thread, &parked.run)
+                .await
+                .is_empty()
+        );
+        control
+            .live
+            .remove_driver_if_current(&parked.thread, &recipient_driver.id)
+            .await;
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        close(control, owner).await;
+        return;
     }
     recover(&control, &parked, failure.clone(), None)
         .await
