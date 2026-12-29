@@ -61,6 +61,7 @@ pub(in crate::control) struct TurnLane {
     pub(in crate::control) scope: [String; 3],
     pub(in crate::control) admitted: Arc<std::sync::atomic::AtomicBool>,
     pub(in crate::control) pull: Option<String>,
+    pub(in crate::control) finished_with_background: bool,
     pub(in crate::control) commands: mpsc::Sender<Request>,
     pub(in crate::control) cancel: CancellationToken,
     pub(in crate::control) terminal: Arc<OnceLock<Arc<Terminal>>>,
@@ -957,9 +958,6 @@ pub(super) async fn drive(
         json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})
     }).collect::<Vec<_>>();
     let prepared = Arc::new(prepared);
-    // A Turn the handler opened for the agent's own cycle carries no prompt (#713).
-    let trigger = control.agent_turn_trigger(&slot, &snapshot.turn).await;
-    let grant = json!({"kind":"turn","trigger":trigger,"attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
     let admitted_grant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lane = TurnLane {
         attempt: attempt.clone(),
@@ -970,17 +968,38 @@ pub(super) async fn drive(
         ],
         admitted: admitted_grant.clone(),
         pull: None,
+        finished_with_background: false,
         commands: send,
         cancel: cancel.clone(),
         terminal: terminal.clone(),
     };
-    let (mut completion, mut stderr) = match control
-        .publish_agent_turn(&slot, snapshot.profile_revision, generation.clone(), lane)
+    let settings = super::super::agent_handlers::AgentTurnSettings {
+        cwd: snapshot.cwd.clone(),
+        model: snapshot.model.clone(),
+        effort: snapshot.effort.clone(),
+    };
+    let published = match control
+        .publish_agent_turn(
+            &slot,
+            snapshot.profile_revision,
+            generation.clone(),
+            lane,
+            settings,
+            snapshot.agent_wake.as_deref(),
+        )
         .await
     {
-        Ok(completion) => completion,
+        Ok(Some(published)) => published,
+        Ok(None) => return Ok(()),
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
+    let mut selected = snapshot.clone();
+    selected.cwd = published.settings.cwd;
+    selected.model = published.settings.model;
+    selected.effort = published.settings.effort;
+    let snapshot = &selected;
+    let (mut completion, mut stderr) = (published.completion, published.stderr);
+    let grant = json!({"kind":"turn","trigger":published.trigger,"attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
     // The native session this Turn runs on; the finish stores its occupancy pair only there (#745).
     let mut session_id = match &session.mode {
         SessionMode::Continue { id } => Some(id.clone()),
@@ -1211,7 +1230,7 @@ pub(super) async fn drive(
                                         return Err(conflict("No ordinary cancellation owns this attempt"));
                                     }
                                 };
-                                control.publish_agent_finish(slot_ref, &attempt, background, &terminal, Terminal { finish: fingerprint, result: cancelled.clone() }).await;
+                                control.publish_agent_finish(slot_ref, &attempt, (background, selection.as_ref()), &terminal, Terminal { finish: fingerprint, result: cancelled.clone() }).await;
                                 let _ = reply.send(Ok(cancelled));
                                 Ok(())
                             });
@@ -1226,7 +1245,7 @@ pub(super) async fn drive(
                                 return Ok(());
                             }
                             let result = json!({"kind":"reported"});
-                            control.publish_agent_finish(slot_ref, &attempt, background, &terminal, Terminal { finish: fingerprint, result: result.clone() }).await;
+                            control.publish_agent_finish(slot_ref, &attempt, (background, selection.as_ref()), &terminal, Terminal { finish: fingerprint, result: result.clone() }).await;
                             let _ = reply.send(Ok(result));
                             Ok(())
                         });
@@ -1263,7 +1282,7 @@ pub(super) async fn drive(
                         {
                             Ok(true) => {
                                 let result = json!({"kind":"reported"});
-                                control.publish_agent_finish(&slot, &attempt, background, &terminal, Terminal { finish: fingerprint, result: result.clone() }).await;
+                                control.publish_agent_finish(&slot, &attempt, (background, selection.as_ref()), &terminal, Terminal { finish: fingerprint, result: result.clone() }).await;
                                 let _ = reply.send(Ok(result));
                                 break settle_now(Ok(()));
                             }

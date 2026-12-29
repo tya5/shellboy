@@ -131,6 +131,7 @@ pub struct MutationResult {
     /// Publish committed metadata without starting or resuming a driver.
     pub changed_threads: Vec<String>,
     pub(super) departed_agent_slot: Option<(String, String, i64)>,
+    pub(super) reset_agent_slot: Option<(String, String, i64)>,
     /// Additional keys affected by child membership, independent of driver effects.
     pub(super) summary_parents: Vec<String>,
     /// Notify a driver without interrupting its foreground shell/tool group.
@@ -2763,8 +2764,17 @@ impl Store {
             && args.effort.is_none()
             && args.agents.is_none()
         {
-            tx.execute("UPDATE thread SET title=COALESCE(?2,title),revision=revision+1,updated_at=?3,profile_revision=profile_revision+(?4 AND backend_session IS NOT NULL),backend_session=CASE WHEN ?4 THEN NULL ELSE backend_session END WHERE id=?1",params![id,title,now,args.agent_session_reset]).map_err(sql_error)?;
+            let committed_revision: i64 = tx.query_row("UPDATE thread SET title=COALESCE(?2,title),revision=revision+1,updated_at=?3,profile_revision=profile_revision+?4,backend_session=CASE WHEN ?4 THEN NULL ELSE backend_session END WHERE id=?1 RETURNING profile_revision",params![id,title,now,args.agent_session_reset], |row| row.get(0)).map_err(sql_error)?;
             let mut result = MutationResult::value(thread_details(tx, &id)?)?;
+            if args.agent_session_reset
+                && config
+                    .connections
+                    .get(&current.connection)
+                    .is_some_and(|c| c.agent.is_some())
+            {
+                result.reset_agent_slot =
+                    Some((current.connection, id.clone(), committed_revision));
+            }
             result.changed_threads.push(id.clone());
             if let Some(moved) = &moved {
                 reparent::add_changed(&mut result, &id, moved);
@@ -2854,7 +2864,7 @@ impl Store {
             if current.effort != after.effort {
                 changed_fields.push(Setting::Effort);
             }
-            super::context::record_fact(tx,&id,"thread_settings",actor(caller),json!({"before":{"cwd":current.cwd,"connection":current.connection,"model":current.model,"effort":current.effort},"after":{"cwd":after.cwd,"connection":after.connection,"model":after.model,"effort":after.effort}}),now,Fact::ThreadSettingsChanged{changed_fields}).map_err(sql_error)?;
+            super::context::record_fact(tx,&id,"thread_settings",actor(caller),json!({"before":{"cwd":current.cwd,"connection":current.connection,"model":current.model,"effort":current.effort},"after":{"cwd":after.cwd,"connection":after.connection,"model":after.model,"effort":after.effort}}),now,Fact::ThreadSettingsChanged{changed_fields,agent_background_ended:None}).map_err(sql_error)?;
         }
         let departed = current.connection != after.connection
             && config
@@ -2864,6 +2874,13 @@ impl Store {
         let mut result = MutationResult::value(after)?;
         if departed {
             result.departed_agent_slot = Some((current.connection, id.clone(), committed_revision));
+        } else if args.agent_session_reset
+            && config
+                .connections
+                .get(&current.connection)
+                .is_some_and(|c| c.agent.is_some())
+        {
+            result.reset_agent_slot = Some((current.connection, id.clone(), committed_revision));
         }
         result.changed_threads.push(id.clone());
         if let Some(moved) = &moved {

@@ -12,6 +12,8 @@ pub enum NotificationDescriptor {
     RecoveryResumed,
     ThreadSettingsChanged {
         changed_fields: Vec<NotificationSetting>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_background_ended: Option<bool>,
     },
     InstructionsObserved {
         observation: InstructionObservation,

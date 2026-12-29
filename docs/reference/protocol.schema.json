@@ -11608,6 +11608,12 @@
         {
           "additionalProperties": false,
           "properties": {
+            "agent_background_ended": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "changed_fields": {
               "items": {
                 "$ref": "#/definitions/NotificationSetting"

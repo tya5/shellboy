@@ -365,6 +365,10 @@ pub fn changes(value: &serde_json::Value) -> Vec<String> {
                 ))
             }
         })
+        .chain(
+            (kind == "thread_settings" && change["agent_background_ended"] == Value::Bool(true))
+                .then(|| "エージェントのバックグラウンド作業を終了".to_owned()),
+        )
         .collect()
 }
 

@@ -28,6 +28,8 @@ pub(super) enum Fact {
     RecoveryResumed,
     ThreadSettingsChanged {
         changed_fields: Vec<Setting>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_background_ended: Option<bool>,
     },
     InstructionsObserved {
         observation: Observation,
@@ -62,12 +64,12 @@ impl Fact {
             {
                 return None;
             }
-            Self::ThreadSettingsChanged { changed_fields }
+            Self::ThreadSettingsChanged { changed_fields, .. }
                 if changed_fields.is_empty() || changed_fields.len() > 4 =>
             {
                 return None;
             }
-            Self::ThreadSettingsChanged { changed_fields } => {
+            Self::ThreadSettingsChanged { changed_fields, .. } => {
                 let mut seen = 0u8;
                 for field in changed_fields {
                     let bit = match field {
@@ -113,14 +115,16 @@ mod tests {
         assert!(fact(" ".into()).encoded().is_none());
         assert!(
             Fact::ThreadSettingsChanged {
-                changed_fields: vec![]
+                changed_fields: vec![],
+                agent_background_ended: None,
             }
             .encoded()
             .is_none()
         );
         assert!(
             Fact::ThreadSettingsChanged {
-                changed_fields: vec![Setting::Cwd, Setting::Cwd]
+                changed_fields: vec![Setting::Cwd, Setting::Cwd],
+                agent_background_ended: None,
             }
             .encoded()
             .is_none()
@@ -130,6 +134,7 @@ mod tests {
     fn closed_snapshots_publish_only_selected_fact_fields() {
         let settings = Fact::ThreadSettingsChanged {
             changed_fields: vec![Setting::Cwd, Setting::Model],
+            agent_background_ended: None,
         }
         .encoded()
         .unwrap();
