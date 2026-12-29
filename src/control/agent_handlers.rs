@@ -102,6 +102,22 @@ pub(super) struct AgentHandlers {
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
+impl AgentHandlers {
+    pub(super) async fn fixture_handler(&self, slot: &Slot) -> Option<HandlerKey> {
+        self.entries
+            .lock()
+            .await
+            .slots
+            .get(slot)
+            .map(|entry| HandlerKey {
+                connection: slot.connection().to_owned(),
+                token: entry.token.clone(),
+            })
+    }
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum FinishCutAt {
     Sampled,

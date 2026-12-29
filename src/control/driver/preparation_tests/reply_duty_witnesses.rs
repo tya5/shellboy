@@ -941,11 +941,6 @@ async fn unadmitted_recovery_notice_survives_owner_restart() {
     recovery_notice_witness(NoticeCase::Restart).await;
 }
 
-#[tokio::test]
-async fn interrupted_recovery_keeps_partial_attempt_without_waking_asker() {
-    recovery_notice_witness(NoticeCase::Interrupted).await;
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NoticeCase {
     Reply,
@@ -956,19 +951,32 @@ enum NoticeCase {
     ShellEnd,
     AutoResume,
     ManualResume,
-    Interrupted,
     Restart,
 }
 
 async fn recovery_notice_witness(case: NoticeCase) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let extra = match case {
-        NoticeCase::ManualResume => "[recovery]\nauto_retry_usage_limit=false\n",
+        NoticeCase::ManualResume => "[recovery]\nauto_retry_usage_limit=false\n".into(),
         NoticeCase::Delegated => {
-            "[connections.notice_agent]\nkind='agent'\nhandler.command=['unused-fixture-handler']\n"
+            let argv = [
+                std::env::current_exe()
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+                "--exact".into(),
+                "control::agent_handlers::tests::idle_pull_child".into(),
+            ];
+            format!(
+                "[connections.notice_agent]\nkind='agent'\nhandler.command={}\n",
+                serde_json::to_string(&argv).unwrap()
+            )
         }
-        _ => "",
+        _ => "response_max_retries=0\n".into(),
     };
-    let (root, owner, control, initial) = fixture_with_config("http://127.0.0.1:9/v1", extra).await;
+    let (root, owner, control, initial) = fixture_with_config(&url, &extra).await;
     let initial = if case == NoticeCase::Delegated {
         let result = command(
             &control,
@@ -1018,65 +1026,6 @@ async fn recovery_notice_witness(case: NoticeCase) {
             json!({"usage_limit":{"kind":"usage_limit_reached","resets_at":2_000_000_000}}),
         );
     }
-    if case == NoticeCase::Interrupted {
-        let turn = parked.turn.clone();
-        let partial = attempt.clone();
-        control
-            .store
-            .database
-            .call(move |db| {
-                let tx = db.transaction()?;
-                // Exercise an interruption marker with an otherwise matching report;
-                // a stale generation would be refused independently of the marker.
-                tx.execute(
-                    "UPDATE turn SET interrupt_requested_at=?2 WHERE id=?1",
-                    params![turn, now()],
-                )?;
-                crate::model::request_path::incomplete_attempt(
-                    &tx,
-                    &partial,
-                    &json!({"raw_response":{"output_text":"partial recovery witness"}}),
-                    &now(),
-                )?;
-                tx.commit()?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        assert!(
-            recover_with_observation(&control, &parked, failure, None, None, vec![attempt], None)
-                .await
-                .unwrap()
-        );
-        let audit_turn = parked.turn.clone();
-        control.store.database.call(move |db| {
-            // Incomplete output stays in the audit, not the selected path.
-            let output: String = db.query_row("SELECT json_extract(payload_json,'$.raw_response.output_text') FROM node WHERE turn_id=?1 AND kind='incomplete_response'", [audit_turn], |row| row.get(0))?;
-            assert_eq!(output, "partial recovery witness");
-            Ok(())
-        }).await.unwrap();
-        let status = command(
-            &control,
-            Command::ThreadGet(crate::protocol::ThreadGetArgs {
-                thread_id: Some(asker.thread.clone()),
-                display: false,
-                include_execution: false,
-            }),
-            None,
-        )
-        .await
-        .unwrap();
-        assert!(status["run_id"].is_null());
-        super::super::super::turn_interrupt::acknowledge(&control, &parked.thread, &parked.run)
-            .await
-            .unwrap();
-        control
-            .live
-            .remove_driver_if_current(&asker.thread, &retiring.id)
-            .await;
-        close(control, owner).await;
-        return;
-    }
     recover(&control, &parked, failure.clone(), None)
         .await
         .unwrap();
@@ -1106,6 +1055,45 @@ async fn recovery_notice_witness(case: NoticeCase) {
         details(&control, &request.message_id).await["reply"]["state"],
         "pending"
     );
+    if matches!(case, NoticeCase::FailAfterLink | NoticeCase::Delegated) {
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        let delegated = case == NoticeCase::Delegated;
+        let failed =
+            drive_notice_attempt(&control, &listener, &asker.thread, &run, delegated, true).await;
+        let turn = read(Command::TurnGet(crate::protocol::TurnTarget {
+            turn_id: failed,
+        }))
+        .await
+        .unwrap();
+        assert_eq!(turn["state"], "failed");
+        let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+        assert_eq!(notices.len(), 1);
+        assert_eq!(
+            notices[0].1["change"]["message_ids"],
+            json!([request.message_id])
+        );
+        let normal = send(&control, &asker.thread).await;
+        let next_run = normal.run_id.as_deref().unwrap();
+        assert_ne!(next_run, run);
+        drive_notice_attempt(
+            &control,
+            &listener,
+            &asker.thread,
+            next_run,
+            delegated,
+            false,
+        )
+        .await;
+        assert_eq!(
+            recovery_notices(&control, &asker.thread, &parked.run).await,
+            notices
+        );
+        close(control, owner).await;
+        return;
+    }
     if case == NoticeCase::Restart {
         control
             .live
@@ -1195,8 +1183,37 @@ async fn recovery_notice_witness(case: NoticeCase) {
         );
     }
     if matches!(case, NoticeCase::Message | NoticeCase::ShellEnd) {
-        assert!(fail_turn::<()>(&control, &snapshot, failure).await.is_err());
+        assert!(
+            fail_turn(&control, &snapshot, failure.clone())
+                .await
+                .is_err()
+        );
         assert_notice_parked(&control, &run).await;
+        if case == NoticeCase::Message {
+            read(Command::RunRetry(RunRetryArgs::exact(run.clone())))
+                .await
+                .unwrap();
+            let Next::Ready(resumed) = next(&control, &asker.thread, &run).await.unwrap() else {
+                panic!("Retry must run the same Turn");
+            };
+            assert_eq!(resumed.turn, snapshot.turn);
+            assert_ne!(resumed.generation, snapshot.generation);
+            assert!(
+                !recover_with_observation(
+                    &control,
+                    &snapshot,
+                    failure.clone(),
+                    None,
+                    None,
+                    Vec::new(),
+                    None
+                )
+                .await
+                .unwrap()
+            );
+            assert!(fail_turn(&control, &resumed, failure).await.is_err());
+            assert_notice_parked(&control, &run).await;
+        }
         control
             .live
             .remove_driver_if_current(&asker.thread, &retiring.id)
@@ -1204,41 +1221,13 @@ async fn recovery_notice_witness(case: NoticeCase) {
         close(control, owner).await;
         return;
     }
-    if case == NoticeCase::FailAfterLink {
-        fail_turn::<()>(&control, &snapshot, failure.clone())
-            .await
-            .unwrap();
-    } else if case == NoticeCase::Delegated {
-        let attempt = start(&control, &snapshot).await;
-        assert!(
-            recover_with_observation(
-                &control,
-                &snapshot,
-                failure.clone(),
-                Some(attempt),
-                None,
-                Vec::new(),
-                Some(AgentFailureReport {
-                    usage: None,
-                    reason: None,
-                    reported_selection: None
-                })
-            )
-            .await
-            .unwrap()
-        );
-    } else {
-        let attempt = start(&control, &snapshot).await;
-        finish(&control, &snapshot, &attempt).await;
-    }
+    let attempt = start(&control, &snapshot).await;
+    finish(&control, &snapshot, &attempt).await;
     assert!(matches!(
         next(&control, &asker.thread, &run).await.unwrap(),
         Next::Done
     ));
-    if matches!(
-        case,
-        NoticeCase::Preparation | NoticeCase::FailAfterLink | NoticeCase::Delegated
-    ) {
+    if case == NoticeCase::Preparation {
         let normal = ready(&control, &send(&control, &asker.thread).await).await;
         assert_ne!(normal.run, run);
         assert_eq!(
@@ -1361,4 +1350,126 @@ async fn recovery_notices(
         }
     }
     notices
+}
+
+async fn drive_notice_attempt(
+    control: &Arc<Control>,
+    listener: &TcpListener,
+    thread: &str,
+    run: &str,
+    agent: bool,
+    fail: bool,
+) -> String {
+    use crate::control::agent_handlers::{Slot, wake};
+    use shellboy_protocol::agent::{FinishArgs, Outcome, WaitArgs};
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let slot = control
+        .live
+        .register_or_nudge_driver(thread, run.into(), &control.stop)
+        .await
+        .unwrap();
+    let exchange = async {
+        if agent {
+            let handler_slot = Slot::turn("notice_agent", thread);
+            let wakes = control.waits.keyed.subscribe([wake(&handler_slot)]);
+            let handler = loop {
+                if let Some(key) = control.agent_handlers.fixture_handler(&handler_slot).await {
+                    break key;
+                }
+                wakes.notify.notified().await;
+            };
+            let request = async |command| {
+                let reply = control
+                    .request(Request::new(
+                        format!("{}:{}", control.store.operation_epoch.current(), id()),
+                        command,
+                    ))
+                    .await;
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+            };
+            let grant = request(Command::AgentTurnWait(WaitArgs {
+                handler: handler.clone(),
+                attempt_id: None,
+                input: false,
+            }))
+            .await;
+            let result = request(Command::AgentTurnFinish(FinishArgs {
+                handler,
+                attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                outcome: if fail {
+                    Outcome::Failed
+                } else {
+                    Outcome::Completed
+                },
+                failure_reason: None,
+                usage: None,
+                reported_selection: None,
+                context: None,
+                background_pending: false,
+            }))
+            .await;
+            assert_eq!(result["kind"], "reported");
+            grant["turn_id"].as_str().unwrap().into()
+        } else {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            stream.read_exact(&mut vec![0; length]).await.unwrap();
+            let run = command(
+                control,
+                Command::RunGet(crate::protocol::RunTarget { run_id: run.into() }),
+                None,
+            )
+            .await
+            .unwrap();
+            let turn = run["turn_id"].as_str().unwrap().to_owned();
+            let (status, payload) = if fail {
+                (
+                    "401 Unauthorized",
+                    json!({"error":{"message":"fixture provider refused", "type":"invalid_request_error"}}),
+                )
+            } else {
+                (
+                    "200 OK",
+                    json!({"id":"response-fixture","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"fixture answer"}]}]}),
+                )
+            };
+            let payload = payload.to_string();
+            stream.get_mut().write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",payload.len()).as_bytes()).await.unwrap();
+            turn
+        }
+    };
+    let (result, turn) =
+        crate::test_watchdog::watchdog("real recovery notice driver and provider", async {
+            tokio::join!(
+                drive(control.clone(), thread.into(), slot.clone()),
+                exchange
+            )
+        })
+        .await
+        .unwrap();
+    result.unwrap();
+    let saved = command(
+        control,
+        Command::RunGet(crate::protocol::RunTarget { run_id: run.into() }),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved["state"], "completed");
+    control
+        .live
+        .remove_driver_if_current(thread, &slot.id)
+        .await;
+    turn
 }

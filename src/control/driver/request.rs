@@ -37,7 +37,10 @@ impl Instructions {
         match self.observe(control, &snapshot).await {
             Ok(false) => return Ok(Some(snapshot)),
             Ok(true) => {}
-            Err(error) => return fail_turn(control, &snapshot, error).await,
+            Err(error) => {
+                fail_turn(control, &snapshot, error).await?;
+                return Ok(None);
+            }
         }
         // A known absence is cached too. Observe once per Turn, then reload
         // the append-only observation before the first HTTP request.
@@ -91,7 +94,8 @@ pub(super) async fn prepare_attempt(
             Ok(value) => value,
             Err(error) if error.code == ErrorCode::OperationConflict => return Ok(None),
             Err(error) => {
-                return fail_turn(control, snapshot, error).await;
+                fail_turn(control, snapshot, error).await?;
+                return Ok(None);
             }
         }
     };
@@ -104,7 +108,10 @@ pub(super) async fn prepare_attempt(
         replacement.map(|(replacement, _)| &replacement.notice),
     ) {
         Ok(prepared) => prepared,
-        Err(error) => return fail_turn(control, snapshot, error).await,
+        Err(error) => {
+            fail_turn(control, snapshot, error).await?;
+            return Ok(None);
+        }
     };
     // Final before admission, so the measured body is the one sent.
     model::configure_shell_description(&mut request, control.store.config.shell.describe_calls);
@@ -122,12 +129,13 @@ pub(super) async fn prepare_attempt(
     let input_characters = match client.input_characters(&request) {
         Ok(count) => count,
         Err(error) => {
-            return fail_turn(
+            fail_turn(
                 control,
                 snapshot,
                 ApiError::new(ErrorCode::InvalidState, error.to_string()),
             )
-            .await;
+            .await?;
+            return Ok(None);
         }
     };
     // Measured UTF-8 bytes of the exact body `send` serializes, by source
