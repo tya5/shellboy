@@ -157,7 +157,7 @@ pub(super) async fn retry_or_recover(
     }
     let trusted_observation =
         trim_not_applied.map(super::trim_observation::DriverTrimObservation::from_reduction);
-    recover_with_observation(
+    match recover_with_observation(
         control,
         snapshot,
         error.clone(),
@@ -166,8 +166,13 @@ pub(super) async fn retry_or_recover(
         partial_attempts,
         None,
     )
-    .await?;
-    Err(error)
+    .await?
+    {
+        RecoveryDisposition::NoticeOnlyFailed => Ok(()),
+        RecoveryDisposition::Parked
+        | RecoveryDisposition::AgentWakeFailed
+        | RecoveryDisposition::Stale => Err(error),
+    }
 }
 fn failure_code(error: &model::ModelError, http_status: Option<u16>) -> ErrorCode {
     let status = error

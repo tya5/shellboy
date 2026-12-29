@@ -1285,7 +1285,7 @@ pub(super) async fn drive(
                         let slot_ref = &slot;
                         break Box::pin(async move {
                             let error = reported_failure(reason.clone(), chrono::Utc::now());
-                            if !recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason: reason.clone(), reported_selection: selection.clone() })).await? {
+                            if recover_with_observation(control, snapshot, error, Some(attempt.clone()), None, Vec::new(), Some(AgentFailureReport { usage: usage.map(Into::into), reason: reason.clone(), reported_selection: selection.clone() })).await? == RecoveryDisposition::Stale {
                                 let _ = reply.send(Ok(json!({"kind":"cancelled","attempt_id":attempt})));
                                 return Ok(());
                             }
