@@ -434,21 +434,25 @@ async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
 
     let (root, owner, control) = agent_fixture().await;
     let sender = create(&control).await;
+    let live_sender = create(&control).await;
     let receiver = create(&control).await;
     let candidates = [(id(), "accepted"), (id(), "held"), (id(), "applied")];
+    let live_question = id();
+    let question = live_question.clone();
     let stored = candidates.clone();
     let (s, r) = (sender.clone(), receiver.clone());
     control.store.database.call(move |db| {
         let tx = db.transaction()?;
         // The attachment merges the accepted prefix and then staged named questions.
-        for (m, state) in stored {
+        let at = now();
+        for (m, state, sender) in stored.into_iter().map(|(m, state)| (m, state, s.as_str())).chain([(question, "applied", live_sender.as_str())]) {
             let mut request = json!({"expect_reply":true,"reply":{"state":"pending"}});
             if state == "applied" {
                 request["to_human"] = json!(1);
                 request["ask_name"] = json!("reviewer");
             }
-            tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user',?2,'{}')", params![m, now()])?;
-            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES(?1,?1,?2,?3,?1,?4,'unadmitted',?5,?6)", params![m,json!({"kind":"model","thread_id":s}).to_string(),r,state,now(),request.to_string()])?;
+            tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user',?2,'{}')", params![m, at])?;
+            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES(?1,?1,?2,?3,?1,?4,'unadmitted',?5,?6)", params![m,json!({"kind":"model","thread_id":sender}).to_string(),r,state,at,request.to_string()])?;
         }
         tx.commit()?;
         Ok(())
@@ -516,7 +520,12 @@ async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
     .await
     .unwrap();
     let history = history["items"].as_array().unwrap();
-    assert!(history.iter().any(|row| row["node_id"] == source));
+    let admitted: Vec<_> = history
+        .iter()
+        .filter_map(|row| row["node_id"].as_str())
+        .filter(|node| *node == live_question || *node == source)
+        .collect();
+    assert_eq!(admitted, [live_question.as_str(), source]);
     for (ask, expected) in &candidates {
         assert!(!history.iter().any(|row| row["node_id"] == ask.as_str()));
         let before = details(&control, ask).await;
