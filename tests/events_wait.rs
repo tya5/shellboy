@@ -1,5 +1,6 @@
 //! `events.wait` (#243 stage B): receipt-free long-poll over the owner's change clock,
 //! plus one test per mutation family proving each commit path advances the clock.
+use crate::frontend_ordered::settled as run_settled;
 use crate::runtime_features::{answer, incoming, owner, proxy, send, settled, thread};
 use crate::test_watchdog::watchdog;
 use serde_json::{Value, json};
@@ -694,7 +695,7 @@ async fn message_run_turn_and_tool_transitions_advance_the_clock_at_each_step() 
     let at = quiet(&control).await;
     request2.reply.send((200, answer("finished"))).unwrap();
     advanced(&control, &at, &t).await;
-    settled(&control, &t).await;
+    run_settled(&control, &t).await;
     let after = quiet(&control).await;
     assert_eq!(
         count(
@@ -1554,7 +1555,7 @@ async fn active_baseline_fences_running_and_completed_membership() {
     assert_eq!(ids(&missed).as_slice(), std::slice::from_ref(&t));
     assert!(missed["changes"][0].get("summary").is_none());
     request.reply.send((200, answer("finished"))).unwrap();
-    settled(&control, &t).await;
+    run_settled(&control, &t).await;
     let resumed = ev(&control, Some(&cursor(&active)), &[], 0).await;
     assert_eq!(resumed["status"], "changed");
     assert_eq!(ids(&resumed).as_slice(), std::slice::from_ref(&t));
