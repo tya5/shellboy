@@ -944,6 +944,11 @@ async fn recovery_notice_witness(case: NoticeCase) {
     let asker_attempt = start(&control, &asker).await;
     let recipient = create(&control).await;
     let request = ask(&control, origin(&owner, &asker), &recipient).await;
+    let second = if case == NoticeCase::Reply {
+        Some(ask(&control, origin(&owner, &asker), &recipient).await)
+    } else {
+        None
+    };
     let parked = ready(&control, &request).await;
     let attempt = start(&control, &parked).await;
     step(&control, &parked, &attempt).await;
@@ -1054,6 +1059,24 @@ async fn recovery_notice_witness(case: NoticeCase) {
             recovery_notice_count(&control, &asker.thread, &notice).await,
             1
         );
+        if let Some(second) = &second {
+            let notices: Vec<_> = snapshot
+                .input
+                .as_ref()
+                .unwrap()
+                .items()
+                .map(Value::to_string)
+                .filter(|item| item.contains("reply_recovery_wait"))
+                .collect();
+            assert_eq!(notices.len(), 1);
+            for request in [&request, second] {
+                assert!(notices[0].contains(&request.message_id));
+                assert_eq!(
+                    details(&control, &request.message_id).await["reply"]["state"],
+                    "pending"
+                );
+            }
+        }
         if case == NoticeCase::FailAfterSnapshot {
             recover(&control, &snapshot, failure.clone(), None)
                 .await
@@ -1080,6 +1103,45 @@ async fn recovery_notice_witness(case: NoticeCase) {
             1
         );
     } else {
+        read(Command::RunRetry(RunRetryArgs::exact(parked.run.clone())))
+            .await
+            .unwrap();
+        let retried = ready(&control, &request).await;
+        recover(&control, &retried, failure, None).await.unwrap();
+        crate::test_watchdog::watchdog(
+            "second recovery notice wakes asker",
+            retiring.nudge.notified(),
+        )
+        .await
+        .unwrap();
+        let status = read(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+            thread_id: Some(asker.thread.clone()),
+            display: false,
+            include_execution: false,
+        }))
+        .await
+        .unwrap();
+        let second_run = status["run_id"].as_str().unwrap();
+        assert_ne!(second_run, run);
+        let Next::Ready(second_turn) = next(&control, &asker.thread, second_run).await.unwrap()
+        else {
+            panic!("second park did not open a Turn");
+        };
+        let second_notice = format!(
+            "event-reply-recovery-{}-{}-{}",
+            retried.turn, retried.generation, asker.thread
+        );
+        assert_ne!(notice, second_notice);
+        assert_eq!(
+            recovery_notice_count(&control, &asker.thread, &second_notice).await,
+            1
+        );
+        let attempt = start(&control, &second_turn).await;
+        finish(&control, &second_turn, &attempt).await;
+        assert!(matches!(
+            next(&control, &asker.thread, second_run).await.unwrap(),
+            Next::Done
+        ));
         read(Command::RunRetry(RunRetryArgs::exact(parked.run.clone())))
             .await
             .unwrap();
