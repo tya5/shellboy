@@ -1077,7 +1077,9 @@ Use `shellboy shell read --execution EXECUTION_ID --tail` to see the recent end 
 variable `SHELLBOY_DATA_DIR`, or `data_dir` in your configuration file; otherwise
 use the [default folder for your system](configuration.md#locations-and-precedence).
 Use the configuration file given by `--config`, or the default file at that
-same link; a relative path in the file starts from the file's folder.
+same link. Write `DIR` as a full path. A relative path counts from the folder
+in which you started Shellboy, or, in the configuration file, from the file's
+own folder.
 Run `shellboy status --data-dir "DIR"` to check the owner before shutdown.
 
 Close the TUI with `/quit` so it can finish saving; this does not stop Core.
