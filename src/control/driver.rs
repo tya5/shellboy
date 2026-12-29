@@ -922,7 +922,24 @@ async fn next_with_clients(
     // An agent's reported background work keeps the Run live like an owned shell (#713).
     let agent_background = control.agent_background_pending(&thread_id).await;
     let agent_view = control.agent_turn_view(&thread_id).await;
-    let cleanup_confirmed = control.wait_agent_thread_cleanup(&thread_id).await;
+    let cleanup = control.wait_agent_thread_cleanup(&thread_id).await;
+    let cleanup_confirmed = cleanup.is_ok();
+    let mut ended_settings = Vec::new();
+    if let Ok(work) = &cleanup {
+        for work in work {
+            let setting = work.setting();
+            if !ended_settings.contains(&setting) {
+                ended_settings.push(setting);
+            }
+        }
+    }
+    #[cfg(test)]
+    let fail_replacement_input = if ended_settings.is_empty() {
+        false
+    } else {
+        let mut fault = control.agent_handlers.replacement_input_fault.lock().await;
+        fault.as_deref() == Some(&thread_id) && fault.take().is_some()
+    };
     let result = control.store.database.call(move|db|{
         let tx=db.transaction()?;
         let mut keys = Vec::new();
@@ -1005,12 +1022,15 @@ async fn next_with_clients(
                 None
             } else if view.wake_turn.as_deref() == Some(&turn) {
                 Some((view.token, view.settings))
-            } else if view.settings.cwd != PathBuf::from(cwd) {
+            } else if view.settings.cwd != std::path::Path::new(&cwd) {
                 return Ok(Next::ReplaceAgentDirectory(view));
             } else {
                 None
             }
         } else { None };
+        for setting in ended_settings {
+            super::context::record_ended_agent_work(&tx, &thread, setting, &now())?;
+        }
         index.record_context_observations_tx(&tx,&thread,&now()).map_err(crate::storage::StorageError::from)?;
         // Context-only observations have no delivery until an actual Turn is
         // already runnable: settings never wake background/recovery waits.
@@ -1033,6 +1053,10 @@ async fn next_with_clients(
         for (event,payload)in &events {
             notification_admission::admit_notification_tx(&tx,&thread,&run,&turn,event,payload,&now())?;
         }
+        #[cfg(test)]
+        if fail_replacement_input {
+            return Err(invalid("Injected replacement input failure").into());
+        }
         // #433: this Run now holds any answer or outcome a reopened duty waited for.
         super::reply::claim_reopened_tx(&tx,&thread,&run,&now())?;
         // #183: after the delivered events, so a change notice and the new
@@ -1054,6 +1078,13 @@ async fn next_with_clients(
         Ok(Next::UnconfirmedAgentCleanup) => Err(super::agent_handlers::unconfirmed_cleanup()),
         other => other,
     };
+    // The fact and its input node commit together. A failed preparation
+    // keeps the owner-local fact for the next try.
+    if matches!(result, Ok(Next::Ready(_)))
+        && let Ok(work) = cleanup
+    {
+        control.acknowledge_ended_agent_work(work).await;
+    }
     if matches!(result, Ok(Next::Done | Next::Ready(_))) {
         let wakes = std::mem::take(&mut *committed_wakes.lock().unwrap());
         for thread in wakes {
