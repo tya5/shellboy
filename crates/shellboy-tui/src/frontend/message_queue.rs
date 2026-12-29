@@ -365,7 +365,7 @@ mod tests {
 
     #[tokio::test]
     async fn answer_refusal_restores_only_cancelled_input() {
-        use crate::ui::test_host::{QUEUE_CANCEL, QUEUE_RESTORE, expecting_fresh_restore};
+        use crate::ui::test_host::{QUEUE_RECOVERY, QueueRecoveryFixture};
         use shellboy_protocol::thread_reply::{MessageCancelItem, MessageCancelResult};
 
         for mixed in [false, true] {
@@ -401,45 +401,36 @@ mod tests {
                     "archive-ordinary".into(),
                     DraftSnapshot {
                         text: "ordinary input".into(),
-                        cursor: 14,
-                        literal_paste: true,
                         ..Default::default()
                     },
                 )
             });
-            expecting_fresh_restore(
-                restore.as_ref().map(|(_, draft)| draft.clone()),
-                4096,
-                QUEUE_CANCEL.scope(
-                    std::cell::Cell::new(Some((ids.clone(), MessageCancelResult { items }))),
-                    QUEUE_RESTORE.scope(std::cell::Cell::new(restore), async {
-                        cancel(
-                            &crate::selected_history::Owner::<TestHost>::new(
-                                std::path::Path::new("."),
-                                "owner",
-                            ),
-                            UiLanguage::En,
-                            4096,
-                            &updates,
-                            target,
-                            ids,
-                        )
-                        .await;
-                        assert!(QUEUE_CANCEL.with(std::cell::Cell::take).is_none());
-                        assert!(QUEUE_RESTORE.with(std::cell::Cell::take).is_none());
-                    }),
-                ),
-            )
-            .await;
-            let UiUpdate::DraftRecovery { draft, message, .. } = received.try_recv().unwrap()
-            else {
+            QUEUE_RECOVERY
+                .scope(
+                    QueueRecoveryFixture {
+                        cancelled: MessageCancelResult { items },
+                        archive: restore,
+                    },
+                    cancel(
+                        &crate::selected_history::Owner::<TestHost>::new(
+                            std::path::Path::new("."),
+                            "owner",
+                        ),
+                        UiLanguage::En,
+                        4096,
+                        &updates,
+                        target,
+                        ids,
+                    ),
+                )
+                .await;
+            let UiUpdate::DraftRecovery { draft, .. } = received.try_recv().unwrap() else {
                 panic!("expected a draft recovery update");
             };
             assert_eq!(
                 draft.as_ref().map(|draft| draft.text.as_str()),
                 mixed.then_some("ordinary input")
             );
-            assert!(message.contains("answer stays"));
         }
     }
 

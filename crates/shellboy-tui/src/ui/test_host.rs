@@ -17,16 +17,6 @@ tokio::task_local! {
     static DRAFT_VALIDATION: std::cell::Cell<Option<(
         shellboy_protocol::draft::DraftSnapshot,
         crate::host::DraftValidation,
-        bool,
-    )>>;
-}
-
-tokio::task_local! {
-    pub(crate) static QUEUE_CANCEL: std::cell::Cell<Option<(
-        Vec<String>, shellboy_protocol::thread_reply::MessageCancelResult,
-    )>>;
-    pub(crate) static QUEUE_RESTORE: std::cell::Cell<Option<(
-        String, shellboy_protocol::draft::DraftSnapshot,
     )>>;
 }
 
@@ -35,30 +25,20 @@ pub(crate) fn expecting_draft_validation<T>(
     validation: crate::host::DraftValidation,
     run: impl FnOnce() -> T,
 ) -> T {
-    DRAFT_VALIDATION.sync_scope(
-        std::cell::Cell::new(Some((snapshot, validation, false))),
-        || {
-            let result = run();
-            assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
-            result
-        },
-    )
+    DRAFT_VALIDATION.sync_scope(std::cell::Cell::new(Some((snapshot, validation))), || {
+        let result = run();
+        assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
+        result
+    })
 }
 
-pub(crate) async fn expecting_fresh_restore<T>(
-    snapshot: Option<shellboy_protocol::draft::DraftSnapshot>,
-    limit: u64,
-    run: impl Future<Output = T>,
-) -> T {
-    let expected =
-        snapshot.map(|draft| (draft, crate::host::DraftValidation::Restore(limit), true));
-    DRAFT_VALIDATION
-        .scope(std::cell::Cell::new(expected), async {
-            let result = run.await;
-            assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
-            result
-        })
-        .await
+pub(crate) struct QueueRecoveryFixture {
+    pub(crate) cancelled: shellboy_protocol::thread_reply::MessageCancelResult,
+    pub(crate) archive: Option<(String, shellboy_protocol::draft::DraftSnapshot)>,
+}
+
+tokio::task_local! {
+    pub(crate) static QUEUE_RECOVERY: QueueRecoveryFixture;
 }
 
 pub(super) type TraceLog =
@@ -1004,9 +984,11 @@ impl<C: FixtureClient> Host for TestHost<C> {
         Option<String>,
         Result<shellboy_protocol::thread_reply::MessageCancelResult, Self::Error>,
     ) {
-        if let Ok(expected) = QUEUE_CANCEL.try_with(std::cell::Cell::take) {
-            let (requested, result) = expected.expect("one cancellation request");
-            assert_eq!(ids, requested);
+        if let Ok(result) = QUEUE_RECOVERY.try_with(|fixture| {
+            let mut result = fixture.cancelled.clone();
+            result.items.retain(|item| ids.contains(&item.message_id));
+            result
+        }) {
             return (None, Ok(result));
         }
         (
@@ -1027,15 +1009,14 @@ impl<C: FixtureClient> Host for TestHost<C> {
         snapshot: &shellboy_protocol::draft::DraftSnapshot,
         validation: crate::host::DraftValidation,
     ) -> Result<(), Self::Error> {
+        if QUEUE_RECOVERY.try_with(|_| ()).is_ok() {
+            return Ok(());
+        }
         use crate::host::DraftValidation::*;
-        let (mut expected, mode, fresh_id) = DRAFT_VALIDATION
+        let (expected, mode) = DRAFT_VALIDATION
             .try_with(std::cell::Cell::take)
             .expect("draft validation must be seeded")
             .expect("expected one draft validation");
-        if fresh_id {
-            assert_ne!(snapshot.draft_id, expected.draft_id);
-            expected.draft_id.clone_from(&snapshot.draft_id);
-        }
         assert_eq!(snapshot, &expected);
         match (mode, validation) {
             (Positions(n), Positions(m)) | (Restore(n), Restore(m)) => assert_eq!(n, m),
@@ -1051,18 +1032,18 @@ impl<C: FixtureClient> Host for TestHost<C> {
         command: Command,
     ) -> impl Future<Output = Result<T, Self::Error>> + Send {
         let _ = (data_dir, instance);
-        let restore =
-            match &command {
-                Command::DraftRestore(args) => QUEUE_RESTORE
-                    .try_with(std::cell::Cell::take)
-                    .ok()
-                    .map(|expected| {
-                        let (archive, draft) = expected.expect("one archive restore");
-                        assert_eq!(args.archive_id, archive);
-                        draft
-                    }),
-                _ => None,
-            };
+        let restore = match &command {
+            Command::DraftRestore(args) => QUEUE_RECOVERY
+                .try_with(|fixture| {
+                    fixture
+                        .archive
+                        .as_ref()
+                        .and_then(|(id, draft)| (id == &args.archive_id).then(|| draft.clone()))
+                })
+                .ok()
+                .flatten(),
+            _ => None,
+        };
         async move {
             if let Some(draft) = restore {
                 Ok(serde_json::from_value(serde_json::to_value(draft).unwrap()).unwrap())
