@@ -6245,6 +6245,7 @@ mod tests {
     // opens a Turn in that Run; Stop, process exit and a "none pending" report end it.
     #[tokio::test]
     async fn agent_wake_refusal_after_switch_preserves_direct_input_for_retry() {
+        use shellboy_protocol::agent::{FinishArgs, Outcome, TurnStartArgs};
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
         crate::test_watchdog::watchdog("direct Retry after agent wake refusal", async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
