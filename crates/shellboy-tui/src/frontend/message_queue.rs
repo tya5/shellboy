@@ -365,7 +365,7 @@ mod tests {
 
     #[tokio::test]
     async fn answer_refusal_restores_only_cancelled_input() {
-        use crate::ui::test_host::{DRAFT_VALIDATION, QUEUE_CANCEL, QUEUE_RESTORE};
+        use crate::ui::test_host::{QUEUE_CANCEL, QUEUE_RESTORE, expecting_fresh_restore};
         use shellboy_protocol::thread_reply::{MessageCancelItem, MessageCancelResult};
 
         for mixed in [false, true] {
@@ -407,34 +407,30 @@ mod tests {
                     },
                 )
             });
-            let validation = restore
-                .as_ref()
-                .map(|(_, draft)| (draft.clone(), DraftValidation::Restore(4096)));
-            DRAFT_VALIDATION
-                .scope(
-                    std::cell::Cell::new(validation),
-                    QUEUE_CANCEL.scope(
-                        std::cell::Cell::new(Some((ids.clone(), MessageCancelResult { items }))),
-                        QUEUE_RESTORE.scope(std::cell::Cell::new(restore), async {
-                            cancel(
-                                &crate::selected_history::Owner::<TestHost>::new(
-                                    std::path::Path::new("."),
-                                    "owner",
-                                ),
-                                UiLanguage::En,
-                                4096,
-                                &updates,
-                                target,
-                                ids,
-                            )
-                            .await;
-                            assert!(DRAFT_VALIDATION.with(std::cell::Cell::take).is_none());
-                            assert!(QUEUE_CANCEL.with(std::cell::Cell::take).is_none());
-                            assert!(QUEUE_RESTORE.with(std::cell::Cell::take).is_none());
-                        }),
-                    ),
-                )
-                .await;
+            expecting_fresh_restore(
+                restore.as_ref().map(|(_, draft)| draft.clone()),
+                4096,
+                QUEUE_CANCEL.scope(
+                    std::cell::Cell::new(Some((ids.clone(), MessageCancelResult { items }))),
+                    QUEUE_RESTORE.scope(std::cell::Cell::new(restore), async {
+                        cancel(
+                            &crate::selected_history::Owner::<TestHost>::new(
+                                std::path::Path::new("."),
+                                "owner",
+                            ),
+                            UiLanguage::En,
+                            4096,
+                            &updates,
+                            target,
+                            ids,
+                        )
+                        .await;
+                        assert!(QUEUE_CANCEL.with(std::cell::Cell::take).is_none());
+                        assert!(QUEUE_RESTORE.with(std::cell::Cell::take).is_none());
+                    }),
+                ),
+            )
+            .await;
             let UiUpdate::DraftRecovery { draft, message, .. } = received.try_recv().unwrap()
             else {
                 panic!("expected a draft recovery update");
