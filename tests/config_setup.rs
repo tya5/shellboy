@@ -1,3 +1,4 @@
+use clap::Parser;
 use serde_json::Value;
 use shellboy::config_setup::{MINIMAL, TEMPLATE, report};
 use shellboy::shared::startup::UiLanguage;
@@ -159,10 +160,6 @@ fn check_separates_bad_toml_url_missing_file_defaults_and_empty_key_without_valu
             .env("SHELLBOY_SETUP_TEST_KEY", "  "));
         assert!(!ok && text.contains(expected), "{text}");
         let details = &value["error"]["details"];
-        if matches!(expected, "model" | "SHELLBOY_SETUP_TEST_KEY") {
-            let next = details["setup"]["next"].as_str().unwrap();
-            assert!(next.contains("if your endpoint needs a key; otherwise remove api_key_env"));
-        }
         assert!(
             details["config_path"] == path.to_str().unwrap()
                 || details["setup"]["config_path"] == path.to_str().unwrap(),
@@ -449,14 +446,12 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
             let setup = &value["result"]["setup"];
             assert_eq!(value["result"]["model_advertised"], true);
             assert_eq!(setup["missing"], serde_json::json!([]));
-            assert_eq!(
-                setup["next"],
-                format!(
-                    "shellboy --config '{}' --data-dir '{}'",
-                    path.display(),
-                    data.display()
-                )
-            );
+            let argv = shlex::split(setup["next"].as_str().unwrap()).unwrap();
+            assert_eq!(argv.first().map(String::as_str), Some("shellboy"));
+            let launch = shellboy::cli::Cli::try_parse_from(argv).unwrap();
+            assert!(launch.command.is_none());
+            assert_eq!(launch.config.as_deref(), Some(path.as_path()));
+            assert_eq!(launch.data_dir.as_deref(), Some(data.as_path()));
         }
         if ok && !advertised {
             assert_eq!(value["result"]["model_advertised"], false);

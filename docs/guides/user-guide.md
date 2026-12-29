@@ -1071,6 +1071,32 @@ and font and report whether this option helps.
 
 Use `shellboy shell read --execution EXECUTION_ID --tail` to see the recent end of a long build's saved output without reading the whole log first. It uses the saved encoding and a bounded suffix. If `tail_skipped` is set, earlier output was omitted; `decode_uncertain` means the tail may lack decoding context. To read later output, pass the returned cursor to `shell read --execution EXECUTION_ID --cursor CURSOR` without `--tail`. Check `shell get` for the saved exit state; the tail is not a test verdict. See [the build-log recipe](agent-guide.md#start-at-the-end-of-a-long-shell-log).
 
+### Stop Core and confirm it exited
+
+Use `shellboy status` with the same profile options you started with and note
+its `data_dir`. Close the TUI with `/quit` so it can finish saving. This does
+not stop Core. Before sending shutdown, find the owner process for that data
+directory:
+
+- If you started `serve` in a terminal, keep that terminal open and wait for
+  `serve` to return to its prompt after shutdown.
+- If the TUI started Core in the background, read the `pid` in `owner.lock`
+  inside the selected data directory. The file can outlast the process. Before
+  shutdown, verify that the PID is a `shellboy serve` process for that exact
+  `--data-dir` and note its process start time. Replace `PID` with the number:
+  - macOS or Linux: `ps -ww -p PID -o lstart=,command=`
+  - Windows PowerShell: `Get-CimInstance Win32_Process -Filter 'ProcessId = PID' | Select-Object CreationDate, CommandLine`
+
+In another terminal run `shellboy shutdown --data-dir "DIR"`, substituting the
+selected directory. `accepted` means only that shutdown was requested. For a
+background owner, repeat the same process lookup: wait until the recorded
+process is gone. If the PID was reused, the start time identifies a different
+process; check that no replacement owner is using the same directory. A
+failed `shellboy status` or a failed process query is not proof of exit. If you
+cannot confirm which process owns the profile or that it exited, do not copy
+or remove the data. Keep the TUI closed and do not start another owner for that
+profile while working on its files.
+
 ### Uninstall
 
 1. Before removing anything, note the executable location, the data directory,
@@ -1078,10 +1104,8 @@ Use `shellboy shell read --execution EXECUTION_ID --tail` to see the recent end 
    `(Get-Command shellboy).Source` in PowerShell to find the executable.
    `shellboy status` shows the running owner's `data_dir`. See the
    [configuration paths](configuration.md#locations-and-precedence).
-2. Close the terminal client and stop the owner. For a `serve` owner use
-   `shellboy shutdown --data-dir DIR`. An `accepted` response only acknowledges
-   the request; wait for the process to exit (for example, wait for the terminal
-   running `serve` to return to its prompt).
+2. [Stop Core and confirm it exited](#stop-core-and-confirm-it-exited) before
+   removing files.
 3. Remove the installed executable and any installer backups you no longer want.
    This alone does not remove your saved data or configuration.
 4. Only if you want to discard them, separately remove the data directory
