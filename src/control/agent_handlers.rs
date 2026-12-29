@@ -6854,17 +6854,21 @@ mod tests {
                     thread_id: Some(fenced.clone()), cwd: Some(new_cwd.clone()), ..Default::default()
                 })), None).await;
                 let slot = Slot::turn("fixture", &fenced);
+                let view = control.prepare_agent_input(&fenced, original["run_id"].as_str().unwrap(), true).await.unwrap().view.unwrap();
                 let (lost, missing) = watch::channel(None);
                 let actual_completion = {
                     let mut entries = control.agent_handlers.entries.lock().await;
                     std::mem::replace(&mut entries.get_mut(&slot).unwrap().completion, missing)
                 };
+                // Create the retirement before closing its report channel; the
+                // separate idle-exit witness covers the still-in-entries case.
+                control.replace_agent_session(view, Some(Setting::Cwd)).await.unwrap();
+                drop(lost);
                 let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
                     human: true, thread_id: Some(fenced.clone()), text: "cannot replace an unconfirmed handler".into(),
                     deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
                     resume_recovery: false,
                 }), None).await;
-                drop(lost);
                 let run = sent["run_id"].as_str().unwrap();
                 for retry in [false, true] {
                     if retry {
@@ -6873,7 +6877,8 @@ mod tests {
                     let waited = grant_settle_run_end(&data, run).await;
                     assert_eq!(waited["status"], "recovery_wait");
                     assert_eq!(notice_count(&fenced).await, 0);
-                    assert!(!control.agent_handlers.entries.lock().await.contains_key(&slot));
+                    let history = history_window(&fenced).await;
+                    assert_eq!(history["items"].as_array().unwrap().iter().filter(|node| node["kind"] == "user").count(), 1);
                 }
                 assert!(confirm_cleanup(actual_completion).await);
                 // Only tear down the injected marker after proving it never cleared on Retry.
