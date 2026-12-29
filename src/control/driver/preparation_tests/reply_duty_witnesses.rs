@@ -906,21 +906,40 @@ async fn a_second_dutys_reminder_keeps_the_first_open_until_run_end() {
 
 #[tokio::test]
 async fn manual_recovery_wakes_idle_asker_and_retry_delivers_reply() {
-    recovery_notice_witness(None).await;
+    recovery_notice_witness(NoticeCase::Reply).await;
 }
 
 #[tokio::test]
 async fn notification_preparation_failure_returns_notice_to_thread() {
-    recovery_notice_witness(Some(false)).await;
+    recovery_notice_witness(NoticeCase::FailBeforeSnapshot).await;
 }
 
 #[tokio::test]
 async fn admitted_notification_failure_settles_notice() {
-    recovery_notice_witness(Some(true)).await;
+    recovery_notice_witness(NoticeCase::FailAfterSnapshot).await;
 }
 
-async fn recovery_notice_witness(failure_after_snapshot: Option<bool>) {
-    let (_root, owner, control, initial) = fixture("http://127.0.0.1:9/v1").await;
+#[tokio::test]
+async fn automatically_resumable_park_does_not_wake_asker() {
+    recovery_notice_witness(NoticeCase::AutoResume).await;
+}
+
+#[tokio::test]
+async fn unadmitted_recovery_notice_survives_owner_restart() {
+    recovery_notice_witness(NoticeCase::Restart).await;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoticeCase {
+    Reply,
+    FailBeforeSnapshot,
+    FailAfterSnapshot,
+    AutoResume,
+    Restart,
+}
+
+async fn recovery_notice_witness(case: NoticeCase) {
+    let (root, owner, control, initial) = fixture("http://127.0.0.1:9/v1").await;
     let asker = ready(&control, &initial).await;
     let asker_attempt = start(&control, &asker).await;
     let recipient = create(&control).await;
@@ -940,11 +959,15 @@ async fn recovery_notice_witness(failure_after_snapshot: Option<bool>) {
         next(&control, &asker.thread, &asker.run).await.unwrap(),
         Next::Done
     ));
-    let failure = ApiError::new(ErrorCode::IoFailed, "fixture failure");
+    let mut failure = ApiError::new(ErrorCode::IoFailed, "fixture failure");
+    if case == NoticeCase::AutoResume {
+        failure = failure.details(
+            json!({"usage_limit":{"kind":"usage_limit_reached","resets_at":2_000_000_000}}),
+        );
+    }
     recover(&control, &parked, failure.clone(), None)
         .await
         .unwrap();
-    crate::test_watchdog::watchdog("recovery notice wakes asker", retiring.nudge.notified()).await;
     let read = |command| self::command(&control, command, None);
     let status = read(Command::ThreadGet(crate::protocol::ThreadGetArgs {
         thread_id: Some(asker.thread.clone()),
@@ -953,6 +976,18 @@ async fn recovery_notice_witness(failure_after_snapshot: Option<bool>) {
     }))
     .await
     .unwrap();
+    if case == NoticeCase::AutoResume {
+        assert!(status["run_id"].is_null());
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        close(control, owner).await;
+        return;
+    }
+    crate::test_watchdog::watchdog("recovery notice wakes asker", retiring.nudge.notified())
+        .await
+        .unwrap();
     let run = status["run_id"].as_str().unwrap().to_owned();
     assert_ne!(run, asker.run);
     assert_eq!(
@@ -963,7 +998,51 @@ async fn recovery_notice_witness(failure_after_snapshot: Option<bool>) {
         "event-reply-recovery-{}-{}-{}",
         parked.turn, parked.generation, asker.thread
     );
-    if failure_after_snapshot == Some(false) {
+    if case == NoticeCase::Restart {
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        close(control, owner).await;
+        let owner = DataOwner::start(
+            Some(root.path().join("config.toml")),
+            Some(root.path().join("data")),
+            root.path().into(),
+        )
+        .await
+        .unwrap();
+        let control = Control::new(&owner, root.path().into());
+        let restarted = command(
+            &control,
+            Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                thread_id: Some(asker.thread.clone()),
+                display: false,
+                include_execution: false,
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(
+            restarted["run_id"].is_null(),
+            "restart must not start an asker"
+        );
+        let normal = ready(&control, &send(&control, &asker.thread).await).await;
+        assert_ne!(normal.run, run);
+        assert_eq!(
+            recovery_notice_count(&control, &asker.thread, &notice).await,
+            1
+        );
+        let attempt = start(&control, &normal).await;
+        finish(&control, &normal, &attempt).await;
+        assert!(matches!(
+            next(&control, &normal.thread, &normal.run).await.unwrap(),
+            Next::Done
+        ));
+        close(control, owner).await;
+        return;
+    }
+    if case == NoticeCase::FailBeforeSnapshot {
         recover_preparation(&control, asker.thread.clone(), run.clone(), failure.clone())
             .await
             .unwrap();
@@ -975,7 +1054,7 @@ async fn recovery_notice_witness(failure_after_snapshot: Option<bool>) {
             recovery_notice_count(&control, &asker.thread, &notice).await,
             1
         );
-        if failure_after_snapshot.is_some() {
+        if case == NoticeCase::FailAfterSnapshot {
             recover(&control, &snapshot, failure.clone(), None)
                 .await
                 .unwrap();
@@ -988,7 +1067,8 @@ async fn recovery_notice_witness(failure_after_snapshot: Option<bool>) {
         next(&control, &asker.thread, &run).await.unwrap(),
         Next::Done
     ));
-    if let Some(admitted) = failure_after_snapshot {
+    if case != NoticeCase::Reply {
+        let admitted = case == NoticeCase::FailAfterSnapshot;
         assert_eq!(
             recovery_notice_count(&control, &asker.thread, &notice).await,
             usize::from(admitted)
@@ -1012,7 +1092,7 @@ async fn recovery_notice_witness(failure_after_snapshot: Option<bool>) {
             "replied"
         );
         assert_eq!(
-            details(&control, delivered["message_id"].as_str().unwrap()).await["target_thread_id"],
+            details(&control, delivered["message_id"].as_str().unwrap()).await["thread_id"],
             asker.thread
         );
     }

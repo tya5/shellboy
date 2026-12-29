@@ -308,7 +308,7 @@ pub(super) fn recover_turn_with_outputs(
 ) -> Result<bool, crate::storage::StorageError> {
     let (outputs, notices) = effects;
     let reason = recovery_reason(error, super::usage_limit_retry::retained_reset(tx, turn)?);
-    let changed=tx.execute("UPDATE turn SET state='recovery_wait',recovery_reason_json=?2 WHERE id=?1 AND generation=?3 AND state IN ('preparing','running','waiting')",params![turn,reason.to_string(),generation])?;
+    let changed=tx.execute("UPDATE turn SET state='recovery_wait',recovery_reason_json=?2 WHERE id=?1 AND generation=?3 AND state IN ('preparing','running','waiting') AND interrupt_requested_at IS NULL AND EXISTS(SELECT 1 FROM run r WHERE r.id=turn.run_id AND r.state='live')",params![turn,reason.to_string(),generation])?;
     if changed > 0 {
         let mut stmt = tx.prepare("UPDATE attachment_delivery SET status='held' WHERE thread_id=?1 AND status='accepted' RETURNING node_id")?;
         let nodes = stmt.query_map([thread], |row| row.get::<_, String>(0))?;
