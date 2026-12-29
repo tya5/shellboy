@@ -83,17 +83,12 @@ pub(super) fn turn_started(
     turn: &str,
     at: &str,
     input_operation_id: Option<&str>,
-    opening_notice: Option<&str>,
 ) -> rusqlite::Result<()> {
     let previous: Option<String> = tx.query_row(
         "SELECT max(ended_at) FROM turn WHERE thread_id=?1 AND id<>?2 AND ended_at IS NOT NULL",
         params![thread, turn],
         |row| row.get(0),
     )?;
-    let mut change = json!({"run_id":run,"turn_id":turn,"previous_turn_ended_at":previous});
-    if let Some(event) = opening_notice {
-        change["opening_notice_event_id"] = json!(event);
-    }
     // The start event shares its Turn's random key so live admission can find it by primary key.
     insert_fact(
         tx,
@@ -101,7 +96,7 @@ pub(super) fn turn_started(
         thread,
         "turn_started",
         json!({"kind":"shellboy"}),
-        change,
+        json!({"run_id":run,"turn_id":turn,"previous_turn_ended_at":previous}),
         at,
         super::notification::Fact::turn_started(input_operation_id),
     )

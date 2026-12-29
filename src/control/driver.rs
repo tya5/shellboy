@@ -218,7 +218,7 @@ async fn admit_attempt_with_digest(
     if let Err(error) = &result
         && error.code != ErrorCode::OperationConflict
     {
-        recover(control, snapshot, error.clone(), None).await?;
+        return fail_turn(control, snapshot, error.clone()).await;
     }
     if matches!(result, Ok(true)) {
         // A hidden observer may already have consumed the preparing snapshot.
@@ -358,7 +358,8 @@ async fn drive_inner(
                 refuse_wake(&control, &mut wake, error, &slot, boundary_guard).await?;
                 continue;
             }
-            return fail_turn(&control, &snapshot, error).await;
+            fail_turn::<()>(&control, &snapshot, error).await?;
+            continue;
         }
         if let Some(generation) = snapshot.clients.agent(&snapshot.profile).cloned() {
             let snapshot = if wake.is_some() {
@@ -424,7 +425,7 @@ async fn drive_inner(
                     } else {
                         use delegated::Refusal::*;
                         match refusal {
-                            Grant(error) => return fail_turn(&control, &snapshot, error).await,
+                            Grant(error) => fail_turn::<()>(&control, &snapshot, error).await?,
                             HandlerExited(error) => {
                                 recover(&control, &snapshot, error, None).await?
                             }
@@ -489,15 +490,19 @@ async fn drive_inner(
         };
         let rate_client = match model_client(&control, &snapshot) {
             Ok(client) => client,
-            Err(error) => return fail_turn(&control, &snapshot, error).await,
+            Err(error) => {
+                fail_turn::<()>(&control, &snapshot, error).await?;
+                continue;
+            }
         };
         let Some(connection) = clients.connections.get(&snapshot.profile) else {
-            return fail_turn(
+            fail_turn::<()>(
                 &control,
                 &snapshot,
                 invalid("Model connection not configured"),
             )
-            .await;
+            .await?;
+            continue;
         };
         let mut caller = ConversationCaller {
             control: &control,
@@ -619,12 +624,13 @@ async fn drive_inner(
                 continue;
             }
             Ok(Execution::BudgetExhausted) => {
-                return fail_turn(
+                fail_turn::<()>(
                     &control,
                     &snapshot,
                     ApiError::new(ErrorCode::IoFailed, "Model retry budget exhausted"),
                 )
-                .await;
+                .await?;
+                continue;
             }
             Err(error) if error.code == ErrorCode::OperationConflict => continue,
             Err(error) => {
@@ -958,13 +964,27 @@ pub(super) fn publish_attempt_change(control: &Control, thread: &str) {
     control.notify_thread_changed(thread, false);
 }
 
-async fn fail_turn<T>(
+async fn fail_turn<T: Default>(
     control: &Arc<Control>,
     snapshot: &Snapshot,
     error: ApiError,
 ) -> Result<T, ApiError> {
-    recover(control, snapshot, error.clone(), None).await?;
-    Err(error)
+    if recover_target(
+        control,
+        snapshot.into(),
+        error.clone(),
+        None,
+        None,
+        Vec::new(),
+        None,
+    )
+    .await?
+    .1
+    {
+        Ok(T::default())
+    } else {
+        Err(error)
+    }
 }
 
 /// A retry of the same Turn reuses its durable snapshot, including the explicit
@@ -1117,6 +1137,20 @@ async fn refuse_wake(
     Ok(())
 }
 
+// `e` is the event being considered for driving the Run.
+macro_rules! recovery_notice_sql {
+    () => { "(e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind') IS 'reply_recovery_wait')" };
+}
+macro_rules! driving_notice_sql {
+    () => {
+        concat!(
+            "(e.kind<>'context_changed' OR ",
+            recovery_notice_sql!(),
+            ")"
+        )
+    };
+}
+
 async fn next_with_clients(
     control: &Arc<Control>,
     thread: &str,
@@ -1235,19 +1269,15 @@ async fn next_with_clients(
         // receipt overtake its accepted addition. Roll back partial adoption;
         // the originating group's completion nudges this driver again.
         if attachment_blocked { return Ok((Next::Idle, choice)); }
-        if attachment_count > 0 && let Some(turn) = &turn {
-            tx.execute("UPDATE event SET payload_ref_json=json_set(payload_ref_json,'$.change.attachment_admitted',json('true')) WHERE id=?1 AND json_type(payload_ref_json,'$.change.opening_notice_event_id')='text'", [turn])?;
-        }
-        let driving: Option<Option<String>> = tx.query_row("SELECT CASE WHEN e.kind='context_changed' THEN e.id END FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND (e.kind<>'context_changed' OR json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait') ORDER BY e.kind='context_changed',e.created_at,e.id LIMIT 1",[&run],|r|r.get(0)).optional()?;
+        let driving: bool = tx.query_row(concat!("SELECT EXISTS(SELECT 1 FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND ", driving_notice_sql!(), ")"),[&run],|r|r.get(0))?;
         // Messages held while an agent Turn was open start the next Turn, ahead of
         // background idling and Revisit; deliveries then join that Turn (#725).
         if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
             turn=super::revisit::release_tx(&tx,&thread,&run,&now(),super::revisit::AGENT_TURN)?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
         }
-        if turn.is_none()&&(driving.is_some()||attachment_count>0){
-            let notice = (attachment_count == 0).then(|| driving.flatten()).flatten();
-            turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None,notice.as_deref())?);
+        if turn.is_none()&&(driving||attachment_count>0){
+            turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);
         }
         if turn.is_none() {
             let owned:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE owner_run_id=?1 AND state IN ('starting','running','stopping'))",[&run],|r|r.get(0))?;
@@ -1258,7 +1288,7 @@ async fn next_with_clients(
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
                 && super::reply::complete_tx(&tx,&thread,&run,&now())?.is_some() {
-                turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None,None)?);
+                turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);
             }
             if turn.is_none() {
                 // Shutdown order: the gate closes at freeze, then the interrupted context is captured,
@@ -1412,23 +1442,22 @@ async fn recover_preparation(
         let (turn,generation) = match active {
             Some(target) => target,
             None => {
-                let turn = super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None,None)?;
+                let turn = super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?;
                 (turn,0)
             }
         };
         let mut outputs = super::outputs::Batch::default();
         let mut notices = super::reply::RecoveryNotices { auto_retry, ..Default::default() };
-        let failed = super::state::fail_recovery_notice_tx(&tx,&run,&turn,generation,&error)?;
-        let recovered = !failed && recover_turn_with_outputs(&tx,&thread,&run,&turn,generation,&error,(&mut outputs,&mut notices))?;
+        let recovered = recover_turn_with_outputs(&tx,&thread,&run,&turn,generation,&error,(&mut outputs,&mut notices))?;
         tx.commit()?;
-        if recovered || failed {
-            clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(notices.changed.iter().map(String::as_str)), None, None, std::iter::once(thread.as_str()).chain(notices.execution.iter()).collect(), recovered.then_some(thread.as_str()), &[], None, None, &[], Some(&outputs));
+        if recovered {
+            clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(notices.changed.iter().map(String::as_str)), None, None, std::iter::once(thread.as_str()).chain(notices.execution.iter()).collect(), Some(&thread), &[], None, None, &[], Some(&outputs));
             wait_wakes.publish(Key::recovery(thread, run, turn.clone()));
         }
-        Ok(((recovered || failed).then_some((turn, recovered)), notices.wake))
+        Ok((recovered.then_some(turn), notices.wake))
     }).await.map_err(storage_error)?;
     wake_recovery_askers(control, notices).await;
-    if let Some((turn, recovered)) = target {
+    if let Some(turn) = target {
         control
             .diagnostics
             .record_preparation_failure(crate::diagnostics::DiagnosticIds {
@@ -1438,15 +1467,54 @@ async fn recover_preparation(
                 turn_id: Some(turn),
                 execution_id: None,
             });
-        if recovered {
-            control.notify_committed_recovery(&target_thread);
-        } else {
-            control.notify_thread_changed(&target_thread, false);
-        }
+        control.notify_committed_recovery(&target_thread);
     }
     // Keep the original typed failure as the one driver error. The recovery
     // reason is persisted above; the caller must not silently report success.
     Ok(())
+}
+
+fn fail_recovery_notice_tx(
+    tx: &rusqlite::Transaction<'_>,
+    run: &str,
+    turn: &str,
+    generation: i64,
+    error: &ApiError,
+) -> Result<bool, crate::storage::StorageError> {
+    let eligible: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id
+         WHERE u.id=?1 AND r.id=?2 AND r.state='live' AND u.interrupt_requested_at IS NULL
+           AND NOT EXISTS(SELECT 1 FROM receipt a WHERE a.run_id=?2 AND a.turn_id=?1
+                          AND a.state IN ('accepted','applied')))",
+        params![turn, run],
+        |r| r.get(0),
+    )?;
+    if !eligible {
+        return Ok(false);
+    }
+    let mut stmt = tx.prepare(concat!(
+        "SELECT e.id,",
+        recovery_notice_sql!(),
+        " FROM node n JOIN event e ON e.id=n.notification_event_id WHERE n.turn_id=?1 AND ",
+        driving_notice_sql!(),
+    ))?;
+    let mut notices = Vec::new();
+    for row in stmt.query_map([turn], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+    })? {
+        let (event, recovery) = row?;
+        if !recovery {
+            return Ok(false);
+        }
+        notices.push(event);
+    }
+    if notices.is_empty() || !super::state::fail_turn_tx(tx, turn, generation, error)? {
+        return Ok(false);
+    }
+    for event in notices {
+        super::message_delivery::settle_notification_tx(tx, &event, run, None)?;
+    }
+    Ok(true)
 }
 
 async fn wake_recovery_askers(control: &Arc<Control>, askers: Vec<String>) {
@@ -1558,6 +1626,7 @@ async fn recover_with_observation(
         agent_report,
     )
     .await
+    .map(|(settled, _)| settled)
 }
 
 async fn recover_target(
@@ -1568,7 +1637,7 @@ async fn recover_target(
     observation: Option<trim_observation::DriverTrimObservation>,
     partial_attempts: Vec<String>,
     agent_report: Option<AgentFailureReport>,
-) -> Result<bool, ApiError> {
+) -> Result<(bool, bool), ApiError> {
     let error = crate::config_setup::enrich(
         &control.store.config,
         Some(&snapshot.profile),
@@ -1594,7 +1663,7 @@ async fn recover_target(
     let wait_wakes = control.waits.keyed.clone();
     let reply_clock = control.change_clock.clone();
     let auto_retry_usage_limit = control.store.config.recovery.auto_retry_usage_limit;
-    let (recovered, wake_failure, notices) = control
+    let (recovered, notice_failure, notices) = control
         .store
         .database
         .call(move |db| {
@@ -1604,7 +1673,7 @@ async fn recover_target(
                 [&snapshot.turn], |r| r.get::<_, bool>(0),
             )?;
             let mut error = error;
-            let notice_failure = super::state::fail_recovery_notice_tx(&tx, &snapshot.run, &snapshot.turn, snapshot.generation, &error)?;
+            let notice_failure = !wake && fail_recovery_notice_tx(&tx, &snapshot.run, &snapshot.turn, snapshot.generation, &error)?;
             // A wake Turn settles failed below and never parks, so it is never promised a resume.
             super::usage_limit_retry::set_hint(
                 &tx,
@@ -1663,14 +1732,14 @@ async fn recover_target(
         .await
         .map_err(storage_error)?;
     wake_recovery_askers(control, notices).await;
-    if recovered && !wake_failure {
+    if recovered && !notice_failure {
         control.notify_committed_recovery(&thread_id);
     } else {
         // Local observers may be waiting for work to settle even when this report is stale.
         control.notify_thread_changed(&thread_id, false);
     }
 
-    Ok(recovered)
+    Ok((recovered, notice_failure))
 }
 pub(super) async fn stop_without_driver(control: &Arc<Control>, run_id: &str) -> bool {
     match try_stop_without_driver(control, run_id).await {
