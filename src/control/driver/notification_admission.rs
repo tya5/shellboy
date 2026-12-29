@@ -31,21 +31,21 @@ impl<'a> PendingNotification<'a> {
     }
 }
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum AdmissionOutcome {
-    Inserted,
+pub(super) enum AdmissionOutcome<'a> {
+    Inserted(&'a str),
     OldUnlinked,
-    SameAdmission,
+    SameAdmission(&'a str),
     Conflict,
 }
-pub(super) fn admit_notification_tx(
+pub(super) fn admit_notification_tx<'a>(
     tx: &Transaction<'_>,
-    thread: &str,
-    run: &str,
-    turn: &str,
-    event: &str,
+    thread: &'a str,
+    run: &'a str,
+    turn: &'a str,
+    event: &'a str,
     payload: &str,
     at: &str,
-) -> Result<AdmissionOutcome, crate::storage::StorageError> {
+) -> Result<AdmissionOutcome<'a>, crate::storage::StorageError> {
     let pending = PendingNotification::validate(tx, thread, run, turn, event)?;
     let (thread, run, turn, event) = (pending.thread, pending.run, pending.turn, pending.event);
     let node = format!("event-{event}");
@@ -68,7 +68,7 @@ pub(super) fn admit_notification_tx(
         // A later run may receive the same event. Preserve the original admission
         // without failing unrelated turn work or changing its creator witness.
         return Ok(if same {
-            AdmissionOutcome::SameAdmission
+            AdmissionOutcome::SameAdmission(event)
         } else {
             AdmissionOutcome::Conflict
         });
@@ -87,7 +87,7 @@ pub(super) fn admit_notification_tx(
         "UPDATE node SET notification_event_id=?2 WHERE id=?1 AND notification_event_id IS NULL",
         params![node, event],
     )?;
-    Ok(AdmissionOutcome::Inserted)
+    Ok(AdmissionOutcome::Inserted(event))
 }
 
 // Project once at admission, not according to mutable state at replay time.
@@ -137,7 +137,7 @@ mod tests {
             assert_eq!(
                 admit_notification_tx(&tx, "thread", "run", "turn", "e", "synthetic", "now")
                     .unwrap(),
-                AdmissionOutcome::Inserted
+                AdmissionOutcome::Inserted("e")
             );
             tx.rollback().unwrap();
         }
@@ -150,7 +150,7 @@ mod tests {
         let tx = db.transaction().unwrap();
         assert_eq!(
             admit_notification_tx(&tx, "thread", "run", "turn", "e", "synthetic", "now").unwrap(),
-            AdmissionOutcome::Inserted
+            AdmissionOutcome::Inserted("e")
         );
         tx.commit().unwrap();
         db.execute(
@@ -219,7 +219,7 @@ mod tests {
         );
         assert_eq!(
             admit_notification_tx(&tx, "thread", "run", "turn", "e", "private", "now").unwrap(),
-            AdmissionOutcome::SameAdmission
+            AdmissionOutcome::SameAdmission("e")
         );
         let original: (String, String) = tx
             .query_row(

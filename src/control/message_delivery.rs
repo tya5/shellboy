@@ -585,24 +585,53 @@ mod tests {
             turn: Some("admitting-turn"),
         });
         let read = |db: &Connection| {
-            db.query_row(
-            "SELECT run_id,json_extract(result_json,'$.reply.owner_run_id'), EXISTS(SELECT 1 FROM thread_path WHERE thread_id='t' AND node_id=receipt.message_node_id) FROM receipt WHERE id='request'",
-            [], |r| Ok((r.get::<_,String>(0)?, r.get::<_,Option<String>>(1)?, r.get::<_,bool>(2)?))
-        ).unwrap()
+            let args =
+                serde_json::from_value(json!({"thread_id":"t","items":true,"before":8,"after":0}))
+                    .unwrap();
+            let history = serde_json::to_value(crate::history::window(db, &args).unwrap()).unwrap();
+            let receipt =
+                serde_json::to_value(crate::control::db::message_details(db, "request").unwrap())
+                    .unwrap();
+            (
+                history["items"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|item| item["node_id"] == "request")),
+                receipt,
+            )
         };
+        // Dropping an uncommitted append leaves neither selected input nor a reply outcome.
         let tx = db.transaction().unwrap();
         append_admitted_tx(&tx, "t", 0, source, &["request".into()], "1").unwrap();
-        assert_eq!(read(&tx), ("old".into(), Some("admitting".into()), true));
         drop(tx);
         drop(db);
         let mut db = Connection::open(&file).unwrap();
-        assert_eq!(read(&db), ("old".into(), None, false));
+        let (selected, receipt) = read(&db);
+        assert!(!selected);
+        assert_eq!(receipt["delivery_status"], "held");
+        assert_eq!(receipt["reply"]["state"], "pending");
         let tx = db.transaction().unwrap();
         append_admitted_tx(&tx, "t", 0, source, &["request".into()], "2").unwrap();
+        tx.execute("UPDATE receipt SET state='applied' WHERE id='request'", [])
+            .unwrap();
         tx.commit().unwrap();
         drop(db);
-        let db = Connection::open(&file).unwrap();
-        assert_eq!(read(&db), ("old".into(), Some("admitting".into()), true));
+        let mut db = Connection::open(&file).unwrap();
+        let (selected, receipt) = read(&db);
+        assert!(selected);
+        assert_eq!(receipt["run_id"], "old");
+        let tx = db.transaction().unwrap();
+        tx.execute("UPDATE run SET state='completed' WHERE id='admitting'", [])
+            .unwrap();
+        crate::control::reply::terminal_tx(
+            &tx,
+            "admitting",
+            "3",
+            &mut Vec::new(),
+            (&mut Vec::new(), &mut Default::default()),
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        assert_eq!(read(&db).1["reply"]["state"], "ignored");
     }
 
     #[test]

@@ -140,18 +140,18 @@ async fn agent_fixture() -> (tempfile::TempDir, DataOwner, Arc<Control>) {
 }
 
 async fn start(control: &Arc<Control>, snapshot: &Snapshot) -> String {
-    let prepared = Arc::new(
-        control
-            .attachments
-            .prepare_at_revision(
-                &snapshot.thread,
-                CancellationToken::new(),
-                false,
-                snapshot.selection,
-            )
-            .await
-            .unwrap(),
-    );
+    let mut prepared = control
+        .attachments
+        .prepare_at_revision(
+            &snapshot.thread,
+            CancellationToken::new(),
+            false,
+            snapshot.selection,
+        )
+        .await
+        .unwrap();
+    super::super::request::prepare_request(snapshot, None, &mut prepared, None, None).unwrap();
+    let prepared = Arc::new(prepared);
     let attempt = id();
     assert!(
         admit_attempt(control, snapshot, &attempt, prepared, 0, 0)
@@ -427,11 +427,132 @@ async fn deleted_asker_after_handoff_does_not_leave_reply_work() {
     }
 }
 
-#[tokio::test]
-async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
+async fn idle_attachment(
+    control: &Control,
+    owner: &DataOwner,
+    root: &std::path::Path,
+    receiver: &str,
+) -> Value {
     use crate::attachments::{AttachmentInput, AttachmentService};
     use crate::protocol::{AttachmentAddArgs, AttachmentKind};
+    let path = root.join("idle.txt");
+    std::fs::write(&path, b"synthetic attachment").unwrap();
+    let services = AttachmentService::new(
+        control.store.database.clone(),
+        &control.store.config,
+        root.into(),
+        owner.instance_id.clone(),
+    );
+    let plan = services
+        .plan_explicit_add(
+            receiver,
+            vec![AttachmentInput {
+                path: path.clone(),
+                kind: AttachmentKind::File,
+            }],
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    control
+        .store
+        .execute_with_plan(
+            Request::new(
+                owner.operation_epoch.mint(),
+                Command::AttachmentAdd(AttachmentAddArgs {
+                    thread_id: Some(receiver.into()),
+                    paths: vec![path.to_str().unwrap().into()],
+                    kind: AttachmentKind::File,
+                }),
+            ),
+            None,
+            plan,
+        )
+        .await
+        .unwrap()
+        .result
+}
 
+#[tokio::test]
+async fn idle_attachment_waits_for_the_run_that_admits_the_older_ask() {
+    let (root, owner, control) = agent_fixture().await;
+    let receiver = create(&control).await;
+    let request = id();
+    let (thread, message) = (receiver.clone(), request.clone());
+    control.store.database.call(move |db| {
+        let tx = db.transaction()?;
+        tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user',?2,?3)", params![message,now(),json!({"role":"user","content":[{"type":"input_text","text":"older request"}]}).to_string()])?;
+        tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json) VALUES(?1,?1,'{\"kind\":\"human\"}',?2,?1,'accepted','unadmitted',?3,'{\"expect_reply\":true,\"reply\":{\"state\":\"pending\"}}')", params![message,thread,now()])?;
+        tx.commit()?;
+        Ok(())
+    }).await.unwrap();
+    let added = idle_attachment(&control, &owner, root.path(), &receiver).await;
+    assert_eq!(added[0]["delivery_status"], "accepted");
+    let source = added[0]["source_node_id"].as_str().unwrap();
+    let before = details(&control, &request).await;
+    assert_eq!(before["delivery_status"], "accepted");
+    let accepted = send(&control, &receiver).await;
+    let (earlier, assigned_run, assigned_turn) = (
+        request.clone(),
+        accepted.run_id.clone().unwrap(),
+        accepted.turn_id.clone().unwrap(),
+    );
+    control
+        .store
+        .database
+        .call(move |db| {
+            db.execute(
+                "UPDATE receipt SET run_id=?2,turn_id=?3 WHERE id=?1",
+                params![earlier, assigned_run, assigned_turn],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let run = ready(&control, &accepted).await;
+    let history = command(
+        &control,
+        Command::HistoryWindow(
+            serde_json::from_value(json!({
+                "thread_id":receiver,"node_id":source,"items":true,"before":16,"after":0
+            }))
+            .unwrap(),
+        ),
+        None,
+    )
+    .await
+    .unwrap();
+    let sequence: Vec<_> = history["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["node_id"].as_str())
+        .filter(|node| *node == request || *node == source)
+        .collect();
+    assert_eq!(sequence, [request.as_str(), source]);
+    let attempt = start(&control, &run).await;
+    step(&control, &run, &attempt).await;
+    assert_eq!(
+        details(&control, &request).await["delivery_status"],
+        "applied"
+    );
+    command(
+        &control,
+        Command::RunStop(RunStopTarget::exact(run.run.clone())),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(stop_without_driver(&control, &run.run).await);
+    assert_eq!(
+        details(&control, &request).await["reply"]["state"],
+        "ignored"
+    );
+    close(control, owner).await;
+}
+
+#[tokio::test]
+async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
     let (root, owner, control) = agent_fixture().await;
     let sender = create(&control).await;
     let live_sender = create(&control).await;
@@ -469,42 +590,7 @@ async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
     .await
     .unwrap();
 
-    let path = root.path().join("idle.txt");
-    std::fs::write(&path, b"synthetic attachment").unwrap();
-    let services = AttachmentService::new(
-        control.store.database.clone(),
-        &control.store.config,
-        root.path().into(),
-        owner.instance_id.clone(),
-    );
-    let plan = services
-        .plan_explicit_add(
-            &receiver,
-            vec![AttachmentInput {
-                path: path.clone(),
-                kind: AttachmentKind::File,
-            }],
-            tokio_util::sync::CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-    let added = control
-        .store
-        .execute_with_plan(
-            Request::new(
-                owner.operation_epoch.mint(),
-                Command::AttachmentAdd(AttachmentAddArgs {
-                    thread_id: Some(receiver.clone()),
-                    paths: vec![path.to_str().unwrap().into()],
-                    kind: AttachmentKind::File,
-                }),
-            ),
-            None,
-            plan,
-        )
-        .await
-        .unwrap()
-        .result;
+    let added = idle_attachment(&control, &owner, root.path(), &receiver).await;
     assert_eq!(added[0]["delivery_status"], "applied");
     let source = added[0]["source_node_id"].as_str().unwrap();
     let history = command(
@@ -674,7 +760,6 @@ async fn mid_turn_answer_settles_reopened_duty_at_run_completion() {
         next(&control, &resumed.thread, &resumed.run).await.unwrap(),
         Next::Done
     ));
-    sweep(&control).await;
     let duty = details(&control, &owed.message_id).await;
     close(control, owner).await;
     assert_eq!(
