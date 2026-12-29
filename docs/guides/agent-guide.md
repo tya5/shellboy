@@ -321,8 +321,9 @@ Asking back keeps your duty open. If your Run ends while a question you sent
 after receiving the request (`message ask --to NAME` or `--thread ID`) is still
 unanswered, the duty becomes `awaiting_own_ask` instead of being reminded or
 ignored; `reply.blocking_message_id` names that question. Its answer, or its
-cancelled or ignored outcome, wakes this Thread and the duty is owed again: if
-that Run ends without the reply, the duty becomes `ignored`.
+cancelled or ignored outcome, wakes this Thread and the duty is owed again. The
+Run that appends the answer or outcome owns the duty; merely offering the
+input does not make a Run responsible for it.
 
 If the target is unavailable, check `error.details.pending_duty_ids` for up to
 16 duties this Thread owes, not questions it sent. A missing ID prefix can

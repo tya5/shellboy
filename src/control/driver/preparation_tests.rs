@@ -3242,7 +3242,7 @@ async fn recovery_rewind_terminal_reply_creates_run_after_path_rewrite() {
         let tx = db.transaction()?;
         crate::history::append_node(&tx, &source_thread, &reply_node, Some(&source_turn), "user",
             &json!({"role":"user","content":[{"type":"input_text","text":"pending model reply duty"}]}), "reply")?;
-        tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,path_admission,created_at,result_json)VALUES(?1,?1,?2,?3,?1,?4,?5,'applied','admitted','synthetic-reply',?6)",rusqlite::params![reply_node,sender_json,source_thread,old_run,source_turn,json!({"expect_reply":true,"to_human":false,"reply":{"state":"pending"}}).to_string()])?;
+        tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,path_admission,created_at,result_json)VALUES(?1,?1,?2,?3,?1,?4,?5,'applied','admitted','synthetic-reply',?6)",rusqlite::params![reply_node,sender_json,source_thread,old_run,source_turn,json!({"expect_reply":true,"to_human":false,"reply":{"state":"pending","owner_run_id":old_run}}).to_string()])?;
         tx.commit()?;
         Ok(())
     }).await.unwrap();

@@ -33,13 +33,10 @@ macro_rules! excludes_deleted_asker {
 }
 pub(super) use excludes_deleted_asker;
 
-/// A duty's owner Run: its delivery Run, or once reopened after an own ask, the
-/// Run that admitted that ask's answer or outcome (none until one does).
-/// Delivery provenance (`receipt.run_id`) never changes. Matches index
-/// `receipt_reply_owner_pending`.
+/// The durable reply owner, never the receipt's original assignment.
 macro_rules! duty_run {
     () => {
-        "IIF(json_extract(result_json,'$.reply.reopened_after') IS NULL,run_id,json_extract(result_json,'$.reply.owner_run_id'))"
+        "json_extract(result_json,'$.reply.owner_run_id')"
     };
 }
 
@@ -537,15 +534,22 @@ impl super::db::Store {
         let sql = |e: rusqlite::Error| crate::app::storage_error(e.into());
         let row = tx
             .query_row(
-                "SELECT target_thread_id,state,turn_id,result_json,sender_json FROM receipt WHERE message_node_id=?1",
+                concat!(
+                    "SELECT target_thread_id,state,turn_id,result_json,sender_json,",
+                    duty_run!(),
+                    " FROM receipt WHERE message_node_id=?1"
+                ),
                 [message_id],
-                |r| Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, String>(4)?,
-                )),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                    ))
+                },
             )
             .optional()
             .map_err(sql)?;
@@ -607,6 +611,11 @@ impl super::db::Store {
                 ApiError::new(ErrorCode::InvalidState, "message has not been applied")
                     .details(json!({"delivery_status":row.1})),
             );
+        }
+        if let Some(origin) = caller
+            && row.5.as_deref().is_some_and(|owner| owner != origin.run_id)
+        {
+            return Err(unavailable()?);
         }
         let schema = saved.get("answer_schema");
         let (text, outcome) = match (schema, args) {
@@ -806,9 +815,11 @@ impl super::db::Store {
 
 /// Pending applied duties owned by one Run (see `duty_run!`).
 const RUN_DUTIES: &str = concat!(
-    "SELECT message_node_id,sender_json,result_json FROM receipt INDEXED BY receipt_reply_owner_pending WHERE ",
+    "SELECT message_node_id,sender_json,result_json FROM receipt INDEXED BY receipt_reply_pending WHERE target_thread_id=?2 AND ",
+    open_reply!(""),
+    " AND ",
     duty_run!(),
-    "=?1 AND state='applied' AND json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.to_human') IS NOT 1 ORDER BY rowid LIMIT 128"
+    "=?1 AND state='applied' AND json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.to_human') IS NOT 1 ORDER BY rowid"
 );
 
 /// The Thread's first open ask whose saved send time follows the duty's saved
@@ -831,7 +842,7 @@ pub(crate) fn complete_tx(
 ) -> rusqlite::Result<Option<String>> {
     let rows = db
         .prepare(RUN_DUTIES)?
-        .query_map([run], |r| {
+        .query_map(params![run, thread], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -861,7 +872,7 @@ pub(crate) fn complete_tx(
             None => None,
         };
         if let Some(blocking) = blocking {
-            db.execute("UPDATE receipt SET result_json=json_set(result_json,'$.reply.state','awaiting_own_ask','$.reply.blocking_message_id',?2),updated_at=?3 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,blocking,at])?;
+            db.execute("UPDATE receipt SET result_json=json_set(json_remove(result_json,'$.reply.owner_run_id'),'$.reply.state','awaiting_own_ask','$.reply.blocking_message_id',?2),updated_at=?3 WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.state')='pending'",params![message,blocking,at])?;
             continue;
         }
         // A reopened duty already had its one wake: the answer or outcome of
@@ -904,17 +915,19 @@ pub(crate) fn terminal_tx(
     (committed, execution): (&mut Vec<String>, &mut ExecutionEffects),
 ) -> rusqlite::Result<Vec<String>> {
     let mut wakes = Vec::new();
-    let terminal: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM run WHERE id=?1 AND state IN ('completed','stopped','failed'))",
-        [run],
-        |r| r.get(0),
-    )?;
-    if !terminal {
+    let thread: Option<String> = db
+        .query_row(
+            "SELECT thread_id FROM run WHERE id=?1 AND state IN ('completed','stopped','failed')",
+            [run],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(thread) = thread else {
         return Ok(wakes);
-    }
+    };
     let rows = db
         .prepare(RUN_DUTIES)?
-        .query_map([run], |r| {
+        .query_map(params![run, thread], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1064,7 +1077,7 @@ pub(crate) fn cancellation_wakes_tx(
 /// The asker Thread's ask just became terminal and this transaction saved its
 /// answer or outcome for the asker. Every duty the Thread awaited on that ask is
 /// owed again (`reply.reopened_after` names the ask) but has no owner Run until
-/// a Run admits that answer or outcome (`claim_reopened_tx`), so no Run's end or
+/// a Run admits that answer or outcome (`admit_tx`), so no Run's end or
 /// stop settles it before then. The duty keeps its delivery Run and Turn.
 const REOPEN_AWAITING: &str = concat!(
     "UPDATE receipt INDEXED BY receipt_pending_owed SET result_json=json_set(json_remove(result_json,'$.reply.blocking_message_id','$.reply.owner_run_id'),'$.reply.state','pending','$.reply.reopened_after',?1),updated_at=?3 WHERE target_thread_id=?2 AND json_extract(result_json,'$.ask_name') IS NULL AND ",
@@ -1076,14 +1089,61 @@ fn reopen_awaiting_tx(db: &Connection, ask: &str, asker: &str, at: &str) -> rusq
     Ok(())
 }
 
-/// The Run that admits a reopened duty's answer (the reply node on the
-/// Thread's selected path) or its outcome notice (a delivery to this Run)
-/// becomes the duty's owner Run.
-const CLAIM_REOPENED: &str = concat!(
-    "UPDATE receipt INDEXED BY receipt_pending_owed SET result_json=json_set(result_json,'$.reply.owner_run_id',?2),updated_at=?3 WHERE target_thread_id=?1 AND json_extract(result_json,'$.ask_name') IS NULL AND ",
-    open_reply!(""),
-    " AND json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.reply.reopened_after') IS NOT NULL AND json_extract(result_json,'$.reply.owner_run_id') IS NULL AND (EXISTS(SELECT 1 FROM receipt q JOIN thread_path p ON p.node_id=json_extract(q.result_json,'$.reply.node_id') AND p.thread_id=?1 WHERE q.message_node_id=json_extract(receipt.result_json,'$.reply.reopened_after')) OR EXISTS(SELECT 1 FROM delivery d WHERE d.event_id='reply-outcome-'||json_extract(receipt.result_json,'$.reply.reopened_after') AND d.recipient_id=?2))"
-);
+pub(super) enum AdmissionEvidence<'a> {
+    FirstMessages(&'a [String]),
+    LinkedNotification(&'a str),
+}
+
+/// Claim only from this context append. Assignment, offers and old links do not
+/// confer reply authority.
+pub(super) fn admit_tx(
+    tx: &rusqlite::Transaction<'_>,
+    thread: &str,
+    source: Option<super::message_delivery::AdmittingRun<'_>>,
+    evidence: AdmissionEvidence<'_>,
+    at: &str,
+) -> Result<(), crate::storage::StorageError> {
+    let Some(source) = source else {
+        return Ok(());
+    };
+    super::message_delivery::verify_admitting_run(tx, thread, source)?;
+    let mut claim = tx.prepare_cached(concat!(
+        "UPDATE receipt INDEXED BY receipt_reply_pending SET result_json=json_set(result_json,'$.reply.owner_run_id',?2),updated_at=?3 WHERE target_thread_id=?1 AND ",
+        open_reply!(""),
+        " AND json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.ask_name') IS NULL AND ",
+        duty_run!(), " IS NULL AND json_extract(result_json,'$.reply.reopened_after')=?4"
+    ))?;
+    match evidence {
+        AdmissionEvidence::FirstMessages(nodes) => {
+            let mut assign = tx.prepare_cached(concat!(
+                "UPDATE receipt SET result_json=json_set(result_json,'$.reply.admitted_at',?3,'$.reply.owner_run_id',?4) WHERE message_node_id=?1 AND target_thread_id=?2 AND json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.to_human') IS NOT 1 AND json_extract(result_json,'$.ask_name') IS NULL AND ",
+                duty_run!(), " IS NULL AND json_extract(result_json,'$.reply.reopened_after') IS NULL"
+            ))?;
+            let mut answer = tx.prepare_cached("SELECT json_extract(result_json,'$.reply_to') FROM receipt WHERE message_node_id=?1 AND target_thread_id=?2")?;
+            for node in nodes {
+                assign.execute(params![node, thread, at, source.run])?;
+                if let Some(blocker) = answer
+                    .query_row(params![node, thread], |r| r.get::<_, Option<String>>(0))
+                    .optional()?
+                    .flatten()
+                {
+                    claim.execute(params![thread, source.run, at, blocker])?;
+                }
+            }
+        }
+        AdmissionEvidence::LinkedNotification(event) => {
+            let blocker: Option<String> = tx.query_row(
+                "SELECT substr(e.id,15) FROM event e JOIN node n ON n.id='event-'||e.id AND n.notification_event_id=e.id JOIN turn u ON u.id=n.turn_id WHERE e.id=?1 AND e.kind='reply_outcome' AND e.target_thread_id=?2 AND u.thread_id=?2 AND u.run_id=?3 AND u.id=?4 AND e.id GLOB 'reply-outcome-?*'",
+                params![event,thread,source.run,source.turn], |r|r.get(0),
+            ).optional()?;
+            if let Some(blocker) = blocker {
+                claim.execute(params![thread, source.run, at, blocker])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Outcome notices no Run has admitted yet, offered to a Turn that is already
 /// runnable (never a wake), like untargeted context observations.
 const OFFER_UNADMITTED_OUTCOMES: &str = "INSERT OR IGNORE INTO delivery(event_id,recipient_id,state) SELECT e.id,?2,'pending' FROM event e INDEXED BY reply_outcome_unadmitted WHERE e.target_thread_id=?1 AND e.kind='reply_outcome' AND e.target_run_id IS NULL AND NOT EXISTS(SELECT 1 FROM delivery d WHERE d.event_id=e.id AND d.state='processed')";
@@ -1093,17 +1153,6 @@ pub(crate) fn offer_unadmitted_outcomes_tx(
     run: &str,
 ) -> rusqlite::Result<()> {
     db.execute(OFFER_UNADMITTED_OUTCOMES, params![thread, run])?;
-    Ok(())
-}
-
-/// Called by Turn preparation after it admitted this Run's input and notices.
-pub(crate) fn claim_reopened_tx(
-    db: &Connection,
-    thread: &str,
-    run: &str,
-    at: &str,
-) -> rusqlite::Result<()> {
-    db.execute(CLAIM_REOPENED, params![thread, run, at])?;
     Ok(())
 }
 
@@ -1518,7 +1567,7 @@ mod tests {
             INSERT INTO run(id,thread_id,state,created_at) VALUES('r','target','completed','0');
             INSERT INTO node(id,kind,payload_json,created_at) VALUES('message','user','{}','0');
             INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,path_admission,created_at,result_json)
-                VALUES('message','message','{"kind":"human"}','target','message','r','applied','admitted','0','{"expect_reply":true,"reply":{"state":"pending"}}');
+                VALUES('message','message','{"kind":"human"}','target','message','r','applied','admitted','0','{"expect_reply":true,"reply":{"state":"pending","owner_run_id":"r"}}');
         "#).unwrap();
         assert_eq!(named_reply_state(&db, "message"), "pending");
         let tx = db.transaction().unwrap();
@@ -1545,7 +1594,7 @@ mod tests {
                 INSERT INTO run(id,thread_id,state,created_at) VALUES('sender','s','completed','0'),('recipient','t','live','0');
                 INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('recipient-turn','t','recipient','running','0');
                 INSERT INTO node(id,kind,created_at,payload_json) VALUES('request','user','0','{}');
-                INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,path_admission,created_at,result_json) VALUES('request','request','{\"kind\":\"model\",\"thread_id\":\"s\"}','t','request','recipient','recipient-turn','applied','admitted','0','{\"expect_reply\":true,\"reply\":{\"state\":\"pending\"}}');").unwrap();
+                INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,turn_id,state,path_admission,created_at,result_json) VALUES('request','request','{\"kind\":\"model\",\"thread_id\":\"s\"}','t','request','recipient','recipient-turn','applied','admitted','0','{\"expect_reply\":true,\"reply\":{\"state\":\"pending\",\"owner_run_id\":\"recipient\"}}');").unwrap();
             let sender = json!({"kind":"model","instance_id":"fixture","thread_id":"s","run_id":"sender","turn_id":"sender-turn","execution_id":"sender-shell"});
             db.execute(
                 "UPDATE receipt SET sender_json=?1 WHERE id='request'",

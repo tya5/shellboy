@@ -1,0 +1,1 @@
+DROP INDEX receipt_reply_owner_pending;

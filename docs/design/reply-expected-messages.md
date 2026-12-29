@@ -67,11 +67,13 @@ that owns them.
   ignored, recipient deleted), the transaction that saves its answer or
   `reply_outcome` for the asker also returns each duty awaiting it to `pending`
   with `reply.reopened_after` naming the ask. The duty has no owner Run yet.
-- **Owner Run.** Turn preparation, after admitting its Run's input and notices,
-  saves `reply.owner_run_id` on each reopened duty whose answer is now on the
-  Thread's selected path or whose `reply_outcome` is delivered to that Run. A
-  held answer (stopping Thread) or an untargeted outcome therefore belongs to the
-  later Run that admits it, never to the stopping Run.
+- **Owner Run.** `reply.owner_run_id` is the only owner. The live Run that first
+  appends a request sets it in the append transaction; the same operation is used
+  at Turn start, mid-Turn, on carry and on recovery. It takes an ownerless reopened
+  duty when appending the answer to its exact question or linking that question's
+  outcome to this Run and Turn. Merely offering input does not assign a duty.
+  A model must use the recorded Run when one exists; Thread authority for an
+  ownerless open duty and a person's reply are unchanged.
 - **Outcome notice until admission.** A `reply_outcome` event stays untargeted
   (`target_run_id` empty) until a Run admits it; the one notification settlement
   (`message_delivery::settle_notification_tx`, used by adoption and by Turn
@@ -79,9 +81,8 @@ that owns them.
   Its delivery to the live or newly started Run is only the wake. If that Run
   stops first, Turn preparation of the Thread's next runnable Turn offers every
   unadmitted outcome (index `reply_outcome_unadmitted`), with no new wake or
-  timer, exactly like untargeted context observations. A duty's owner Run is
-  its delivery `run_id` unless reopened, then `reply.owner_run_id` (index
-  `receipt_reply_owner_pending`); its delivery `run_id`/`turn_id` never change.
+  timer, exactly like untargeted context observations. The original delivery
+  `run_id` and `turn_id` are receipt history, not reply ownership.
   Run end, explicit stop and the startup sweep settle only pending duties of
   their owner Run, so neither an earlier Run nor a Run that never admitted the
   answer settles a reopened or awaiting duty.
@@ -431,7 +432,7 @@ are always delivered first), and skipped once the shutdown start gate is closed
 (as Revisit is):
 
 1. `P` = the receipts with `reply.state = pending` and `state = applied` that
-   this Run owns (index `receipt_reply_owner_pending`, see
+   this Run owns (seek `receipt_reply_pending` by Thread, then compare the owner, see
    [#433](#awaiting-an-answer-to-an-own-ask-433)). Queued or held
    reply-expected messages are not in `P`: the model has not seen them.
 2. `P` empty → complete the Run as today.
