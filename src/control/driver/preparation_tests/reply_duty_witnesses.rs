@@ -1452,13 +1452,17 @@ async fn drive_notice_attempt(
     let (result, turn) =
         crate::test_watchdog::watchdog("real recovery notice driver and provider", async {
             tokio::join!(
-                drive(control.clone(), thread.into(), slot.clone()),
+                tokio::spawn(Box::pin(drive(
+                    control.clone(),
+                    thread.into(),
+                    slot.clone()
+                ))),
                 exchange
             )
         })
         .await
         .unwrap();
-    result.unwrap();
+    result.unwrap().unwrap();
     let saved = command(
         control,
         Command::RunGet(crate::protocol::RunTarget { run_id: run.into() }),
