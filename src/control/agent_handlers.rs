@@ -93,6 +93,8 @@ pub(super) struct AgentHandlers {
     #[cfg(test)]
     finish_cut: Mutex<Option<FinishCut>>,
     #[cfg(test)]
+    publication_cut: Mutex<Option<FinishCut>>,
+    #[cfg(test)]
     check_waiting: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
@@ -156,8 +158,6 @@ pub(super) struct AgentTurnView {
 }
 
 pub(super) struct PublishedAgentTurn {
-    pub(super) trigger: &'static str,
-    pub(super) settings: AgentTurnSettings,
     pub(super) completion: watch::Receiver<Option<ShellCompletion>>,
     pub(super) stderr: super::handler_stderr::TailReceiver,
 }
@@ -844,7 +844,8 @@ impl Control {
     pub(super) async fn wait_agent_thread_cleanup(
         &self,
         thread: &str,
-    ) -> Result<Vec<EndedAgentWork>, ApiError> {
+        wait: bool,
+    ) -> (bool, Vec<EndedAgentWork>) {
         let pending: Vec<_> = self
             .agent_handlers
             .retiring
@@ -855,15 +856,23 @@ impl Control {
             .map(|(slot, retirement)| (slot.clone(), retirement.clone()))
             .collect();
         let mut work = Vec::new();
+        let mut all_confirmed = true;
         for (slot, retirement) in pending {
-            if !confirm_cleanup(retirement.completion.clone()).await {
-                return Err(unconfirmed_cleanup());
-            }
-            if retirement.untold.is_some() {
+            let confirmed = if wait {
+                confirm_cleanup(retirement.completion.clone()).await
+            } else {
+                retirement
+                    .completion
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|status| status.group_cleanup_confirmed)
+            };
+            all_confirmed &= confirmed;
+            if confirmed && retirement.untold.is_some() {
                 work.push(EndedAgentWork { slot, retirement });
             }
         }
-        Ok(work)
+        (all_confirmed, work)
     }
 
     pub(super) async fn acknowledge_ended_agent_work(&self, work: Vec<EndedAgentWork>) {
@@ -908,18 +917,38 @@ impl Control {
         lane: TurnLane,
         settings: AgentTurnSettings,
         expected_wake: Option<&str>,
-    ) -> Result<Option<PublishedAgentTurn>, ApiError> {
+    ) -> Result<PublishedAgentTurn, ApiError> {
+        #[cfg(test)]
+        {
+            let cut = self
+                .agent_handlers
+                .publication_cut
+                .lock()
+                .await
+                .take_if(|cut| cut.thread == lane.scope[0]);
+            if let Some(cut) = cut {
+                let _ = cut.reached.send(());
+                let _ = cut.resume.await;
+            }
+        }
         let mut entries = loop {
             let mut entries = self.lock_agent_slot(slot, &generation).await?;
-            let wake_owner = entries.get(slot).filter(|handler| {
-                !handler.needs_replacement(&generation)
-                    && handler.wake_turn.as_deref() == Some(lane.scope[2].as_str())
-                    && handler.settings.is_some()
-            });
-            if wake_owner.map(|handler| handler.token.as_str()) != expected_wake {
-                // The kind or owner changed during preparation. Rebuild the
-                // context before publishing a lane for either kind of Turn.
-                return Ok(None);
+            if let Some(token) = expected_wake {
+                let thread = lane.scope[0].clone();
+                let connection = slot.connection.clone();
+                let current = self.store.database.call(move |db| Ok(db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM thread WHERE id=?1 AND profile_id=?2 AND deleted_at IS NULL)",
+                    rusqlite::params![thread,connection], |r| r.get::<_, bool>(0),
+                )?)).await.map_err(storage_error)?;
+                if !current
+                    || !entries.get(slot).is_some_and(|handler| {
+                        handler.token == token && !handler.needs_replacement(&generation)
+                    })
+                {
+                    return Err(failure(
+                        "The agent handler that opened this Turn is no longer available",
+                    ));
+                }
             }
             if entries
                 .get(slot)
@@ -931,14 +960,10 @@ impl Control {
                     "Agent Thread settings are no longer current",
                 ));
             }
-            if let Some(prior) = entries.get(slot).filter(|prior| {
-                prior.needs_replacement(&generation)
-                    || (prior.wake_turn.as_deref() != Some(lane.scope[2].as_str())
-                        && prior
-                            .settings
-                            .as_ref()
-                            .is_some_and(|prior| prior.cwd != settings.cwd))
-            }) {
+            if let Some(prior) = entries
+                .get(slot)
+                .filter(|prior| prior.needs_replacement(&generation))
+            {
                 if !prior.turns.is_empty()
                     && prior.completion.borrow().is_none()
                     && prior.completion.has_changed().is_ok()
@@ -961,23 +986,13 @@ impl Control {
         if handler.turns.len() >= 256 {
             return Err(failure("Agent handler work limit reached"));
         }
-        let wake_settings = (handler.wake_turn.as_deref() == Some(lane.scope[2].as_str()))
-            .then(|| handler.settings.clone())
-            .flatten();
-        let (trigger, settings) = if let Some(settings) = wake_settings {
-            ("agent", settings)
-        } else {
-            handler.settings.get_or_insert_with(|| settings.clone());
-            ("input", settings)
-        };
+        handler.settings.get_or_insert(settings);
         handler.turns.push(lane);
         self.waits.keyed.publish([wake(slot)]);
-        Ok(Some(PublishedAgentTurn {
-            trigger,
-            settings,
+        Ok(PublishedAgentTurn {
             completion: handler.completion.clone(),
             stderr: handler.stderr.clone(),
-        }))
+        })
     }
 
     // Entries serializes removal and publication of the cleanup marker.
@@ -1051,6 +1066,21 @@ impl Control {
     /// A deleted Thread's handlers end with it.
     pub(super) async fn retire_agent_thread(&self, thread: &str) {
         let mut entries = self.agent_handlers.entries.lock().await;
+        self.agent_handlers
+            .retiring
+            .lock()
+            .await
+            .retain(|slot, retirement| {
+                if slot.thread.as_deref() != Some(thread) {
+                    return true;
+                }
+                retirement.untold = None;
+                !retirement
+                    .completion
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|status| status.group_cleanup_confirmed)
+            });
         let slots = entries
             .keys()
             .filter(|slot| slot.thread.as_deref() == Some(thread))
@@ -1388,13 +1418,6 @@ impl Control {
     }
 
     /// Whether this Turn was opened for the agent's own cycle (#713).
-    pub(super) async fn is_agent_wake_turn(&self, thread: &str, turn: &str) -> bool {
-        let entries = self.agent_handlers.entries.lock().await;
-        entries.values().any(|handler| {
-            handler.slot.thread.as_deref() == Some(thread)
-                && handler.wake_turn.as_deref() == Some(turn)
-        })
-    }
 
     async fn drain_origins(&self, handler: &mut Handler) {
         let mut origins = self.origins.lock().await;
@@ -6232,7 +6255,7 @@ mod tests {
             let argv = [std::env::current_exe().unwrap().into_os_string().into_string().unwrap(),
                 "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
             std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={0}\n[connections.alternate]\nkind='agent'\nhandler.command={0}\n", serde_json::to_string(&argv).unwrap())).unwrap();
-            let owner = DataOwner::start(Some(config), Some(data.clone()), root.path().into()).await.unwrap();
+            let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into()).await.unwrap();
             let control = Control::new(&owner, root.path().into());
             let (rpc, receive) = tokio::sync::mpsc::channel(8);
             let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
@@ -6467,11 +6490,14 @@ mod tests {
             let wake_grant = pull(&key).await;
             assert_eq!(wake_grant["model"], "confirmed-model");
             assert_eq!(wake_grant["effort"], "confirmed-effort");
-            let attempt = wake_grant["attempt_id"].as_str().unwrap().to_owned();
-            let recorded: (String, Option<String>) = owner.db.call(move |db| Ok(db.query_row(
-                "SELECT model_id,effort FROM model_attempt WHERE id=?1", [attempt], |row| Ok((row.get(0)?, row.get(1)?)),
-            )?)).await.unwrap();
-            assert_eq!(recorded, ("confirmed-model".into(), Some("confirmed-effort".into())));
+            let inspected = crate::request_inspect::execute(
+                crate::request_inspect::RequestOptions {
+                    thread_id: woken.clone(),
+                    attempt_id: Some(wake_grant["attempt_id"].as_str().unwrap().into()),
+                    compare_attempt_id: None, body: false,
+                }, Some(config.clone()), Some(data.clone()), root.path(),
+            ).await;
+            assert_eq!(inspected["result"]["model"], "confirmed-model", "{inspected}");
             assert_eq!(wake_grant["cwd"], prompted["cwd"]);
 
             assert_eq!(wake_grant["trigger"], "agent");
@@ -6524,6 +6550,52 @@ mod tests {
             assert_eq!(finish(&replacement, &grant, false).await["kind"], "reported");
             run_ended(&grant["run_id"]).await;
 
+            // An exit after the input cut does not change the wake's kind.
+            // The message held before the exit opens the next prompted Turn.
+            let lost_opener = create().await;
+            let (key, original) = send(&lost_opener, "background before late handler exit").await;
+            assert_eq!(finish(&key, &original, true).await["kind"], "reported");
+            let (reached, at_cut) = tokio::sync::oneshot::channel();
+            let (release, resume) = tokio::sync::oneshot::channel();
+            *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                thread: lost_opener.clone(), at: FinishCutAt::Published, reached, resume,
+            });
+            let (started, _) = invoke(start(&key), None).await;
+            at_cut.await.unwrap();
+            let (held, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(lost_opener.clone()), text: "already held at exit".into(),
+                deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
+                resume_recovery: false,
+            }), None).await;
+            assert_eq!(held["run_id"], original["run_id"]);
+            let completion = {
+                let entries = control.agent_handlers.entries.lock().await;
+                let handler = &entries[&Slot::turn("fixture", &lost_opener)];
+                handler.handle.stop();
+                handler.completion.clone()
+            };
+            assert!(confirm_cleanup(completion).await);
+            let publication = subscribe(&lost_opener);
+            release.send(()).unwrap();
+            loop {
+                publication.notify.notified().await;
+                let entries = control.agent_handlers.entries.lock().await;
+                if entries.get(&Slot::turn("fixture", &lost_opener)).is_some_and(|handler| handler.token != key.token && !handler.turns.is_empty()) { break; }
+            }
+            let successor = key_of(&lost_opener).await;
+            let grant = pull(&successor).await;
+            let (failed, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
+                turn_id: started["turn_id"].as_str().unwrap().into(),
+            }), None).await;
+            assert_eq!(failed["state"], "failed");
+            assert_eq!(grant["trigger"], "input");
+            assert_eq!(grant["run_id"], original["run_id"]);
+            assert_ne!(grant["turn_id"], started["turn_id"]);
+            assert!(grant["input"].as_array().unwrap().iter().any(|item| item["role"] == "user"
+                && item.pointer("/content/0/text").and_then(Value::as_str).is_some_and(|text| text.contains("already held at exit"))));
+            assert_eq!(finish(&successor, &grant, false).await["kind"], "reported");
+            run_ended(&grant["run_id"]).await;
+
             // The wake consumes the original cwd notice in the old session. The
             // replacement Turn gets one settings notice for the work it ended.
             let moved = create().await;
@@ -6546,12 +6618,28 @@ mod tests {
             assert_eq!(follow_up["trigger"], "agent");
             assert_eq!(follow_up["cwd"], original["cwd"]);
             assert_eq!(finish(&key, &follow_up, true).await["kind"], "reported");
+            use shellboy_protocol::notification::NotificationDescriptor;
             let notice_count = async |thread: &str| {
-                let thread = thread.to_owned();
-                owner.db.call(move |db| Ok(db.query_row(
-                    "SELECT count(*) FROM node n JOIN event e ON n.notification_event_id=e.id WHERE e.target_thread_id=?1 AND json_extract(e.semantic_json,'$.agent_background_ended') AND json_extract(e.semantic_json,'$.kind')='thread_settings_changed'",
-                    [thread], |row| row.get::<_, i64>(0),
-                )?)).await.unwrap()
+                let (history, _) = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                    thread_id: thread.into(), ordinal: Some(0), before: 0, after: 50,
+                    node_id: None, expect_node_id: None, excerpt_chars: 32, items: false,
+                    include_placement: false, include_observation: false, observe_node_ids: vec![],
+                    outstanding_operation_ids: vec![], terminal_reply_id: None,
+                }), None).await;
+                history["items"].as_array().unwrap().iter().filter_map(|node| {
+                    let fact = node.pointer("/provenance/notification")?;
+                    Some(serde_json::from_value::<NotificationDescriptor>(fact.clone()).unwrap())
+                }).filter(|fact| matches!(fact, NotificationDescriptor::ThreadSettingsChanged {
+                    agent_background_ended: Some(true), ..
+                })).count()
+            };
+            let grant_notice_count = |grant: &Value| {
+                grant["input"].as_array().unwrap().iter().filter_map(|item| {
+                    let text = item.pointer("/content/0/text")?.as_str()?;
+                    let event = text.strip_prefix("Shellboy event v1: ")?;
+                    serde_json::from_str::<Value>(event).ok()
+                }).filter(|event| event["payload"]["kind"] == "thread_settings"
+                    && event["payload"]["change"]["agent_background_ended"] == true).count()
             };
             *control.agent_handlers.replacement_input_fault.lock().await = Some(moved.clone());
             let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
@@ -6570,10 +6658,12 @@ mod tests {
             assert_ne!(replacement.token, key.token);
             assert_eq!(prompted["trigger"], "input");
             assert_eq!(prompted["cwd"], new_cwd);
+            assert_eq!(grant_notice_count(&prompted), 1);
             assert_eq!(notice_count(&moved).await, 1, "Retry admits the untold fact once");
             assert_eq!(finish(&replacement, &prompted, false).await["kind"], "reported");
             run_ended(&prompted["run_id"]).await;
             let (key, later) = send(&moved, "one more Turn after retry").await;
+            assert_eq!(grant_notice_count(&later), 0);
             assert_eq!(notice_count(&moved).await, 1);
             assert_eq!(finish(&key, &later, false).await["kind"], "reported");
             run_ended(&later["run_id"]).await;
@@ -6604,17 +6694,9 @@ mod tests {
                 }
                 let waited = grant_settle_run_end(&data, run).await;
                 assert_eq!(waited["status"], "recovery_wait");
-                let (turn, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
-                    turn_id: sent["turn_id"].as_str().unwrap().into(),
-                }), None).await;
-                assert!(turn.to_string().contains("Prior agent handler cleanup was not confirmed"), "{turn}");
+                assert_eq!(notice_count(&fenced).await, 0);
                 assert!(!control.agent_handlers.entries.lock().await.contains_key(&slot));
             }
-            let notices: i64 = owner.db.call(move |db| Ok(db.query_row(
-                "SELECT count(*) FROM event WHERE target_thread_id=?1 AND json_extract(semantic_json,'$.agent_background_ended')",
-                [fenced], |row| row.get(0),
-            )?)).await.unwrap();
-            assert_eq!(notices, 0);
             assert!(confirm_cleanup(actual_completion).await);
             // Only tear down the injected marker after proving it never cleared on Retry.
             assert!(control.agent_handlers.retiring.lock().await.remove(&slot).is_some());
@@ -6647,7 +6729,8 @@ mod tests {
                 publication.notify.notified().await;
                 let replacement = HandlerKey { connection: "alternate".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
                 let prompted = pull(&replacement).await;
-                assert_eq!(notice_count(&departing).await, i64::from(pending_at_finish));
+                assert_eq!(grant_notice_count(&prompted), usize::from(pending_at_finish));
+                assert_eq!(notice_count(&departing).await, usize::from(pending_at_finish));
                 assert_eq!(finish(&replacement, &prompted, false).await["kind"], "reported");
                 run_ended(&prompted["run_id"]).await;
             }

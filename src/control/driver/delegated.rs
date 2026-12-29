@@ -989,17 +989,20 @@ pub(super) async fn drive(
         )
         .await
     {
-        Ok(Some(published)) => published,
-        Ok(None) => return Ok(()),
+        Ok(published) => published,
+        Err(error) if snapshot.agent_wake.is_some() => {
+            recover(control, snapshot, error, None).await?;
+            return Ok(());
+        }
         Err(error) => return fail_turn(control, snapshot, error).await,
     };
-    let mut selected = snapshot.clone();
-    selected.cwd = published.settings.cwd;
-    selected.model = published.settings.model;
-    selected.effort = published.settings.effort;
-    let snapshot = &selected;
     let (mut completion, mut stderr) = (published.completion, published.stderr);
-    let grant = json!({"kind":"turn","trigger":published.trigger,"attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
+    let trigger = if snapshot.agent_wake.is_some() {
+        "agent"
+    } else {
+        "input"
+    };
+    let grant = json!({"kind":"turn","trigger":trigger,"attempt_id":attempt,"thread_id":snapshot.thread,"run_id":snapshot.run,"turn_id":snapshot.turn,"cwd":snapshot.cwd,"session":session.mode,"instructions":instructions,"input":input,"attachments":attachments,"model":snapshot.model,"effort":snapshot.effort,"max_tokens":snapshot.max_tokens,"settled_steps":{"count":settled.len(),"ids":settled}});
     // The native session this Turn runs on; the finish stores its occupancy pair only there (#745).
     let mut session_id = match &session.mode {
         SessionMode::Continue { id } => Some(id.clone()),

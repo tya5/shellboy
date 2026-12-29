@@ -923,19 +923,44 @@ async fn next_with_clients(
     let clock = control.change_clock.clone();
     let wait_wakes = control.waits.keyed.clone();
     // An agent's reported background work keeps the Run live like an owned shell (#713).
-    let agent_background = control.agent_background_pending(&thread_id).await;
-    let agent_view = control.agent_turn_view(&thread_id).await;
-    let cleanup = control.wait_agent_thread_cleanup(&thread_id).await;
-    let cleanup_confirmed = cleanup.is_ok();
-    let mut ended_settings = Vec::new();
-    if let Ok(work) = &cleanup {
-        for work in work {
-            let setting = work.setting();
-            if !ended_settings.contains(&setting) {
-                ended_settings.push(setting);
-            }
-        }
-    }
+    let observed_thread = thread_id.clone();
+    let observed_profile: Option<String> = control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db
+                .query_row(
+                    "SELECT profile_id FROM thread WHERE id=?1",
+                    [&observed_thread],
+                    |r| r.get(0),
+                )
+                .optional()?)
+        })
+        .await
+        .map_err(storage_error)?;
+    let agent_profile = observed_profile
+        .as_deref()
+        .is_some_and(|profile| clients.agent(profile).is_some());
+    let (cleanup_confirmed, ended_work) = control
+        .wait_agent_thread_cleanup(&thread_id, agent_profile)
+        .await;
+    let ended_settings = ended_work
+        .iter()
+        .map(|work| work.setting())
+        .collect::<Vec<_>>();
+    let observed_run = run_target.clone();
+    let open_turn = control
+        .store
+        .database
+        .call(move |db| open_agent_decision_turn(db, &observed_run))
+        .await
+        .map_err(storage_error)?;
+    let agent_view = if agent_profile {
+        control.agent_turn_view(&thread_id).await
+    } else {
+        None
+    };
+    let agent_background = agent_profile && control.agent_background_pending(&thread_id).await;
     #[cfg(test)]
     let fail_replacement_input = if ended_settings.is_empty() {
         false
@@ -945,6 +970,9 @@ async fn next_with_clients(
     };
     let result = control.store.database.call(move|db|{
         let tx=db.transaction()?;
+        let mut turn = open_agent_decision_turn(&tx, &run_id)?;
+        let profile: Option<String> = tx.query_row("SELECT profile_id FROM thread WHERE id=?1", [&thread], |r| r.get(0)).optional()?;
+        if turn != open_turn || profile != observed_profile { return Ok(Next::Recheck); }
         let mut keys = Vec::new();
         let mut committed = Vec::new();
         let mut execution = super::thread_execution::Effects::default();
@@ -964,7 +992,6 @@ async fn next_with_clients(
             let blocked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN tool_group g ON g.turn_id=u.id WHERE u.run_id=?1 AND u.state IN ('preparing','running','waiting','recovery_wait') AND u.interrupt_requested_at IS NOT NULL AND g.state<>'completed')",[&run],|r|r.get(0))?;
             return Ok(if blocked {Next::Idle} else {Next::Recheck});
         }
-        let mut turn:Option<String>=tx.query_row("SELECT id FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting')",[&run],|r|r.get(0)).optional()?;
         let had_turn = turn.is_some();
         let recovering:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",[&run],|r|r.get(0))?;
         if recovering{return Ok(Next::Done);}
@@ -1016,7 +1043,7 @@ async fn next_with_clients(
             }
         }
         let turn=turn.expect("an active or Revisit Turn was established");
-        if !cleanup_confirmed { return Ok(Next::UnconfirmedAgentCleanup); }
+        if agent_profile && !cleanup_confirmed { return Ok(Next::UnconfirmedAgentCleanup); }
         let wake_settings = if let Some(view) = agent_view {
             use super::notification::Setting;
             let (profile, cwd, saved_session): (String, String, Option<String>) = tx.query_row(
@@ -1025,7 +1052,7 @@ async fn next_with_clients(
             if view.slot.connection() != profile {
                 return Ok(Next::ReplaceAgentSession(view, Some(Setting::Connection)));
             }
-            if view.wake_turn.as_deref() == Some(&turn) {
+            if had_turn && view.wake_turn.as_deref() == Some(&turn) {
                 Some((view.token, view.settings))
             } else {
                 if view.settings.cwd != std::path::Path::new(&cwd) {
@@ -1094,10 +1121,8 @@ async fn next_with_clients(
     };
     // The fact and its input node commit together. A failed preparation
     // keeps the owner-local fact for the next try.
-    if matches!(result, Ok(Next::Ready(_)))
-        && let Ok(work) = cleanup
-    {
-        control.acknowledge_ended_agent_work(work).await;
+    if matches!(result, Ok(Next::Ready(_))) {
+        control.acknowledge_ended_agent_work(ended_work).await;
     }
     if matches!(result, Ok(Next::Done | Next::Ready(_))) {
         let wakes = std::mem::take(&mut *committed_wakes.lock().unwrap());
@@ -1116,6 +1141,19 @@ async fn next_with_clients(
         recover_preparation(control, thread_id, run_target, error.clone()).await?;
     }
     result
+}
+
+fn open_agent_decision_turn(
+    db: &rusqlite::Connection,
+    run: &str,
+) -> Result<Option<String>, crate::storage::StorageError> {
+    Ok(db
+        .query_row(
+            "SELECT id FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting')",
+            [run],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// Preparation can fail before a Snapshot exists. Preserve the failed source,
@@ -1283,10 +1321,6 @@ async fn recover_with_observation(
     let thread_id = snapshot.thread.clone();
     // A Turn opened for an agent's own cycle has no person's input to keep for
     // a retry: it settles failed instead of entering recovery (#713).
-    let wake = snapshot.clients.agent(&snapshot.profile).is_some()
-        && control
-            .is_agent_wake_turn(&snapshot.thread, &snapshot.turn)
-            .await;
     let snapshot = snapshot.clone();
     let wait_wakes = control.waits.keyed.clone();
     let reply_clock = control.change_clock.clone();
@@ -1296,6 +1330,10 @@ async fn recover_with_observation(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
+            let wake = snapshot.agent_wake.is_some() && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM receipt WHERE turn_id=?1 AND state='accepted')",
+                [&snapshot.turn], |r| r.get::<_, bool>(0),
+            )?;
             let mut error = error;
             // A wake Turn settles failed below and never parks, so it is never promised a resume.
             super::usage_limit_retry::set_hint(
