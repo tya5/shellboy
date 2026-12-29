@@ -19,7 +19,7 @@ cargo run --locked --bin shellboy -- --help
 cargo run --locked --bin shellboy -- --version
 ```
 
-`config.example.toml` を自分の設定先へコピーし、Responses互換proxyのURLとモデルIDを指定します。`api_key_env` で指定した環境変数に資格情報を設定し、鍵をTOMLやGitへ保存しません。モデル・価格・context長は接続先依存で、例のURLやモデル名は利用可能性を保証しません。embeddingは任意で、有効化後の索引作成・検索には接続先の費用が生じえます。
+`config.example.toml` を自分の設定先へコピーし、Responses互換proxyのURLとモデルIDを指定します。接続先がキーを求める場合は `api_key_env` で指定した環境変数にキーを設定し、キーを TOML や Git へ保存しません。キーが不要な場合は `api_key_env` を削除します。モデル・価格・context長は接続先依存で、例のURLやモデル名は利用可能性を保証しません。embeddingは任意で、有効化後の索引作成・検索には接続先の費用が生じえます。
 
 ```sh
 cargo run --locked --bin shellboy -- --config /path/to/config.toml --data-dir /path/to/data

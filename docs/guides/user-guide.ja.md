@@ -2,7 +2,7 @@
 
 [ガイド一覧](README.md) · [設定・導入](configuration.md) · [画面操作](tui.md) · [English](user-guide.md)
 
-Shellboyは端末で会話し、モデルにshell作業を依頼するアプリです。会話の保存先を管理するTUIを一つ起動し、外部の`shellboy` CLIもその起動済みアプリへ接続します。会話には接続先、モデルID、資格情報を設定します。既定はResponsesで、接続ごとにChat Completionsも選べます。ガイドは設定前でも `shellboy docs list` から閲覧でき、文書検索の `shellboy rag` も独立して使えます。
+Shellboyは端末で会話し、モデルにshell作業を依頼するアプリです。TUI はデータディレクトリを管理する別の Core プロセスに接続し、必要なら起動します。外部の `shellboy` CLI も同じプロセスに接続します。TUI を閉じても Core は動き続けます。停止するには [Core を停止して終了を確認する](#core-を停止して終了を確認する) を参照してください。モデルと会話するには、互換性のある接続先とモデル ID を設定します。既定は Responses で、接続ごとに Chat Completions も選べます。API キーは接続先が求める場合にだけ設定します。ガイドは設定前でも `shellboy docs list` から閲覧でき、文書検索の `shellboy rag` も独立して使えます。
 
 モデルへshell作業を任せる前に、[安全の考え方](#安全の考え方)を確認してください。
 
@@ -20,7 +20,7 @@ Shellboyは端末で会話し、モデルにshell作業を依頼するアプリ�
 
 - **手持ちの資産を使う:** [スキル、MCP サーバー、チームの知識](#スキルmcp-サーバーチームの知識を持ち込む)。
 - **会話を始める・開き直す:** [初回設定](configuration.md#first-setup-without-an-owner)、[Windows と PowerShell の設定](configuration.md#windows-shell-examples)、[最初の依頼を送る](#2-最初の依頼を送る)、[会話を切り替える](#3-会話を切り替える)。
-- **メッセージを送る・返信を求める・委譲する:** [返信待ち](#返信待ち)と[返信を待つ手順](delegation.md#waiting-for-replies)。
+- **メッセージを送る・返信を求める・委譲する:** [質問と返信](#質問と返信)、[返信待ち](#返信待ち)と[返信を待つ手順](delegation.md#waiting-for-replies)。
 - **ファイルや過去の会話を使う:** [添付](attachments.md)、[Windows のシェル](shell.md#windows-shell-notes)、[キーワード検索と意味検索](rag.md)、[コンパクション](history-and-search.md#compaction-and-spill)。
 - **復旧・更新する:** [エラーの種類と次の操作](recovery-and-storage.md#typed-failures-and-next-actions)、[作業が受け付けられたか確認](recovery-and-storage.md#distinguish-acceptance-from-completion)、[更新前のバックアップ](../../README.md#upgrading)。
 

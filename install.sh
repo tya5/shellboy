@@ -76,7 +76,7 @@ printf '%s\n' \
     "Read upgrade details: https://github.com/tya5/shellboy/releases/tag/$version"
 
 printf '%s\n' \
-    'First setup: shellboy config init -> edit the reported config path and set api_key_env -> shellboy config check -> shellboy' \
+    'First setup: shellboy config init -> edit the reported config file and set the variable named by api_key_env if your endpoint needs a key; otherwise remove api_key_env -> shellboy config check -> shellboy' \
     'Keep API key values in the environment, not the config file. Use the same --config path for every step.' \
     'Guide: shellboy docs get --id shellboy/configuration' \
     'For older releases without config init/check, follow the bundled configuration guide manually.'

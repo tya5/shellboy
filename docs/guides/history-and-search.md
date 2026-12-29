@@ -169,7 +169,7 @@ Changing connection or model advances the outgoing reasoning epoch and excludes 
 
 ## Search requires a separate index
 
-After configuring an embedding connection/model, newly finalized conversation content of the kinds listed in `indexing.auto_kinds` (default: user messages, summaries and the model's replies) is registered for automatic indexing when `indexing.auto_history=true` (default). Tool output, model replies and other kinds are not indexed automatically; see [Choosing which kinds are indexed](#choosing-which-kinds-are-indexed). Startup or configuration changes alone do not automatically backfill all history. Search results are not automatically injected into every model input either.
+After configuring an embedding connection/model, newly finalized conversation content of the kinds listed in `indexing.auto_kinds` (default: user messages, summaries and the model's replies) is registered for automatic indexing when `indexing.auto_history=true` (default). Tool output and other kinds outside that default list are not indexed automatically unless you add them; see [Choosing which kinds are indexed](#choosing-which-kinds-are-indexed). Startup or configuration changes alone do not automatically backfill all history. Search results are not automatically injected into every model input either.
 
 ```text
 /search error handling for the current task
