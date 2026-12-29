@@ -354,7 +354,7 @@ fn init_with_write(
             .details(json!({"config_path":path,"incomplete_file_retained":retained})));
     }
     Ok(
-        json!({"config_path":path,"created":true,"message":"Template created; edit the endpoint/model and set api_key_env in your environment, not in this file","precedence":PRECEDENCE,"next":NEXT}),
+        json!({"config_path":path,"created":true,"message":"Configuration template created","precedence":PRECEDENCE,"next":NEXT}),
     )
 }
 

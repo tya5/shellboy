@@ -143,10 +143,8 @@ what has actually been tested.
 
 Before replacing an installation, read the target release notes, stop the owner
 completely, and back up the selected data directory and configuration file,
-which may be stored separately. For a `serve` owner, run
-`shellboy shutdown --data-dir DIR`; an `accepted` response is not completion.
-Wait for the owner process to exit (for example, for the terminal running
-`serve` to return to its prompt) before copying files. The first
+which may be stored separately. Follow [Stop Core and confirm it exited](docs/guides/user-guide.md#stop-core-and-confirm-it-exited)
+before copying files, even if Core started in the background from the TUI. The first
 write-capable startup can upgrade its databases. Do not open upgraded data with
 an older binary; to roll back, restore the pre-upgrade backup into a separate data
 directory. Check the executable version and intended data directory before
