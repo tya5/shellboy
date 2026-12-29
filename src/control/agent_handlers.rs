@@ -6245,9 +6245,18 @@ mod tests {
     // opens a Turn in that Run; Stop, process exit and a "none pending" report end it.
     #[tokio::test]
     async fn agent_wake_refusal_after_switch_preserves_direct_input_for_retry() {
+        assert_direct_retry_after_agent_wake_failure(false).await;
+    }
+
+    #[tokio::test]
+    async fn published_unpulled_wake_exit_preserves_direct_input_for_retry() {
+        assert_direct_retry_after_agent_wake_failure(true).await;
+    }
+
+    async fn assert_direct_retry_after_agent_wake_failure(published: bool) {
         use shellboy_protocol::agent::{FinishArgs, Outcome, TurnStartArgs};
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-        crate::test_watchdog::watchdog("direct Retry after agent wake refusal", async {
+        crate::test_watchdog::watchdog("direct Retry after agent wake failure", async {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let root = tempfile::tempdir().unwrap();
             let config = root.path().join("config.toml");
@@ -6290,13 +6299,26 @@ mod tests {
                 failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: true,
             })).await;
             assert_eq!(finish["kind"], "reported");
-            let (reached, at_cut) = tokio::sync::oneshot::channel();
-            let (release, resume) = tokio::sync::oneshot::channel();
-            *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
-                thread: thread.into(), at: FinishCutAt::Published, reached, resume,
-            });
+            let publication = control.waits.keyed.subscribe([wake(&slot)]);
+            let cut = if published {
+                None
+            } else {
+                let (reached, at_cut) = tokio::sync::oneshot::channel();
+                let (release, resume) = tokio::sync::oneshot::channel();
+                *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                    thread: thread.into(), at: FinishCutAt::Published, reached, resume,
+                });
+                Some((at_cut, release))
+            };
             let wake_turn = invoke(Command::AgentTurnStart(TurnStartArgs { handler: key })).await;
-            at_cut.await.unwrap();
+            assert_eq!(wake_turn["kind"], "started");
+            let release = if let Some((at_cut, release)) = cut {
+                at_cut.await.unwrap();
+                Some(release)
+            } else {
+                publication.notify.notified().await;
+                None
+            };
             invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
                 thread_id: Some(thread.into()), connection: Some("direct".into()), model: Some("synthetic".into()), ..Default::default()
             }))).await;
@@ -6304,7 +6326,15 @@ mod tests {
             let accepted = invoke(send(text)).await;
             assert_eq!(accepted["delivery_status"], "accepted");
             assert_eq!(accepted["turn_id"], wake_turn["turn_id"]);
-            release.send(()).unwrap();
+            if let Some(release) = release {
+                release.send(()).unwrap();
+            } else {
+                let entries = control.agent_handlers.entries.lock().await;
+                let handler = &entries[&slot];
+                let lane = handler.turns.iter().find(|lane| wake_turn["turn_id"] == lane.scope[2]).unwrap();
+                assert!(lane.pull.is_none());
+                handler.handle.stop();
+            }
             let run = initial["run_id"].as_str().unwrap();
             assert_eq!(grant_settle_run_end(&data, run).await["status"], "recovery_wait");
             invoke(Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.into()))).await;
