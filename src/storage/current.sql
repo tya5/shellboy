@@ -457,8 +457,6 @@ CREATE INDEX receipt_pending_asked ON receipt(json_extract(sender_json,'$.thread
  WHERE json_extract(result_json,'$.reply.state') IN ('pending','awaiting_own_ask') AND json_extract(sender_json,'$.kind')='model';
 CREATE INDEX receipt_pending_to ON receipt(json_extract(result_json,'$.ask_name'),created_at,id)
  WHERE json_extract(result_json,'$.reply.state') IN ('pending','awaiting_own_ask');
-CREATE INDEX receipt_reply_owner_pending ON receipt(IIF(json_extract(result_json,'$.reply.reopened_after') IS NULL,run_id,json_extract(result_json,'$.reply.owner_run_id')),state)
- WHERE json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.to_human') IS NOT 1;
 CREATE INDEX reply_outcome_unadmitted ON event(target_thread_id)
  WHERE kind='reply_outcome' AND target_run_id IS NULL;
 CREATE INDEX turns_by_instruction_snapshot ON turn(instruction_snapshot_id);
@@ -644,7 +642,8 @@ INSERT INTO "schema_migration"("version","name") VALUES
 (104,'0104_attachment_order_watermark'),
 (105,'0105_recovery_dirty_units'),
 (106,'0106_index_revert_agreement'),
-(107,'0107_last_saved_context');
+(107,'0107_last_saved_context'),
+(108,'0108_reply_admitting_run');
 
 INSERT INTO "recovery_dirty_unit"("kind","scope","bucket","prefix") VALUES
 ('bucket','schema_migration',0,'');
@@ -2074,4 +2073,4 @@ CREATE TRIGGER recovery_dirty_thread_path_context_delete AFTER DELETE ON thread_
     ON CONFLICT(kind,scope,bucket,prefix) DO NOTHING;
 END;
 
-PRAGMA user_version=107;
+PRAGMA user_version=108;

@@ -107,4 +107,5 @@ pub(crate) const MIGRATION_NAMES: &[(i64, &str)] = &[
     (105, "0105_recovery_dirty_units"),
     (106, "0106_index_revert_agreement"),
     (107, "0107_last_saved_context"),
+    (108, "0108_reply_admitting_run"),
 ];
