@@ -7197,7 +7197,7 @@ mod tests {
 
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
-            control.shutdown().await.unwrap();
+            assert_eq!(control.shutdown().await.unwrap_err().code, ErrorCode::SaveFailed);
             owner.shutdown().await.unwrap();
         }).await.unwrap();
     }
