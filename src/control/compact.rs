@@ -337,10 +337,10 @@ impl Control {
                     break;
                 }
             };
+            self.changed(thread);
             let guard = tokio::select! {biased; _=batch_token.cancelled()=>None, guard=boundary.lock()=>Some(guard)};
             let mut guard =
                 guard.map(|guard| crate::compaction::boundary::Boundary::new(&boundary, guard));
-            self.changed(thread);
             let result = if guard.is_none() {
                 Err(queued_stop_error())
             } else if let Err(error) = self.gc.require_capacity().await {

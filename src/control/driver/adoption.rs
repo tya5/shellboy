@@ -506,6 +506,14 @@ pub(super) async fn admit_mid_turn_input(
             if !live_outcome_generation(&tx, &current)? {
                 return Ok(None);
             }
+            let assigned = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM receipt WHERE id=?1 AND state='accepted' AND message_node_id=?2 AND target_thread_id=?3 AND run_id=?4 AND turn_id=?5 AND json_extract(result_json,'$.delivery_context.reason')='mid_turn_input')",
+                params![receipt, node, current.thread, current.run, current.turn],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if !assigned {
+                return Err(invalid("Mid-turn input lost its accepted receipt before path admission").into());
+            }
             let at = now();
             let revision =
                 history::selection_revision(&tx, &current.thread, history::ThreadScope::Live)?
@@ -521,13 +529,7 @@ pub(super) async fn admit_mid_turn_input(
                 // A question before it still waits for its answer.
                 return Ok(Some(false));
             }
-            let transitioned = tx.execute(
-                "UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1 AND state='accepted' AND message_node_id=?3 AND target_thread_id=?4 AND run_id=?5 AND turn_id=?6 AND json_extract(result_json,'$.delivery_context.reason')='mid_turn_input'",
-                params![receipt, at, node, current.thread, current.run, current.turn],
-            )?;
-            if transitioned != 1 {
-                return Err(invalid("Mid-turn input lost its accepted receipt before path admission").into());
-            }
+            tx.execute("UPDATE receipt SET state='applied',updated_at=?2 WHERE id=?1", params![receipt, at])?;
             crate::control::message_delivery::append_admission_plan_tx(
                 &tx,
                 &current.thread,

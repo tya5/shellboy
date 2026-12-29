@@ -777,7 +777,7 @@ restore remain available for the wider saved-input and reply workflows.
 
 ## Cancelling queued input
 
-In `/queue` and the held rows above the composer, D (selected) and A (displayed IDs) cancel immediately; there is no Y step. A mis-key is recoverable: each cancelled input is archived, the status line reports the outcome per message ("Saved in /restore list"), and `/restore list` / `/restore draft ID` bring the text back (an empty composer also receives it automatically). A reply duty is not restored: if the cancelled input asked for a reply (`ReplyCancelled`), the sender's duty is cancelled and restoring the text does not recreate it; send a new request instead. Input the model already admitted is not cancelled (`すでに会話へ反映済み`).
+In `/queue` and the held rows above the composer, D (selected) and A (displayed IDs) cancel immediately; there is no Y step. A mis-key is recoverable: each cancelled input is archived, the status line reports the outcome per message ("Saved in /restore list"), and `/restore list` / `/restore draft ID` bring the text back (an empty composer also receives it automatically). Restoring withdrawn input does not restore its reply duty; send a new request instead. Once input enters history or is assigned as mid-turn agent input, it cannot be withdrawn. Cancelling a reply duty at that point does not archive or restore the text.
 
 
 ### Resuming a recovery-wait Thread from the operation form
