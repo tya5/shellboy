@@ -3849,7 +3849,7 @@ async fn startup_maintenance_settles_terminal_reply_backlog_beyond_one_batch() {
             let id=format!("backlog-{n}");
             let sender=json!({"kind":"model","instance_id":"synthetic","thread_id":if n%2==0 {&sender1}else{&sender2},"run_id":"prior-run","turn_id":"prior-turn","execution_id":"prior-shell"});
             tx.execute("INSERT INTO node(id,kind,created_at,payload_json) VALUES(?1,'user','0','{}')",[&id])?;
-            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,path_admission,created_at,result_json) VALUES(?1,?1,?2,?3,?1,'terminal-backlog','applied','admitted','0','{\"expect_reply\":true,\"reply\":{\"state\":\"pending\"}}')",rusqlite::params![id,sender.to_string(),target])?;
+            tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,run_id,state,path_admission,created_at,result_json) VALUES(?1,?1,?2,?3,?1,'terminal-backlog','applied','admitted','0','{\"expect_reply\":true,\"reply\":{\"state\":\"pending\",\"owner_run_id\":\"terminal-backlog\"}}')",rusqlite::params![id,sender.to_string(),target])?;
         }
         tx.commit()?;Ok(())
     }).await.unwrap();
