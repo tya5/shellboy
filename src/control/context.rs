@@ -55,40 +55,25 @@ fn insert_fact(
     Ok(())
 }
 
-/// Attach the effect to the settings notice, not to a separate event kind.
+/// Record an ended-work effect through the ordinary settings notice path.
 pub(super) fn record_ended_agent_work(
     tx: &Connection,
     thread: &str,
     setting: super::notification::Setting,
     at: &str,
 ) -> rusqlite::Result<()> {
-    use rusqlite::OptionalExtension;
-    let key = match setting {
-        super::notification::Setting::Cwd => "cwd",
-        super::notification::Setting::Connection => "connection",
-        _ => unreachable!("only incompatible settings end background work"),
-    };
-    let event: Option<(String, bool)> = tx.query_row(
-        "SELECT e.id,EXISTS(SELECT 1 FROM node WHERE notification_event_id=e.id) FROM event e WHERE e.target_thread_id=?1 AND e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind')='thread_settings' AND EXISTS(SELECT 1 FROM json_each(e.semantic_json,'$.changed_fields') WHERE value=?2) ORDER BY e.created_at DESC,e.id DESC LIMIT 1",
-        rusqlite::params![thread, key], |r| Ok((r.get(0)?, r.get(1)?)),
-    ).optional()?;
-    if let Some((id, false)) = event {
-        tx.execute("UPDATE event SET payload_ref_json=json_set(payload_ref_json,'$.change.agent_background_ended',json('true')),semantic_json=json_set(semantic_json,'$.agent_background_ended',json('true')) WHERE id=?1", [id])?;
-    } else {
-        record_fact(
-            tx,
-            thread,
-            "thread_settings",
-            json!({"kind":"shellboy"}),
-            json!({"agent_background_ended":true}),
-            at,
-            super::notification::Fact::ThreadSettingsChanged {
-                changed_fields: vec![setting],
-                agent_background_ended: Some(true),
-            },
-        )?;
-    }
-    Ok(())
+    record_fact(
+        tx,
+        thread,
+        "thread_settings",
+        json!({"kind":"shellboy"}),
+        json!({"changed_field":setting,"agent_background_ended":true}),
+        at,
+        super::notification::Fact::ThreadSettingsChanged {
+            changed_fields: vec![setting],
+            agent_background_ended: Some(true),
+        },
+    )
 }
 
 pub(super) fn turn_started(
