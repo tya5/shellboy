@@ -692,7 +692,6 @@ mod last_saved_context_tests {
              ('result','tool_result','now','{}');",
         )
         .unwrap();
-        let saved = |db, thread| last_saved_context(db, thread).unwrap();
         for (write, main, fork) in [
             (
                 // Append.
@@ -750,8 +749,8 @@ mod last_saved_context_tests {
             let tx = db.unchecked_transaction().unwrap();
             tx.execute_batch(write).unwrap();
             assert_projection(&tx);
-            assert_eq!(saved(&tx, "main"), main);
-            assert_eq!(saved(&tx, "fork"), fork);
+            assert_eq!(last_saved_context(&tx, "main").unwrap(), main);
+            assert_eq!(last_saved_context(&tx, "fork").unwrap(), fork);
             tx.commit().unwrap();
         }
         let tx = db.unchecked_transaction().unwrap();
