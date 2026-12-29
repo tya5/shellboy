@@ -2492,11 +2492,15 @@ async fn an_active_run_keeps_its_request_settings_after_reload() {
         .extra_body
         .insert("synthetic_generation".into(), json!("new"));
     control.store.clients.adopt(&changed);
-    let Next::Ready(refreshed) =
-        next_with_clients(&control, &snapshot.thread, &snapshot.run, pinned.clone())
-            .await
-            .unwrap()
-    else {
+    let Next::Ready(refreshed) = next_with_clients(
+        &control,
+        &snapshot.thread,
+        &snapshot.run,
+        pinned.clone(),
+        Some(snapshot.profile.clone()),
+    )
+    .await
+    .unwrap() else {
         panic!("expected preparing Run")
     };
     let body = json!({"model":"synthetic","input":[],"tools":[]});

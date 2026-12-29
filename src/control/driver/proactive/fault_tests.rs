@@ -799,14 +799,9 @@ async fn direct_snapshot_for_fixture(
     control: &Arc<Control>,
     fixture: &crate::control::compaction_test_fixture::StageFixture,
 ) -> Box<crate::control::driver::Snapshot> {
-    match crate::control::driver::next_with_clients(
-        control,
-        fixture.thread_id,
-        &fixture.run_id,
-        control.store.clients.snapshot(),
-    )
-    .await
-    .unwrap()
+    match crate::control::driver::next(control, fixture.thread_id, &fixture.run_id)
+        .await
+        .unwrap()
     {
         crate::control::driver::Next::Ready(snapshot) => snapshot,
         _ => panic!("canonical preparation expected a runnable current Turn snapshot"),
