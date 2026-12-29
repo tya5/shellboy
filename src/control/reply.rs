@@ -1406,7 +1406,7 @@ mod tests {
         }
         let tx = db.transaction().unwrap();
         let ids = ["request".into(), "other".into(), "answer".into()];
-        super::super::message_delivery::append_admitted_tx(&tx, "t", 0, &ids, "now").unwrap();
+        super::super::message_delivery::append_admitted_tx(&tx, "t", 0, None, &ids, "now").unwrap();
         let count: u32 = tx
             .query_row("SELECT count(*) FROM thread_path", [], |r| r.get(0))
             .unwrap();
@@ -1754,6 +1754,7 @@ mod tests {
             &tx,
             "t",
             0,
+            None,
             &["a".into(), "b".into()],
             "now",
         )

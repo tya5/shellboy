@@ -63,12 +63,13 @@ pub fn has_pending_tx(tx: &Transaction<'_>, thread: &str) -> Result<bool, ApiErr
 /// path. The caller serializes this with Turn/model admission in its transaction.
 #[allow(dead_code)] // Fixtures and immediate registration can discard these effects.
 pub fn apply_pending_tx(tx: &Transaction<'_>, thread: &str, now: &str) -> Result<usize, ApiError> {
-    apply_pending_with_outputs(tx, thread, now, &mut Default::default())
+    apply_pending_with_outputs(tx, thread, None, now, &mut Default::default())
 }
 
 pub(super) fn apply_pending_with_outputs(
     tx: &Transaction<'_>,
     thread: &str,
+    source: Option<super::message_delivery::AdmittingRun<'_>>,
     now: &str,
     outputs: &mut super::outputs::Batch,
 ) -> Result<usize, ApiError> {
@@ -125,8 +126,15 @@ pub(super) fn apply_pending_with_outputs(
         .map_err(sql)?;
     let plan = super::message_delivery::plan_admission_tx(tx, thread, &boundary_nodes, now)
         .map_err(sql)?;
-    super::message_delivery::append_admission_plan_tx(tx, thread, revision as u64, &plan, now)
-        .map_err(crate::app::storage_error)?;
+    super::message_delivery::append_admission_plan_tx(
+        tx,
+        thread,
+        revision as u64,
+        source,
+        &plan,
+        now,
+    )
+    .map_err(crate::app::storage_error)?;
     let mut applied = 0;
     for node in &selected_attachments {
         if !plan.admitted_callers.contains(node) {

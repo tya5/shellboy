@@ -183,7 +183,7 @@ pub(super) async fn run_tool_group(
             let mut outputs = crate::control::outputs::Batch::default();
             for target in &targets {
                 let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE thread_id=?1 AND state IN ('live','stopping'))",[target],|r|r.get(0))?;
-                if !active { crate::control::attachment_delivery::apply_pending_with_outputs(&tx,target,&now(),&mut outputs).map_err(crate::storage::StorageError::from)?; }
+                if !active { crate::control::attachment_delivery::apply_pending_with_outputs(&tx,target,None,&now(),&mut outputs).map_err(crate::storage::StorageError::from)?; }
             }
             tx.commit()?;
             change_clock.publish_outputs(db, &outputs);
