@@ -258,7 +258,13 @@ pub enum AgentFailureReason {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         accepted: Vec<AgentOption>,
     },
+    /// Saved by older handlers; new handlers use `StartFailed` for a load failure.
     SessionResumeFailed,
+    /// The handler knows that this Turn's prompt was not given to the agent.
+    StartFailed {
+        step: AgentStartStep,
+        cause: AgentStartCause,
+    },
     AgentExited,
     Refused,
     /// The handler cannot give the granted input to this agent.
@@ -292,6 +298,46 @@ impl AgentFailureReason {
             other => other.clone(),
         }
     }
+}
+
+/// The step at which startup failed, before the prompt was given to the agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStartStep {
+    Program,
+    Handshake,
+    NewSession,
+    LoadSession,
+    Option,
+    Prompt,
+}
+
+/// A bounded startup fact, never the agent's text or local configuration values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentStartCause {
+    OsError {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<i32>,
+    },
+    /// The child ended on its own, not as a result of cleanup.
+    Exited(AgentStartExit),
+    Closed,
+    AgentError {
+        code: i64,
+    },
+    InvalidReply,
+    UnsupportedVersion,
+    InvalidSetup,
+}
+
+/// An exit has at most one status fact. An empty object means no detail is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum AgentStartExit {
+    Code { code: i32 },
+    Signal { signal: i32 },
+    Unknown {},
 }
 
 /// The agent's own reason for ending a prompt unfinished.

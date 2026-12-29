@@ -289,7 +289,6 @@
         {
           "enum": [
             "not_signed_in",
-            "session_resume_failed",
             "agent_exited",
             "refused"
           ],
@@ -320,6 +319,37 @@
           },
           "required": [
             "selection_refused"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "session_resume_failed",
+          "description": "Saved by older handlers; new handlers use `StartFailed` for a load failure.",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The handler knows that this Turn's prompt was not given to the agent.",
+          "properties": {
+            "start_failed": {
+              "additionalProperties": false,
+              "properties": {
+                "cause": {
+                  "$ref": "#/definitions/AgentStartCause"
+                },
+                "step": {
+                  "$ref": "#/definitions/AgentStartStep"
+                }
+              },
+              "required": [
+                "step",
+                "cause"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "start_failed"
           ],
           "type": "object"
         },
@@ -416,6 +446,124 @@
         "value"
       ],
       "type": "object"
+    },
+    "AgentStartCause": {
+      "description": "A bounded startup fact, never the agent's text or local configuration values.",
+      "oneOf": [
+        {
+          "enum": [
+            "closed",
+            "invalid_reply",
+            "unsupported_version",
+            "invalid_setup"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "os_error": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "format": "int32",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "os_error"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The child ended on its own, not as a result of cleanup.",
+          "properties": {
+            "exited": {
+              "$ref": "#/definitions/AgentStartExit"
+            }
+          },
+          "required": [
+            "exited"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "agent_error": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "format": "int64",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "agent_error"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentStartExit": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "signal": {
+              "format": "int32",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "signal"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      ],
+      "description": "An exit has at most one status fact. An empty object means no detail is known."
+    },
+    "AgentStartStep": {
+      "description": "The step at which startup failed, before the prompt was given to the agent.",
+      "enum": [
+        "program",
+        "handshake",
+        "new_session",
+        "load_session",
+        "option",
+        "prompt"
+      ],
+      "type": "string"
     },
     "AgentStopReason": {
       "description": "The agent's own reason for ending a prompt unfinished.",

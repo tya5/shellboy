@@ -1230,6 +1230,39 @@ fn exported_schema() -> &'static str {
 }
 
 #[test]
+fn agent_start_failed_uses_bounded_wire_facts() {
+    use shellboy_protocol::agent::AgentFailureReason;
+    for cause in [
+        json!({"os_error":{}}),
+        json!({"os_error":{"code":2}}),
+        json!({"exited":{}}),
+        json!({"exited":{"code":37}}),
+        json!({"exited":{"signal":9}}),
+        json!("closed"),
+        json!({"agent_error":{"code":-32603}}),
+        json!("invalid_reply"),
+        json!("unsupported_version"),
+        json!("invalid_setup"),
+    ] {
+        let wire = json!({"start_failed":{"step":"handshake","cause":cause}});
+        let decoded: AgentFailureReason = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
+    }
+    for cause in [
+        json!({"exited":{"code":37,"signal":9}}),
+        json!({"os_error":{"path":"/fixture"}}),
+        json!({"exited":{"message":"agent text"}}),
+        json!({"agent_error":{"code":-32603,"message":"agent text"}}),
+    ] {
+        let wire = json!({"start_failed":{"step":"handshake","cause":cause}});
+        assert!(
+            serde_json::from_value::<AgentFailureReason>(wire.clone()).is_err(),
+            "{wire}"
+        );
+    }
+}
+
+#[test]
 fn exported_schema_matches_committed_protocol_schema() {
     let generated = exported_schema();
     let document: Value = serde_json::from_str(generated).unwrap();
