@@ -248,8 +248,8 @@ pub struct ReportedSelection {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentFailureReason {
     NotSignedIn,
-    /// The agent's live session did not offer the selected value (#734, #739). `accepted`
-    /// is what that session offered for `field`, as it reported it. Empty means only that
+    /// The agent's live session refused the selected value or has no such option (#734, #739).
+    /// `accepted` is what that session reported for `field`. Empty means only that
     /// this form carries no list: the handler's report had none, or this is an attempt-end
     /// event or the Thread's execution image, which never carry it; `turn get` and
     /// `run get` hold the complete list. It never means "nothing is accepted".
