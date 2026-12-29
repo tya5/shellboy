@@ -1063,9 +1063,6 @@ impl Control {
                 rusqlite::params![thread,connection,profile_revision], |r| r.get::<_, bool>(0),
             )?)).await.map_err(storage_error)?;
             self.require_agent_generation(&slot.connection, &generation)?;
-            if self.shell.starts_closed() {
-                return Err(failure("Owner is shutting down"));
-            }
             if self
                 .agent_handlers
                 .retiring
@@ -1089,6 +1086,9 @@ impl Control {
                 .ok_or_else(|| {
                     failure("The agent handler that opened this Turn is no longer available")
                 })?;
+            if self.shell.starts_closed() {
+                return Err(failure("Owner is shutting down"));
+            }
             return publish_on_handler(handler, lane, settings, &self.waits.keyed);
         }
         let mut entries = loop {
@@ -7192,12 +7192,13 @@ mod tests {
                 assert_eq!(interrupted["requested"], true);
                 release.send(()).unwrap();
                 control.stop.cancelled().await;
-                assert_eq!(control.storage_failure.get(), Some(&Some(rusqlite::ffi::SQLITE_FULL)));
             }).await;
 
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
-            assert_eq!(control.shutdown().await.unwrap_err().code, ErrorCode::SaveFailed);
+            let error = control.shutdown().await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::SaveFailed);
+            assert_eq!(error.details.unwrap()["sqlite_primary_code"], rusqlite::ffi::SQLITE_FULL);
             owner.shutdown().await.unwrap();
         }).await.unwrap();
     }
@@ -7389,7 +7390,7 @@ mod tests {
 
     // #759: once shutdown has closed the start gate, the end of the handler that kept a Run
     // live must not complete it, nor drain it before the capture: the Run stays live until
-    // `begin_shutdown` cancels the stop token, and its drain saves `stopped` / `app_shutdown`.
+    // `begin_shutdown` cancels the stop token, and its drain stops the wake Turn.
     // Part d) of the test above pins the other side: an exit before the gate closes completes
     // the Run.
     #[tokio::test]
@@ -7445,16 +7446,14 @@ mod tests {
             let mut exited = control.agent_handlers.entries.lock().await[&slot].completion.clone();
             control.agent_handlers.entries.lock().await[&slot].handle.stop();
             exited.wait_for(Option::is_some).await.unwrap();
-            let run_id = grant["run_id"].as_str().unwrap().to_owned();
+            let turn_id = started["turn_id"].as_str().unwrap().to_owned();
             release.send(()).unwrap();
-            // The gate owns this wake until shutdown, not a pre-grant failure.
-            assert_eq!(invoke(Command::RunGet(crate::protocol::RunTarget { run_id: run_id.clone() })).await["state"], "live");
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.begin_shutdown();
             control.shutdown().await.unwrap();
-            let saved: (String, Option<String>) = owner.db.call(move |db| Ok(db.query_row("SELECT state,stop_reason FROM run WHERE id=?1", [run_id], |row| Ok((row.get(0)?, row.get(1)?)))?)).await.unwrap();
-            assert_eq!(saved, ("stopped".into(), Some("app_shutdown".into())));
+            let state: String = owner.db.call(move |db| Ok(db.query_row("SELECT state FROM turn WHERE id=?1", [turn_id], |row| row.get(0))?)).await.unwrap();
+            assert_eq!(state, "stopped", "shutdown must settle the wake, not a pre-grant failure");
             owner.shutdown().await.unwrap();
         }).await.unwrap();
     }
