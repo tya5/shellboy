@@ -910,18 +910,19 @@ async fn manual_recovery_wakes_idle_asker_and_retry_delivers_reply() {
 }
 
 #[tokio::test]
-async fn notification_preparation_failure_returns_notice_to_thread() {
-    recovery_notice_witness(NoticeCase::FailBeforeSnapshot).await;
+async fn failure_before_notice_link_returns_notice_to_thread() {
+    recovery_notice_witness(NoticeCase::FailBeforeLink).await;
 }
 
 #[tokio::test]
-async fn admitted_notification_failure_settles_notice() {
-    recovery_notice_witness(NoticeCase::FailAfterSnapshot).await;
+async fn failure_after_notice_link_settles_delivery() {
+    recovery_notice_witness(NoticeCase::FailAfterLink).await;
 }
 
 #[tokio::test]
 async fn automatically_resumable_park_does_not_wake_asker() {
     recovery_notice_witness(NoticeCase::AutoResume).await;
+    recovery_notice_witness(NoticeCase::ManualResume).await;
 }
 
 #[tokio::test]
@@ -932,14 +933,20 @@ async fn unadmitted_recovery_notice_survives_owner_restart() {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NoticeCase {
     Reply,
-    FailBeforeSnapshot,
-    FailAfterSnapshot,
+    FailBeforeLink,
+    FailAfterLink,
     AutoResume,
+    ManualResume,
     Restart,
 }
 
 async fn recovery_notice_witness(case: NoticeCase) {
-    let (root, owner, control, initial) = fixture("http://127.0.0.1:9/v1").await;
+    let extra = if case == NoticeCase::ManualResume {
+        "[recovery]\nauto_retry_usage_limit=false\n"
+    } else {
+        ""
+    };
+    let (root, owner, control, initial) = fixture_with_config("http://127.0.0.1:9/v1", extra).await;
     let asker = ready(&control, &initial).await;
     let asker_attempt = start(&control, &asker).await;
     let recipient = create(&control).await;
@@ -965,7 +972,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         Next::Done
     ));
     let mut failure = ApiError::new(ErrorCode::IoFailed, "fixture failure");
-    if case == NoticeCase::AutoResume {
+    if matches!(case, NoticeCase::AutoResume | NoticeCase::ManualResume) {
         failure = failure.details(
             json!({"usage_limit":{"kind":"usage_limit_reached","resets_at":2_000_000_000}}),
         );
@@ -1047,7 +1054,11 @@ async fn recovery_notice_witness(case: NoticeCase) {
         close(control, owner).await;
         return;
     }
-    if case == NoticeCase::FailBeforeSnapshot {
+    if case == NoticeCase::FailBeforeLink {
+        assert_eq!(
+            recovery_notice_count(&control, &asker.thread, &notice).await,
+            0
+        );
         recover_preparation(&control, asker.thread.clone(), run.clone(), failure.clone())
             .await
             .unwrap();
@@ -1077,7 +1088,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
                 );
             }
         }
-        if case == NoticeCase::FailAfterSnapshot {
+        if case == NoticeCase::FailAfterLink {
             recover(&control, &snapshot, failure.clone(), None)
                 .await
                 .unwrap();
@@ -1090,8 +1101,8 @@ async fn recovery_notice_witness(case: NoticeCase) {
         next(&control, &asker.thread, &run).await.unwrap(),
         Next::Done
     ));
-    if case != NoticeCase::Reply {
-        let admitted = case == NoticeCase::FailAfterSnapshot;
+    if matches!(case, NoticeCase::FailBeforeLink | NoticeCase::FailAfterLink) {
+        let admitted = case == NoticeCase::FailAfterLink;
         assert_eq!(
             recovery_notice_count(&control, &asker.thread, &notice).await,
             usize::from(admitted)
@@ -1102,7 +1113,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
             recovery_notice_count(&control, &asker.thread, &notice).await,
             1
         );
-    } else {
+    } else if case == NoticeCase::Reply {
         read(Command::RunRetry(RunRetryArgs::exact(parked.run.clone())))
             .await
             .unwrap();
