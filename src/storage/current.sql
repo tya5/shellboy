@@ -322,6 +322,11 @@ CREATE TABLE recovery_dirty_unit (
     PRIMARY KEY(kind,scope,bucket,prefix)
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE thread_path_context(
+ thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, node_id TEXT NOT NULL,
+ PRIMARY KEY(thread_id,ordinal)
+) WITHOUT ROWID;
+
 CREATE INDEX threads_updated ON thread(deleted_at,updated_at DESC,id);
 CREATE INDEX threads_visible_updated ON thread(updated_at DESC,id DESC) WHERE deleted_at IS NULL AND archived_at IS NULL;
 CREATE INDEX threads_archived_updated ON thread(updated_at DESC,id DESC) WHERE deleted_at IS NULL AND archived_at IS NOT NULL;
@@ -638,7 +643,8 @@ INSERT INTO "schema_migration"("version","name") VALUES
 (103,'0103_attachment_ref_path'),
 (104,'0104_attachment_order_watermark'),
 (105,'0105_recovery_dirty_units'),
-(106,'0106_index_revert_agreement');
+(106,'0106_index_revert_agreement'),
+(107,'0107_last_saved_context');
 
 INSERT INTO "recovery_dirty_unit"("kind","scope","bucket","prefix") VALUES
 ('bucket','schema_migration',0,'');
@@ -2026,5 +2032,46 @@ CREATE TRIGGER recovery_dirty_app_meta_replace BEFORE INSERT ON app_meta BEGIN
     FROM app_meta WHERE key=NEW.key
     ON CONFLICT(kind,scope,bucket,prefix) DO NOTHING;
 END;
+CREATE TRIGGER thread_path_context_insert AFTER INSERT ON thread_path BEGIN
+ INSERT INTO thread_path_context(thread_id,ordinal,node_id)
+ SELECT NEW.thread_id,NEW.ordinal,NEW.node_id
+ WHERE (SELECT kind FROM node WHERE id=NEW.node_id)='context';
+END;
+CREATE TRIGGER thread_path_context_delete AFTER DELETE ON thread_path BEGIN
+ DELETE FROM thread_path_context WHERE thread_id=OLD.thread_id AND ordinal=OLD.ordinal;
+END;
+CREATE TRIGGER thread_path_context_update AFTER UPDATE ON thread_path
+WHEN (OLD.thread_id,OLD.ordinal,OLD.node_id) IS NOT (NEW.thread_id,NEW.ordinal,NEW.node_id)
+BEGIN
+ DELETE FROM thread_path_context WHERE thread_id=OLD.thread_id AND ordinal=OLD.ordinal;
+ INSERT INTO thread_path_context(thread_id,ordinal,node_id)
+ SELECT NEW.thread_id,NEW.ordinal,NEW.node_id
+ WHERE (SELECT kind FROM node WHERE id=NEW.node_id)='context';
+END;
+CREATE TRIGGER recovery_dirty_thread_path_context_insert AFTER INSERT ON thread_path_context BEGIN
+    INSERT INTO recovery_dirty_unit(kind,scope,bucket,prefix)
+    SELECT 'thread', NEW.thread_id, 0, '' WHERE NULLIF(NEW.thread_id,'') IS NOT NULL
+    UNION
+    SELECT 'prefix', 'thread_path_context', 0, CAST(NEW.thread_id AS TEXT) WHERE NULLIF(NEW.thread_id,'') IS NULL
+    ON CONFLICT(kind,scope,bucket,prefix) DO NOTHING;
+END;
+CREATE TRIGGER recovery_dirty_thread_path_context_update AFTER UPDATE ON thread_path_context BEGIN
+    INSERT INTO recovery_dirty_unit(kind,scope,bucket,prefix)
+    SELECT 'thread', OLD.thread_id, 0, '' WHERE NULLIF(OLD.thread_id,'') IS NOT NULL
+    UNION
+    SELECT 'prefix', 'thread_path_context', 0, CAST(OLD.thread_id AS TEXT) WHERE NULLIF(OLD.thread_id,'') IS NULL
+    UNION
+    SELECT 'thread', NEW.thread_id, 0, '' WHERE NULLIF(NEW.thread_id,'') IS NOT NULL
+    UNION
+    SELECT 'prefix', 'thread_path_context', 0, CAST(NEW.thread_id AS TEXT) WHERE NULLIF(NEW.thread_id,'') IS NULL
+    ON CONFLICT(kind,scope,bucket,prefix) DO NOTHING;
+END;
+CREATE TRIGGER recovery_dirty_thread_path_context_delete AFTER DELETE ON thread_path_context BEGIN
+    INSERT INTO recovery_dirty_unit(kind,scope,bucket,prefix)
+    SELECT 'thread', OLD.thread_id, 0, '' WHERE NULLIF(OLD.thread_id,'') IS NOT NULL
+    UNION
+    SELECT 'prefix', 'thread_path_context', 0, CAST(OLD.thread_id AS TEXT) WHERE NULLIF(OLD.thread_id,'') IS NULL
+    ON CONFLICT(kind,scope,bucket,prefix) DO NOTHING;
+END;
 
-PRAGMA user_version=106;
+PRAGMA user_version=107;

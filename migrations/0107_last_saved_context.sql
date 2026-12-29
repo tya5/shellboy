@@ -53,3 +53,6 @@ CREATE TRIGGER recovery_dirty_thread_path_context_delete AFTER DELETE ON thread_
     SELECT 'prefix', 'thread_path_context', 0, CAST(OLD.thread_id AS TEXT) WHERE NULLIF(OLD.thread_id,'') IS NULL
     ON CONFLICT(kind,scope,bucket,prefix) DO NOTHING;
 END;
+
+INSERT INTO schema_migration(version,name) VALUES(107,'0107_last_saved_context');
+PRAGMA user_version=107;
