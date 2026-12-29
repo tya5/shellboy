@@ -541,3 +541,145 @@ async fn idle_attachment_skips_an_open_ask_whose_sender_was_deleted() {
     }
     close(control, owner).await;
 }
+
+async fn sweep(control: &Control) {
+    // The same committed sweep unit run by the maintenance loop on driver retirement.
+    control
+        .store
+        .database
+        .call(|db| {
+            let tx = db.transaction()?;
+            crate::control::reply::terminal_batch_tx(&tx, None, &now())?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn recovered_ask_is_replyable_while_replacement_run_is_working() {
+    let (_root, owner, control) = agent_fixture().await;
+    let sender = send(&control, &create(&control).await).await;
+    let sender_turn = ready(&control, &sender).await;
+    let _sender_attempt = start(&control, &sender_turn).await;
+    let recipient = send(&control, &create(&control).await).await;
+    let recipient_turn = ready(&control, &recipient).await;
+    enter_synthetic_recovery_wait(&control, &recipient, &recipient_turn).await;
+    let held = ask(&control, origin(&owner, &sender_turn), &recipient.thread_id).await;
+    let message = &held.message_id;
+    assert_eq!(held.run_id.as_deref(), Some(recipient_turn.run.as_str()));
+    assert_eq!(
+        details(&control, message).await["context"]["hold_reason"],
+        "recovery_wait"
+    );
+    command(
+        &control,
+        Command::RunStop(RunStopTarget::exact(recipient_turn.run.clone())),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(stop_without_driver(&control, &recipient_turn.run).await);
+    assert_eq!(
+        details(&control, message).await["reply"]["state"],
+        "pending"
+    );
+    let replacement = send(&control, &recipient.thread_id).await;
+    let replacement = ready(&control, &replacement).await;
+    assert_ne!(replacement.run, recipient_turn.run);
+    let _attempt = start(&control, &replacement).await;
+    let before = details(&control, message).await;
+    assert_eq!(before["delivery_status"], "applied");
+    assert_eq!(before["reply"]["state"], "pending");
+    let unrelated = ready(&control, &send(&control, &create(&control).await).await).await;
+    let slot = control
+        .live
+        .register_live_run_driver(&control.store.database, &unrelated.thread, &control.stop)
+        .await
+        .unwrap()
+        .unwrap();
+    let unrelated_attempt = start(&control, &unrelated).await;
+    step(&control, &unrelated, &unrelated_attempt).await;
+    finish(&control, &unrelated, &unrelated_attempt).await;
+    assert!(matches!(
+        next(&control, &unrelated.thread, &unrelated.run)
+            .await
+            .unwrap(),
+        Next::Done
+    ));
+    control.retire_driver(unrelated.thread, slot).await;
+    sweep(&control).await;
+    let after = details(&control, message).await;
+    let reply = answer(&control, origin(&owner, &replacement), message).await;
+    close(control, owner).await;
+    assert!(
+        reply.is_ok(),
+        "reply during live replacement Run {} failed: {reply:?}; duty state after sweep: {}; original assignment: {}",
+        replacement.run,
+        after["reply"]["state"],
+        before["run_id"]
+    );
+}
+
+#[tokio::test]
+async fn mid_turn_answer_settles_reopened_duty_at_run_completion() {
+    let (_root, owner, control) = agent_fixture().await;
+    let requester = send(&control, &create(&control).await).await;
+    let d = ready(&control, &requester).await;
+    let _d_attempt = start(&control, &d).await;
+    let owed = ask(&control, origin(&owner, &d), &create(&control).await).await;
+    let b = ready(&control, &owed).await;
+    let b_attempt = start(&control, &b).await;
+    step(&control, &b, &b_attempt).await;
+    let question = ask(&control, origin(&owner, &b), &create(&control).await).await;
+    let c = ready(&control, &question).await;
+    let c_attempt = start(&control, &c).await;
+    step(&control, &c, &c_attempt).await;
+    finish(&control, &b, &b_attempt).await;
+    assert!(matches!(
+        next(&control, &b.thread, &b.run).await.unwrap(),
+        Next::Done
+    ));
+    assert_eq!(
+        details(&control, &owed.message_id).await["reply"]["state"],
+        "awaiting_own_ask"
+    );
+    let resumed = ready(&control, &send(&control, &b.thread).await).await;
+    let attempt = start(&control, &resumed).await;
+    let delivered = answer(&control, origin(&owner, &c), &question.message_id)
+        .await
+        .unwrap();
+    assert_eq!(delivered["delivery"]["delivery_status"], "held");
+    let response = delivered["message_id"].as_str().unwrap();
+    let assigned = adoption::assign_mid_turn_input(&control, &resumed, vec![response.into()])
+        .await
+        .unwrap()
+        .unwrap();
+    let [(receipt, node)] = assigned.as_slice() else {
+        panic!("expected exactly the offered reply: {assigned:?}")
+    };
+    assert_eq!(
+        adoption::admit_mid_turn_input(&control, &resumed, receipt, node)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        details(&control, response).await["delivery_status"],
+        "applied"
+    );
+    finish(&control, &resumed, &attempt).await;
+    assert!(matches!(
+        next(&control, &resumed.thread, &resumed.run).await.unwrap(),
+        Next::Done
+    ));
+    sweep(&control).await;
+    let duty = details(&control, &owed.message_id).await;
+    close(control, owner).await;
+    assert_eq!(
+        duty["reply"]["state"], "ignored",
+        "B finished after admitting C's answer, with no work left; D's duty is {}",
+        duty["reply"]
+    );
+}

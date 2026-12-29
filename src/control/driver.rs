@@ -1325,14 +1325,15 @@ async fn next_with_clients(
         snapshot.receipts=receipts;
         super::message_delivery::append_admission_plan_tx(&tx,&thread,snapshot.selection as u64,Some(super::message_delivery::AdmittingRun { run: &run, turn: Some(&turn) }),&plan,&now())?;
         for (event,payload)in &events {
-            notification_admission::admit_notification_tx(&tx,&thread,&run,&turn,event,payload,&now())?;
+            let admission = notification_admission::admit_notification_tx(&tx,&thread,&run,&turn,event,payload,&now())?;
+            if matches!(admission, notification_admission::AdmissionOutcome::Inserted | notification_admission::AdmissionOutcome::SameAdmission) {
+                super::reply::admit_tx(&tx, &thread, Some(super::message_delivery::AdmittingRun { run: &run, turn: Some(&turn) }), super::reply::AdmissionEvidence::LinkedNotification(event), &now())?;
+            }
         }
         #[cfg(test)]
         if fail_replacement_input {
             return Err(invalid("Injected replacement input failure").into());
         }
-        // #433: this Run now holds any answer or outcome a reopened duty waited for.
-        super::reply::claim_reopened_tx(&tx,&thread,&run,&now())?;
         // #183: after the delivered events, so a change notice and the new
         // context line arrive together. Only once the Turn's AGENTS reference
         // is fixed by its instruction snapshot; requests always follow that.

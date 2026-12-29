@@ -129,9 +129,11 @@ pub(crate) fn mark_admitted_tx(
     db: &Connection,
     thread: &str,
     nodes: &[String],
-    at: &str,
+    _at: &str,
 ) -> Result<(), StorageError> {
-    record_path_admission(db, thread, nodes, at, true)?;
+    for node in nodes {
+        db.execute("UPDATE receipt SET path_admission='admitted' WHERE target_thread_id=?1 AND message_node_id=?2 AND path_admission<>'admitted' AND EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=?1 AND p.node_id=?2)",params![thread,node])?;
+    }
     collect_admitted_submissions(db, thread, nodes)
 }
 
@@ -139,15 +141,14 @@ fn record_path_admission(
     db: &Connection,
     thread: &str,
     nodes: &[String],
-    at: &str,
-    require_selected: bool,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<Vec<String>> {
+    let mut first = Vec::new();
     for node in nodes {
-        // A pending duty saves when it entered the Thread: only an own ask sent
-        // after this time can keep the duty open at Run end (#433).
-        db.execute("UPDATE receipt SET path_admission='admitted',result_json=CASE WHEN json_extract(result_json,'$.reply.state')='pending' THEN json_set(result_json,'$.reply.admitted_at',?3) ELSE result_json END WHERE target_thread_id=?1 AND message_node_id=?2 AND path_admission<>'admitted' AND (NOT ?4 OR EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=?1 AND p.node_id=?2))", params![thread,node,at,require_selected])?;
+        if db.execute("UPDATE receipt SET path_admission='admitted' WHERE target_thread_id=?1 AND message_node_id=?2 AND path_admission<>'admitted'",params![thread,node])? == 1 {
+            first.push(node.clone());
+        }
     }
-    Ok(())
+    Ok(first)
 }
 
 fn collect_admitted_submissions(
@@ -352,9 +353,6 @@ pub(crate) fn append_admission_plan_tx(
     plan: &AdmissionPlan,
     at: &str,
 ) -> Result<(), StorageError> {
-    if let Some(source) = source {
-        verify_admitting_run(tx, thread, source)?;
-    }
     if history::selection_revision(tx, thread, history::ThreadScope::Live)? as u64 != revision {
         return Err(ApiError::new(
             ErrorCode::InvalidState,
@@ -365,8 +363,15 @@ pub(crate) fn append_admission_plan_tx(
     let nodes = plan.admitted_nodes.as_slice();
     // Save preamble facts before the path append so only already-selected
     // copies need invalidation. Neither change is visible unless both commit.
-    record_path_admission(tx, thread, nodes, at, false)?;
+    let first = record_path_admission(tx, thread, nodes)?;
     history::append_existing_nodes(tx, thread, revision, nodes, at)?;
+    super::reply::admit_tx(
+        tx,
+        thread,
+        source,
+        super::reply::AdmissionEvidence::FirstMessages(&first),
+        at,
+    )?;
     collect_admitted_submissions(tx, thread, nodes)?;
     Ok(())
 }
@@ -544,9 +549,12 @@ mod tests {
     use super::*;
     fn fixture() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        crate::storage::bootstrap_current(&db).unwrap();
-        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','before'); INSERT INTO run(id,thread_id,state,created_at)VALUES('old','t','stopped','before'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('old-turn','t','old','stopped','before');").unwrap();
+        initialize(&db);
         db
+    }
+    fn initialize(db: &Connection) {
+        crate::storage::bootstrap_current(db).unwrap();
+        db.execute_batch("INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','before'); INSERT INTO run(id,thread_id,state,created_at)VALUES('old','t','stopped','before'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('old-turn','t','old','stopped','before');").unwrap();
     }
     fn input(db: &Connection, id: &str, admission: &str, at: &str) {
         db.execute("INSERT INTO node(id,turn_id,kind,created_at,payload_json)VALUES(?1,'old-turn','user',?2,'{\"role\":\"user\",\"content\":[]}')",params![id,at]).unwrap();
@@ -560,6 +568,43 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn append_commit_is_the_boundary_for_reply_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("reply-admission.db");
+        let mut db = Connection::open(&file).unwrap();
+        initialize(&db);
+        input(&db, "request", "unadmitted", "0");
+        db.execute_batch(r#"
+            UPDATE receipt SET result_json='{"expect_reply":true,"reply":{"state":"pending"}}' WHERE id='request';
+            INSERT INTO run(id,thread_id,state,created_at) VALUES('admitting','t','live','1');
+            INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('admitting-turn','t','admitting','preparing','1');
+        "#).unwrap();
+        let source = Some(AdmittingRun {
+            run: "admitting",
+            turn: Some("admitting-turn"),
+        });
+        let read = |db: &Connection| {
+            db.query_row(
+            "SELECT run_id,json_extract(result_json,'$.reply.owner_run_id'), EXISTS(SELECT 1 FROM thread_path WHERE thread_id='t' AND node_id=receipt.message_node_id) FROM receipt WHERE id='request'",
+            [], |r| Ok((r.get::<_,String>(0)?, r.get::<_,Option<String>>(1)?, r.get::<_,bool>(2)?))
+        ).unwrap()
+        };
+        let tx = db.transaction().unwrap();
+        append_admitted_tx(&tx, "t", 0, source, &["request".into()], "1").unwrap();
+        assert_eq!(read(&tx), ("old".into(), Some("admitting".into()), true));
+        drop(tx);
+        drop(db);
+        let mut db = Connection::open(&file).unwrap();
+        assert_eq!(read(&db), ("old".into(), None, false));
+        let tx = db.transaction().unwrap();
+        append_admitted_tx(&tx, "t", 0, source, &["request".into()], "2").unwrap();
+        tx.commit().unwrap();
+        drop(db);
+        let db = Connection::open(&file).unwrap();
+        assert_eq!(read(&db), ("old".into(), Some("admitting".into()), true));
+    }
+
     #[test]
     fn held_agent_input_behind_a_blocked_question_is_never_joinable() {
         let db = fixture();

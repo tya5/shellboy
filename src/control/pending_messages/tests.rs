@@ -510,10 +510,15 @@ async fn human_question_reply_cancel_and_attachment_frontier_preserve_fifo() {
         .database
         .call(move |db| {
             let tx = db.transaction()?;
-            let applied = super::super::attachment_delivery::apply_pending_tx(
+            let applied = super::super::attachment_delivery::apply_pending_with_outputs(
                 &tx,
                 "t",
+                Some(super::super::message_delivery::AdmittingRun {
+                    run: "r",
+                    turn: Some("u"),
+                }),
                 &chrono::Utc::now().to_rfc3339(),
+                &mut Default::default(),
             )?;
             tx.commit()?;
             Ok(applied)

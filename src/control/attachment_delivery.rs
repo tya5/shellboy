@@ -103,7 +103,7 @@ pub(super) fn apply_pending_with_outputs(
         }
         // Collect the eligible prefix, but append it once so staged human duties
         // can be merged before any message/attachment node becomes selected.
-        let earlier:Vec<String>=tx.prepare(concat!("SELECT r.message_node_id FROM receipt r JOIN node n ON n.id=r.message_node_id WHERE r.target_thread_id=?1 AND r.state='accepted' AND ", super::reply::excludes_deleted_asker!(), " AND n.rowid<(SELECT rowid FROM node WHERE id=?2) AND NOT EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=?1 AND p.node_id=n.id) ORDER BY n.rowid")).map_err(sql)?.query_map(params![thread,node],|r|r.get(0)).map_err(sql)?.collect::<rusqlite::Result<_>>().map_err(sql)?;
+        let earlier:Vec<String>=tx.prepare(concat!("SELECT r.message_node_id FROM receipt r JOIN node n ON n.id=r.message_node_id WHERE r.target_thread_id=?1 AND r.state='accepted' AND (?3 OR (json_extract(r.result_json,'$.expect_reply') IS NOT 1 AND json_extract(r.result_json,'$.reply_to') IS NULL)) AND ", super::reply::excludes_deleted_asker!(), " AND n.rowid<(SELECT rowid FROM node WHERE id=?2) AND NOT EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=?1 AND p.node_id=n.id) ORDER BY n.rowid")).map_err(sql)?.query_map(params![thread,node,source.is_some()],|r|r.get(0)).map_err(sql)?.collect::<rusqlite::Result<_>>().map_err(sql)?;
         for message in earlier {
             if seen.insert(message.clone()) {
                 boundary_nodes.push(message);
@@ -159,6 +159,38 @@ fn sql(error: rusqlite::Error) -> ApiError {
 #[cfg(test)]
 mod interruption_tests {
     use super::*;
+
+    #[test]
+    fn idle_attachment_does_not_admit_a_waiting_request() {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
+        db.execute_batch(r#"
+            INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+              VALUES('t','/','','p','m','0');
+            INSERT INTO node(id,kind,created_at,payload_json)
+              VALUES('ask','user','1','{}'),('attachment','user','2','{}');
+            INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,path_admission,created_at,result_json)
+              VALUES('ask','ask','{"kind":"human"}','t','ask','accepted','unadmitted','1','{"expect_reply":true,"reply":{"state":"pending"}}');
+            INSERT INTO attachment_delivery(node_id,thread_id,status,operation_id,origin_json,created_at)
+              VALUES('attachment','t','accepted','attach','{"kind":"human"}','2');
+        "#).unwrap();
+        let tx = db.transaction().unwrap();
+        assert_eq!(apply_pending_tx(&tx, "t", "3").unwrap(), 1);
+        let mut select = tx
+            .prepare("SELECT node_id FROM thread_path WHERE thread_id='t' ORDER BY ordinal")
+            .unwrap();
+        let path = select
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(path, ["attachment"]);
+        let ask = tx.query_row(
+            "SELECT state, path_admission,json_extract(result_json,'$.reply.owner_run_id') FROM receipt WHERE id='ask'",
+            [], |r| Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,Option<String>>(2)?))
+        ).unwrap();
+        assert_eq!(ask, ("accepted".into(), "unadmitted".into(), None));
+    }
 
     #[test]
     fn repair_cancels_only_unadopted_authenticated_group_sources_atomically() {

@@ -5,6 +5,7 @@ use rusqlite::Connection;
 mod a_state_scope;
 mod attachment_source_hash;
 mod branch_divergence;
+mod reply_admitting_run;
 mod summary_attempts;
 
 pub(super) struct Migration {
@@ -43,89 +44,97 @@ pub(super) fn run(
 ) -> Result<(), StorageError> {
     for migration in pending(version) {
         report(migration.version - version, super::SCHEMA_VERSION - version);
-        let apply = |connection: &mut Connection| -> Result<(), StorageError> {
-            let transaction =
-                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if migration.version == 51 {
-                use rusqlite::OptionalExtension;
-                let malformed: Option<String> = transaction.query_row(
-                    "SELECT id FROM shell_execution WHERE NOT json_valid(shell_json) ORDER BY id LIMIT 1",
-                    [], |row| row.get(0),
-                ).optional()?;
-                if let Some(id) = malformed {
-                    return Err(StorageError::Schema(format!(
-                        "migration 51 cannot rebuild shell execution {id:?}: invalid shell_json"
-                    )));
-                }
-            }
-
-            let additive_column_already_present = match migration.version {
-            36 => transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('node') WHERE name='spill_tools_json')",
-                [],
-                |r| r.get::<_, bool>(0),
-            )?,
-            37 => transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('thread') WHERE name='branch_kind')",
-                [],
-                |r| r.get::<_, bool>(0),
-            )?,
-            40 => transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('thread') WHERE name='selection_nonappend_generation')",
-                [],
-                |r| r.get::<_, bool>(0),
-            )?,
-            _ => false,
-        };
-            if additive_column_already_present {
-                // Downgrade fixtures can retain additive columns; keep existing data intact.
-                transaction.execute_batch(
-                    migration
-                        .sql
-                        .split_once(';')
-                        .expect("column then metadata")
-                        .1,
-                )?;
-            } else {
-                transaction.execute_batch(migration.sql)?;
-            }
-            if migration.version == 46 {
-                a_state_scope::convert_rows(&transaction)?;
-            }
-            if migration.version == 49 {
-                migrate_generated_summary_user_roles(&transaction)?;
-            }
-            if migration.version == 4 {
-                migrate_attachment_sources(&transaction)?;
-            }
-            if migration.version == 52 {
-                summary_attempts::convert(&transaction)?;
-                transaction.execute_batch(include_str!("migrate/retire_summary_ledger.sql"))?;
-            }
-            if super::MIGRATION_NAMES.contains(&(migration.version, "0094_attachment_source_hash"))
-            {
-                attachment_source_hash::backfill(&transaction)?;
-            }
-            if super::MIGRATION_NAMES.contains(&(migration.version, "0097_branch_read_keys")) {
-                branch_divergence::backfill(&transaction)?;
-            }
-            if migration.rebuilds_tables() {
-                super::migration_integrity::Check::for_migration(Some(migration))
-                    .run(&transaction)?;
-            }
-            #[cfg(test)]
-            crate::app::startup_crash_tests::crash_at("inside_migration_before_commit");
-            transaction.commit()?;
-            Ok(())
-        };
-        if migration.rebuilds_tables() {
-            with_foreign_keys_disabled(connection, apply)?;
-        } else {
-            apply(connection)?;
-        }
+        apply_migration(connection, migration)?;
     }
     validation();
     validate_schema(connection)?;
+    Ok(())
+}
+
+fn apply_migration(connection: &mut Connection, migration: &Migration) -> Result<(), StorageError> {
+    let apply = |connection: &mut Connection| -> Result<(), StorageError> {
+        let transaction =
+            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if migration.version == 51 {
+            use rusqlite::OptionalExtension;
+            let malformed: Option<String> = transaction.query_row(
+                "SELECT id FROM shell_execution WHERE NOT json_valid(shell_json) ORDER BY id LIMIT 1",
+                [], |row| row.get(0),
+            ).optional()?;
+            if let Some(id) = malformed {
+                return Err(StorageError::Schema(format!(
+                    "migration 51 cannot rebuild shell execution {id:?}: invalid shell_json"
+                )));
+            }
+        }
+
+        let additive_column_already_present = match migration.version {
+        36 => transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('node') WHERE name='spill_tools_json')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?,
+        37 => transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('thread') WHERE name='branch_kind')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?,
+        40 => transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('thread') WHERE name='selection_nonappend_generation')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?,
+        _ => false,
+    };
+        if additive_column_already_present {
+            // Downgrade fixtures can retain additive columns; keep existing data intact.
+            transaction.execute_batch(
+                migration
+                    .sql
+                    .split_once(';')
+                    .expect("column then metadata")
+                    .1,
+            )?;
+        } else {
+            transaction.execute_batch(migration.sql)?;
+        }
+        if migration.version == 46 {
+            a_state_scope::convert_rows(&transaction)?;
+        }
+        if migration.version == 49 {
+            migrate_generated_summary_user_roles(&transaction)?;
+        }
+        if migration.version == 4 {
+            migrate_attachment_sources(&transaction)?;
+        }
+        if migration.version == 52 {
+            summary_attempts::convert(&transaction)?;
+            transaction.execute_batch(include_str!("migrate/retire_summary_ledger.sql"))?;
+        }
+        if super::MIGRATION_NAMES.contains(&(migration.version, "0094_attachment_source_hash")) {
+            attachment_source_hash::backfill(&transaction)?;
+        }
+        if super::MIGRATION_NAMES.contains(&(migration.version, "0097_branch_read_keys")) {
+            branch_divergence::backfill(&transaction)?;
+        }
+        if super::MIGRATION_NAMES.iter().any(|(version, name)| {
+            *version == migration.version && name.ends_with("_reply_admitting_run")
+        }) {
+            reply_admitting_run::backfill(&transaction)?;
+        }
+        if migration.rebuilds_tables() {
+            super::migration_integrity::Check::for_migration(Some(migration)).run(&transaction)?;
+        }
+        #[cfg(test)]
+        crate::app::startup_crash_tests::crash_at("inside_migration_before_commit");
+        transaction.commit()?;
+        Ok(())
+    };
+    if migration.rebuilds_tables() {
+        with_foreign_keys_disabled(connection, apply)?;
+    } else {
+        apply(connection)?;
+    }
     Ok(())
 }
 
