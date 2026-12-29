@@ -356,6 +356,7 @@ presentation and real force-quit behavior on each OS require separate acceptance
 Synthetic storage tests compare the trigger-maintained context memberships with
 an authoritative path/node join after append, fork, rewind, edit, compaction,
 and a recovery ordinal splice. They also cover rollback, tombstones, and missing
-payloads. The lookup's VM-work test grows a selected path from 10 to 10,000 nodes
-and also adds unrelated context memberships; it does not assert a query plan or
-elapsed time. No live database, installed-owner or hosted validation is implied.
+payloads. A separate in-memory measurement grew the selected path from 10 to
+10,000 nodes with 20,000 unrelated context memberships; the lookup took 42 SQLite
+VM steps at both sizes. That observation is not a test gate. No live database,
+installed-owner or hosted validation is implied.
