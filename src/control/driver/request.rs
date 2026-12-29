@@ -314,7 +314,8 @@ pub(crate) fn last_saved_context(
     db: &rusqlite::Connection,
     thread: &str,
 ) -> rusqlite::Result<Option<Value>> {
-    let saved: Option<String> = db.query_row("SELECT n.payload_json FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.kind=?2 AND n.deleted_reason IS NULL AND n.payload_json IS NOT NULL ORDER BY p.ordinal DESC LIMIT 1",params![thread,CONTEXT_NODE_KIND],|r|r.get(0)).optional()?;
+    // Start from this Thread's context memberships, never from all context nodes.
+    let saved: Option<String> = db.query_row("SELECT n.payload_json FROM thread_path_context p CROSS JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.deleted_reason IS NULL AND n.payload_json IS NOT NULL ORDER BY p.ordinal DESC LIMIT 1",[thread],|r|r.get(0)).optional()?;
     Ok(saved.and_then(|payload| serde_json::from_str(&payload).ok()))
 }
 
@@ -641,5 +642,180 @@ mod extra_instruction_request_tests {
             assert!(texts[1].starts_with("Working instructions from "));
         }
         assert_eq!(agent_instructions(&path, None, None).unwrap(), None);
+    }
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+mod last_saved_context_tests {
+    use super::*;
+    use rusqlite::Connection;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn fixture() -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)
+             VALUES ('main','/','','p','m','now'),('fork','/','','p','m','now');",
+        )
+        .unwrap();
+        db
+    }
+
+    fn assert_projection(db: &Connection) {
+        for (lhs, rhs) in [("actual", "expected"), ("expected", "actual")] {
+            let difference: bool = db
+                .query_row(
+                    &format!(
+                        "WITH actual AS (SELECT thread_id,ordinal,node_id FROM thread_path_context),
+                              expected AS (SELECT p.thread_id,p.ordinal,p.node_id FROM thread_path p
+                                           JOIN node n ON n.id=p.node_id WHERE n.kind='context')
+                         SELECT EXISTS(SELECT * FROM {lhs} EXCEPT SELECT * FROM {rhs})"
+                    ),
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!difference, "{lhs} has rows missing from {rhs}");
+        }
+    }
+
+    #[test]
+    fn selected_context_projection_tracks_path_writes_atomically() {
+        let db = fixture();
+        db.execute_batch(
+            "INSERT INTO node(id,kind,created_at,payload_json) VALUES
+             ('early','context','now','1'),('late','context','now','2'),
+             ('edit','user','now','{}'),('summary','summary','now','{}'),
+             ('result','tool_result','now','{}');",
+        )
+        .unwrap();
+        let saved = |db, thread| last_saved_context(db, thread).unwrap();
+        for (write, main, fork) in [
+            (
+                // Append.
+                "INSERT INTO thread_path VALUES ('main',0,'early'),('main',1,'late')",
+                Some(json!(2)),
+                None,
+            ),
+            (
+                // Fork copies the selected prefix.
+                "INSERT INTO thread_path SELECT 'fork',ordinal,node_id FROM thread_path
+                 WHERE thread_id='main' AND ordinal<=1 ORDER BY ordinal",
+                Some(json!(2)),
+                Some(json!(2)),
+            ),
+            (
+                // Rewind replaces the selected path with a shorter prefix.
+                "DELETE FROM thread_path WHERE thread_id='main';
+                 INSERT INTO thread_path VALUES ('main',0,'early')",
+                Some(json!(1)),
+                Some(json!(2)),
+            ),
+            (
+                // Edit replaces a node while keeping the shared context prefix.
+                "DELETE FROM thread_path WHERE thread_id='fork';
+                 INSERT INTO thread_path VALUES ('fork',0,'early'),('fork',1,'edit')",
+                Some(json!(1)),
+                Some(json!(1)),
+            ),
+            (
+                // Compaction replaces a range and rebases the retained context.
+                "DELETE FROM thread_path WHERE thread_id='main';
+                 INSERT INTO thread_path VALUES ('main',0,'summary'),('main',1,'early'),('main',2,'late')",
+                Some(json!(2)),
+                Some(json!(1)),
+            ),
+            (
+                // Recovery shifts the suffix temporarily, inserts a result, then settles the ordinals.
+                "UPDATE thread_path SET ordinal=ordinal+10 WHERE thread_id='main' AND ordinal>=1;
+                 INSERT INTO thread_path VALUES ('main',1,'result');
+                 UPDATE thread_path SET ordinal=ordinal-9 WHERE thread_id='main' AND ordinal>=11",
+                Some(json!(2)),
+                Some(json!(1)),
+            ),
+            (
+                "UPDATE node SET deleted_reason='synthetic' WHERE id='late'",
+                Some(json!(1)),
+                Some(json!(1)),
+            ),
+            (
+                "UPDATE node SET payload_json=NULL WHERE id='early'",
+                None,
+                None,
+            ),
+        ] {
+            let tx = db.unchecked_transaction().unwrap();
+            tx.execute_batch(write).unwrap();
+            assert_projection(&tx);
+            assert_eq!(saved(&tx, "main"), main);
+            assert_eq!(saved(&tx, "fork"), fork);
+            tx.commit().unwrap();
+        }
+        let tx = db.unchecked_transaction().unwrap();
+        tx.execute_batch("DELETE FROM thread_path WHERE thread_id='main'")
+            .unwrap();
+        assert_projection(&tx);
+        tx.rollback().unwrap();
+        assert_projection(&db);
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM thread_path WHERE thread_id='main'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            4
+        );
+    }
+
+    fn vm_work(db: &Connection) -> usize {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counted = steps.clone();
+        db.progress_handler(
+            1,
+            Some(move || {
+                counted.fetch_add(1, Ordering::Relaxed);
+                false
+            }),
+        )
+        .unwrap();
+        let saved = last_saved_context(db, "main");
+        db.progress_handler(0, None::<fn() -> bool>).unwrap();
+        assert_eq!(saved.unwrap(), Some(json!(1)));
+        steps.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn last_saved_context_work_does_not_grow_with_history_or_other_threads() {
+        let db = fixture();
+        db.execute_batch(
+            "INSERT INTO node(id,kind,created_at,payload_json,deleted_reason) VALUES
+             ('early','context','now','1',NULL),('late','context','now','2','synthetic');
+             INSERT INTO thread_path VALUES ('main',0,'early'),('main',1,'late');",
+        )
+        .unwrap();
+        let populate = |from, to| {
+            db.execute_batch(&format!(
+                "WITH RECURSIVE seq(i) AS (VALUES({from}) UNION ALL SELECT i+1 FROM seq WHERE i<{to})
+                 INSERT INTO node(id,kind,created_at,payload_json)
+                 SELECT 'main-'||i,'assistant','now','{{}}' FROM seq UNION ALL
+                 SELECT 'ctx-'||i,'context','now','{{}}' FROM seq;
+                 WITH RECURSIVE seq(i) AS (VALUES({from}) UNION ALL SELECT i+1 FROM seq WHERE i<{to})
+                 INSERT INTO thread_path SELECT 'main',i,'main-'||i FROM seq UNION ALL
+                 SELECT 'fork',i,'ctx-'||i FROM seq;"
+            ))
+            .unwrap();
+        };
+        populate(2, 9);
+        let short = vm_work(&db);
+        populate(10, 9_999);
+        let long = vm_work(&db);
+        assert!(
+            short > 0 && long > 0 && long <= short * 2,
+            "VM work grew from {short} to {long}"
+        );
     }
 }
