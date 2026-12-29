@@ -54,7 +54,7 @@ async fn thinking_binding_retry(
             }
             let applied: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_attempt WHERE id=?1 AND turn_id=?2 AND generation=?3 AND state='failed' AND json_extract(error_json,'$.automatic_retry.reason')='thinking_binding')",params![saved_attempt,current.turn,current.generation],|r|r.get(0))?;
             if applied {
-                save_partial_attempts(&tx, &current, &partial_attempts)?;
+                save_partial_attempts(&tx, &current.turn, current.generation, &partial_attempts)?;
                 tx.execute("UPDATE model_attempt SET error_json=json_set(error_json,'$.thinking_binding_retry',json('{\"reasoning_dropped\":true}')) WHERE id=?1",[&saved_attempt])?;
                 tx.execute(
                     "UPDATE thread SET reasoning_epoch=reasoning_epoch+1 WHERE id=?1",
@@ -289,7 +289,7 @@ pub(super) async fn retry_or_recover(
                 if !live_outcome_generation(&tx, &current)? {
                     return Ok(());
                 }
-                save_partial_attempts(&tx, &current, &partial_attempts)?;
+                save_partial_attempts(&tx, &current.turn, current.generation, &partial_attempts)?;
                 if let Some(observation) = trim_not_applied {
                     let trusted =
                         super::trim_observation::DriverTrimObservation::from_reduction(observation);

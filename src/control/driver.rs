@@ -1434,18 +1434,19 @@ async fn recover_preparation(
 
 fn save_partial_attempts(
     tx: &rusqlite::Transaction<'_>,
-    snapshot: &Snapshot,
+    turn: &str,
+    generation: i64,
     attempts: &[String],
 ) -> Result<(), crate::storage::StorageError> {
     for attempt in attempts {
         let body: String = tx.query_row(
             "SELECT error_json FROM model_attempt WHERE id=?1 AND turn_id=?2 AND generation=?3",
-            params![attempt, snapshot.turn, snapshot.generation],
+            params![attempt, turn, generation],
             |row| row.get(0),
         )?;
         let body = serde_json::from_str(&body)
             .map_err(|e| crate::storage::StorageError::Schema(e.to_string()))?;
-        save_received_failure(tx, &snapshot.turn, &body)?;
+        save_received_failure(tx, turn, &body)?;
     }
     Ok(())
 }
@@ -1603,7 +1604,7 @@ async fn recover_target(
             if !recovered {
                 return Ok(false);
             }
-            save_partial_attempts(&tx, &snapshot, &partial_attempts)?;
+            save_partial_attempts(&tx, &snapshot.turn, snapshot.generation, &partial_attempts)?;
             let mut settled_delegated = None;
             if let Some(attempt) = &attempt {
                 if snapshot.agent {

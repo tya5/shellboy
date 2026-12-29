@@ -789,7 +789,7 @@ pub(super) async fn adopt_response(
             let ProjectedOutput { reserved, mut residual } = project_output(&output, &settlement.parts, current.epoch);
             strip_item_provenance(&mut output);
             for (_, item) in &mut residual { strip_item_provenance(std::slice::from_mut(item)); }
-            save_partial_attempts(&tx,&current,&partial_attempts)?;
+            save_partial_attempts(&tx,&current.turn, current.generation,&partial_attempts)?;
             let mut appends = AdoptionAppends { tx: &tx, current: &current, cut: AppendCut::default() };
             // The sent context suffix becomes selected only after successful adoption.
             for notice in &successful_attachments.sent_suffix {
