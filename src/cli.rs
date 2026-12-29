@@ -774,6 +774,7 @@ pub enum MessageCommand {
     )]
     Get(MessageOptions),
     /// Cancel queued delivery or withdraw your pending reply request after delivery. Admitted history is retained.
+    /// An accepted answer stays; send a correction instead.
     Cancel(MessageCancelOptions),
 }
 #[derive(Debug, Clone, Subcommand)]

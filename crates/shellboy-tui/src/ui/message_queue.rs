@@ -1033,7 +1033,7 @@ mod tests {
             &mut ui,
             1,
             PendingMessages {
-                items: vec![queued("first"), foreign],
+                items: vec![queued("answer"), foreign],
                 total: 2,
                 ..Default::default()
             },
@@ -1041,10 +1041,16 @@ mod tests {
         );
         ui.apply(update);
         ui.slash("/queue");
+        let actions = ui.event(key(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert!(
+            matches!(&actions[0], UiAction::CancelMessages { message_ids, .. } if message_ids == &["answer"])
+        );
+        assert!(ui.confirmation.is_none());
+        ui.slash("/queue");
         let actions = ui.event(key(KeyCode::Char('a'), KeyModifiers::NONE));
         assert!(ui.confirmation.is_none(), "cancel needs no Y");
         assert!(
-            matches!(&actions[0],UiAction::CancelMessages {message_ids,..} if message_ids==&["first","second"])
+            matches!(&actions[0],UiAction::CancelMessages {message_ids,..} if message_ids==&["answer","second"])
         );
         assert!(!ui.queue_popup.visible);
     }

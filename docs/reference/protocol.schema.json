@@ -10689,6 +10689,7 @@
         "cancelled",
         "already_cancelled",
         "already_admitted",
+        "already_answered",
         "not_found",
         "forbidden",
         "unavailable"

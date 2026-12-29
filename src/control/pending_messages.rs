@@ -33,7 +33,7 @@ pub(crate) fn cancel_tx(
     let mut changed = Vec::new();
     let mut archived_order = Vec::new();
     for message in &args.message_ids {
-        let row = tx.query_row("SELECT r.id,r.target_thread_id,r.sender_json,r.state,r.path_admission,r.client_operation_id,EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=r.target_thread_id AND p.node_id=r.message_node_id),EXISTS(SELECT 1 FROM thread t WHERE t.id=r.target_thread_id AND t.deleted_at IS NULL),EXISTS(SELECT 1 FROM node n WHERE n.id=r.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL),r.created_at,COALESCE(json_extract(r.result_json,'$.to_human'),0)=1,json_extract(r.result_json,'$.reply.state'),r.rowid,CASE WHEN json_type(r.result_json,'$.ask_name')='text' THEN json_extract(r.result_json,'$.ask_name') END,COALESCE(json_extract(r.result_json,'$.delivery_context.reason')='mid_turn_input',0) FROM receipt r WHERE r.message_node_id=?1",[message],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,bool>(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,String>(9)?,r.get::<_,bool>(10)?,r.get::<_,Option<String>>(11)?,r.get::<_,i64>(12)?,r.get::<_,Option<String>>(13)?,r.get::<_,bool>(14)?))).optional()?;
+        let row = tx.query_row("SELECT r.id,r.target_thread_id,r.sender_json,r.state,r.path_admission,r.client_operation_id,EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=r.target_thread_id AND p.node_id=r.message_node_id),EXISTS(SELECT 1 FROM thread t WHERE t.id=r.target_thread_id AND t.deleted_at IS NULL),EXISTS(SELECT 1 FROM node n WHERE n.id=r.message_node_id AND n.payload_json IS NOT NULL AND n.deleted_reason IS NULL),r.created_at,COALESCE(json_extract(r.result_json,'$.to_human'),0)=1,json_extract(r.result_json,'$.reply.state'),r.rowid,CASE WHEN json_type(r.result_json,'$.ask_name')='text' THEN json_extract(r.result_json,'$.ask_name') END,COALESCE(json_extract(r.result_json,'$.delivery_context.reason')='mid_turn_input',0),json_type(r.result_json,'$.reply_to') IS 'text' FROM receipt r WHERE r.message_node_id=?1",[message],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?,r.get::<_,bool>(6)?,r.get::<_,bool>(7)?,r.get::<_,bool>(8)?,r.get::<_,String>(9)?,r.get::<_,bool>(10)?,r.get::<_,Option<String>>(11)?,r.get::<_,i64>(12)?,r.get::<_,Option<String>>(13)?,r.get::<_,bool>(14)?,r.get::<_,bool>(15)?))).optional()?;
         let mut item = MessageCancelItem {
             message_id: message.clone(),
             outcome: NotFound,
@@ -58,6 +58,7 @@ pub(crate) fn cancel_tx(
             row_id,
             name,
             mid_turn,
+            answers_question,
         )) = row
         else {
             items.push(item);
@@ -144,6 +145,11 @@ pub(crate) fn cancel_tx(
                     && reply_state.as_deref() == Some("pending")))
         {
             item.outcome = Unavailable;
+            items.push(item);
+            continue;
+        }
+        if answers_question && matches!(state.as_str(), "accepted" | "held") {
+            item.outcome = AlreadyAnswered;
             items.push(item);
             continue;
         }

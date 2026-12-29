@@ -710,6 +710,16 @@ async fn recovered_ask_is_replyable_while_replacement_run_is_working() {
 
 #[tokio::test]
 async fn mid_turn_answer_settles_reopened_duty_at_run_completion() {
+    answer_survives_cancel_and_settles_duty(false).await;
+}
+
+#[tokio::test]
+async fn stopped_thread_retains_held_answer_on_cancel() {
+    answer_survives_cancel_and_settles_duty(true).await;
+}
+
+async fn answer_survives_cancel_and_settles_duty(stop: bool) {
+    use crate::protocol::MessageCancelOutcome::{AlreadyAdmitted, AlreadyAnswered, Cancelled};
     let (_root, owner, control) = agent_fixture().await;
     let requester = send(&control, &create(&control).await).await;
     let d = ready(&control, &requester).await;
@@ -738,6 +748,41 @@ async fn mid_turn_answer_settles_reopened_duty_at_run_completion() {
         .unwrap();
     assert_eq!(delivered["delivery"]["delivery_status"], "held");
     let response = delivered["message_id"].as_str().unwrap();
+    if stop {
+        command(
+            &control,
+            Command::RunStop(RunStopTarget::exact(resumed.run.clone())),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(stop_without_driver(&control, &resumed.run).await);
+        assert_eq!(details(&control, response).await["delivery_status"], "held");
+    }
+    let ordinary = if stop {
+        None
+    } else {
+        Some(send(&control, &b.thread).await)
+    };
+    let mut ids = vec![response.into()];
+    ids.extend(ordinary.map(|message| message.message_id));
+    let cancelled = cancel(&control, ids, origin(&owner, &c)).await;
+    assert_eq!(cancelled.items[0].outcome, AlreadyAnswered);
+    assert!(cancelled.items[0].archive_draft_id.is_none());
+    if !stop {
+        assert_eq!(cancelled.items[1].outcome, Cancelled);
+        assert!(cancelled.items[1].archive_draft_id.is_some());
+    }
+    if stop {
+        let replacement = ready(&control, &send(&control, &b.thread).await).await;
+        assert_ne!(replacement.run, resumed.run);
+        assert_eq!(
+            details(&control, response).await["delivery_status"],
+            "applied"
+        );
+        close(control, owner).await;
+        return;
+    }
     let assigned = adoption::assign_mid_turn_input(&control, &resumed, vec![response.into()])
         .await
         .unwrap()
@@ -755,6 +800,13 @@ async fn mid_turn_answer_settles_reopened_duty_at_run_completion() {
         details(&control, response).await["delivery_status"],
         "applied"
     );
+    assert_eq!(
+        cancel(&control, vec![response.into()], origin(&owner, &c))
+            .await
+            .items[0]
+            .outcome,
+        AlreadyAdmitted
+    );
     finish(&control, &resumed, &attempt).await;
     assert!(matches!(
         next(&control, &resumed.thread, &resumed.run).await.unwrap(),
@@ -767,6 +819,23 @@ async fn mid_turn_answer_settles_reopened_duty_at_run_completion() {
         "B finished after admitting C's answer, with no work left; D's duty is {}",
         duty["reply"]
     );
+}
+
+async fn cancel(
+    control: &Control,
+    ids: Vec<String>,
+    actor: Origin,
+) -> crate::protocol::MessageCancelResult {
+    serde_json::from_value(
+        command(
+            control,
+            Command::MessageCancel(crate::protocol::MessageCancelArgs { message_ids: ids }),
+            Some(actor),
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap()
 }
 
 #[tokio::test]

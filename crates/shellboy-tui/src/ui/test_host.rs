@@ -14,9 +14,18 @@ use std::{future::Future, path::Path};
 pub(crate) struct TestHost<C = std::convert::Infallible>(std::marker::PhantomData<C>);
 
 tokio::task_local! {
-    static DRAFT_VALIDATION: std::cell::Cell<Option<(
+    pub(crate) static DRAFT_VALIDATION: std::cell::Cell<Option<(
         shellboy_protocol::draft::DraftSnapshot,
         crate::host::DraftValidation,
+    )>>;
+}
+
+tokio::task_local! {
+    pub(crate) static QUEUE_CANCEL: std::cell::Cell<Option<(
+        Vec<String>, shellboy_protocol::thread_reply::MessageCancelResult,
+    )>>;
+    pub(crate) static QUEUE_RESTORE: std::cell::Cell<Option<(
+        String, shellboy_protocol::draft::DraftSnapshot,
     )>>;
 }
 
@@ -970,11 +979,16 @@ impl<C: FixtureClient> Host for TestHost<C> {
 
     async fn cancel_messages(
         _: crate::selected_history::Owner<'_, Self>,
-        _: Vec<String>,
+        ids: Vec<String>,
     ) -> (
         Option<String>,
         Result<shellboy_protocol::thread_reply::MessageCancelResult, Self::Error>,
     ) {
+        if let Ok(expected) = QUEUE_CANCEL.try_with(std::cell::Cell::take) {
+            let (requested, result) = expected.expect("one cancellation request");
+            assert_eq!(ids, requested);
+            return (None, Ok(result));
+        }
         (
             None,
             Err(TestError::new(
@@ -1013,7 +1027,25 @@ impl<C: FixtureClient> Host for TestHost<C> {
         command: Command,
     ) -> impl Future<Output = Result<T, Self::Error>> + Send {
         let _ = (data_dir, instance);
-        C::selected(command)
+        let restore =
+            match &command {
+                Command::DraftRestore(args) => QUEUE_RESTORE
+                    .try_with(std::cell::Cell::take)
+                    .ok()
+                    .map(|expected| {
+                        let (archive, draft) = expected.expect("one archive restore");
+                        assert_eq!(args.archive_id, archive);
+                        draft
+                    }),
+                _ => None,
+            };
+        async move {
+            if let Some(draft) = restore {
+                Ok(serde_json::from_value(serde_json::to_value(draft).unwrap()).unwrap())
+            } else {
+                C::selected(command).await
+            }
+        }
     }
 
     async fn projection_work<T: Send + 'static>(
