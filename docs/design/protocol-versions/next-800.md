@@ -23,4 +23,5 @@ Do not include agent text, paths, arguments, or environment values. Keep
 refusals and failed cleanup are not reported through `start_failed`.
 `session_resume_failed` remains readable for saved reasons; handlers now use
 `start_failed` with `load_session` for new load failures. Core keeps the typed
-reason and writes the recovery message; it does not retry on this reason.
+reason and writes the recovery message. The reason does not establish whether
+the old process is gone and does not trigger a retry.

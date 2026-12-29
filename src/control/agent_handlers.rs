@@ -5907,15 +5907,17 @@ mod tests {
                     }
                     None => assert!(reason["details"].get("usage_limit").is_none()),
                 }
-                if wire.get("start_failed").is_some() {
-                    assert_eq!(reason["message"], "Could not load the saved agent session: the agent returned error code -32000. No new session was started. The message was not given to the agent, so it is safe to retry.");
-                }
                 let (thread_read, _) = invoke(Command::ThreadGet(crate::protocol::ThreadGetArgs {
                     include_execution: false, thread_id: Some(thread.clone()), display: false,
                 }), None).await;
                 let saved: Value = serde_json::from_str(thread_read["recovery_reason"].as_str().unwrap()).unwrap();
                 assert_eq!(saved["details"]["agent_failure_reason"], wire);
                 assert_eq!(saved["message"], reason["message"]);
+                if wire.get("start_failed").is_some() {
+                    let message = saved["message"].as_str().unwrap();
+                    assert!(message.contains("The message was not given to the agent."));
+                    assert!(message.contains("No new session was started."));
+                }
                 assert!(messages.insert(reason["message"].as_str().unwrap().to_owned()));
             }
             // #739: a refused selection carries what the live session offered. The Turn

@@ -436,13 +436,16 @@ For a classified external-agent failure, `run get` and `turn get` include
 `context.recovery_reason.message`. Reasons are `not_signed_in`,
 `{"selection_refused":{"field":F,"accepted":[…]}}` (the complete list the agent's
 session offered; a Turn saved before CLI contract 2 still shows the plain string
-`selection_refused`), `session_resume_failed`,
+`selection_refused`), `{"start_failed":{"step":S,"cause":C}}`,
+`session_resume_failed` (readable legacy value, not a new report),
 `agent_exited`, `refused`, `input_unsupported`, `{"agent_stopped":{"stop_reason":R}}` (R is `max_tokens`,
 `max_turn_requests` or `refusal`), `{"agent_error":{"code":N}}` and
 `{"usage_limit":{"resets_at":N}}`. A usage limit with a future reset also carries
 `details.usage_limit` and is resumed once at the reset (see Recovery). With no
 known reset the message says so and a person retries.
-Unclassified failures keep the generic message. Core relays no agent text or
+A startup failure says the prompt was not given to the agent. It does not say
+whether the old process is gone. Unclassified failures keep the generic message.
+Core relays no agent text or
 process diagnostics here, with one exception: when the handler process itself
 exits during a Turn, `context.recovery_reason.details.agent_stop` is
 `{"kind":"handler_exited","exit_code":N|null,"exit_signal":N|null}` plus
