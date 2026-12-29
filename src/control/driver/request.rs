@@ -37,6 +37,7 @@ impl Instructions {
                 &snapshot.thread,
                 &slot.run_id,
                 snapshot.clients.clone(),
+                Some(snapshot.profile.clone()),
             )
             .await?
             {

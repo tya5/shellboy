@@ -684,6 +684,10 @@ fn read_with_key(startup: &Config, key: Option<DefinitionIdKey>) -> Result<Value
                 .or_else(|| saved_fields.as_ref()?.get(name))
                 .expect("field state projects the saved and effective leaves")
                 .path,
+            effective_fields.contains_key(name)
+                && saved_fields
+                    .as_ref()
+                    .is_none_or(|saved| saved.contains_key(name)),
         );
         (when, startup_consumer(name, when))
     });
@@ -1012,6 +1016,14 @@ fn apply_runtime(
                 .or_else(|| before_fields.as_ref()?.get(name))
                 .expect("a delta has at least one leaf")
                 .path,
+            if effective {
+                owner_fields.contains_key(name) && effective_fields.contains_key(name)
+            } else {
+                before_fields
+                    .as_ref()
+                    .is_some_and(|before| before.contains_key(name))
+                    && after_fields.contains_key(name)
+            },
         );
         let live = is_live(when) && effective;
         if !saved && !live && plan.is_some() {
@@ -1156,21 +1168,22 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
         }
     }
     for edit in edits {
-        if is_live(applies_at(&edit.path)) {
+        if is_live(applies_at(&edit.path, false)) {
             edit.apply(&mut doc, true)?;
         }
     }
     parse_candidate(doc.to_string().as_bytes(), path)
 }
 
-fn applies_at(path: &[String]) -> ConfigAppliesAt {
+fn applies_at(path: &[String], agent_definition_stays: bool) -> ConfigAppliesAt {
     use ConfigAppliesAt::*;
     match path {
         [key] if key == "default_connection" || key == "default_model" => Creation,
-        // These are the only definition leaves specific to agent connections.
-        [section, _, field] if section == "connections" && field == "kind" => NextTurn,
         [section, _, field, subfield]
-            if section == "connections" && field == "handler" && subfield == "command" =>
+            if agent_definition_stays
+                && section == "connections"
+                && field == "handler"
+                && subfield == "command" =>
         {
             NextTurn
         }

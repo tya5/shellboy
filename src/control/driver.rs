@@ -236,27 +236,43 @@ async fn drive_inner(
             return Ok(());
         }
         super::turn_interrupt::acknowledge(&control, &thread, &slot.run_id).await?;
-        let snapshot =
-            match next_with_clients(&control, &thread, &slot.run_id, clients.clone()).await? {
-                Next::Recheck => continue,
-                Next::ReplaceAgentSession(_, _) | Next::UnconfirmedAgentCleanup => {
-                    unreachable!("replacement handled by next")
-                }
-                Next::Drain => {
-                    drop(boundary_guard);
-                    control.live.cancel_join_proactive_job(&thread, &slot).await;
-                    drain_and_stop(&control, &slot.run_id, &thread).await;
-                    return Ok(());
-                }
-                Next::Done => return Ok(()),
-                Next::Idle => {
-                    instructions.clear();
-                    drop(boundary_guard);
-                    tokio::select! {_=slot.stop.cancelled()=>{},_=slot.nudge.notified()=>{}};
-                    continue;
-                }
-                Next::Ready(snapshot) => snapshot,
-            };
+        let profile = preparation_profile(&control, &thread).await?;
+        let current = control.store.clients.snapshot();
+        let preparation_clients = if profile.as_deref().is_some_and(|profile| {
+            clients.agent(profile).is_some() && current.agent(profile).is_some()
+        }) {
+            current
+        } else {
+            clients.clone()
+        };
+        let snapshot = match next_with_clients(
+            &control,
+            &thread,
+            &slot.run_id,
+            preparation_clients,
+            profile,
+        )
+        .await?
+        {
+            Next::Recheck => continue,
+            Next::ReplaceAgentSession(_, _) | Next::UnconfirmedAgentCleanup => {
+                unreachable!("replacement handled by next")
+            }
+            Next::Drain => {
+                drop(boundary_guard);
+                control.live.cancel_join_proactive_job(&thread, &slot).await;
+                drain_and_stop(&control, &slot.run_id, &thread).await;
+                return Ok(());
+            }
+            Next::Done => return Ok(()),
+            Next::Idle => {
+                instructions.clear();
+                drop(boundary_guard);
+                tokio::select! {_=slot.stop.cancelled()=>{},_=slot.nudge.notified()=>{}};
+                continue;
+            }
+            Next::Ready(snapshot) => snapshot,
+        };
         let turn_binding = slot.bind_turn(&control, &snapshot.turn).await?;
         if turn_binding.cancel.is_cancelled() {
             continue;
@@ -716,6 +732,7 @@ impl RequestCaller for ConversationCaller<'_, '_> {
                 &self.snapshot.thread,
                 &self.slot.run_id,
                 self.snapshot.clients.clone(),
+                Some(self.snapshot.profile.clone()),
             )
             .await?
             else {
@@ -901,13 +918,40 @@ async fn turn_instructions(
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 async fn next(control: &Arc<Control>, thread: &str, run_id: &str) -> Result<Next, ApiError> {
-    next_with_clients(control, thread, run_id, control.store.clients.snapshot()).await
+    next_with_clients(
+        control,
+        thread,
+        run_id,
+        control.store.clients.snapshot(),
+        preparation_profile(control, thread).await?,
+    )
+    .await
 }
+
+async fn preparation_profile(control: &Control, thread: &str) -> Result<Option<String>, ApiError> {
+    let thread = thread.to_owned();
+    control
+        .store
+        .database
+        .call(move |db| {
+            Ok(db
+                .query_row(
+                    "SELECT profile_id FROM thread WHERE id=?1",
+                    [&thread],
+                    |r| r.get(0),
+                )
+                .optional()?)
+        })
+        .await
+        .map_err(storage_error)
+}
+
 async fn next_with_clients(
     control: &Arc<Control>,
     thread: &str,
     run_id: &str,
-    run_clients: Arc<model::http::ClientSnapshot>,
+    clients: Arc<model::http::ClientSnapshot>,
+    observed_profile: Option<String>,
 ) -> Result<Next, ApiError> {
     let thread_id = thread.to_owned();
     let run_target = run_id.to_owned();
@@ -922,30 +966,9 @@ async fn next_with_clients(
     let clock = control.change_clock.clone();
     let wait_wakes = control.waits.keyed.clone();
     // An agent's reported background work keeps the Run live like an owned shell (#713).
-    let observed_thread = thread_id.clone();
-    let observed_profile: Option<String> = control
-        .store
-        .database
-        .call(move |db| {
-            Ok(db
-                .query_row(
-                    "SELECT profile_id FROM thread WHERE id=?1",
-                    [&observed_thread],
-                    |r| r.get(0),
-                )
-                .optional()?)
-        })
-        .await
-        .map_err(storage_error)?;
-    let profile = observed_profile.as_deref();
-    let agent_profile = profile.is_some_and(|profile| run_clients.agent(profile).is_some());
-    let current = control.store.clients.snapshot();
-    let clients =
-        if agent_profile && profile.is_some_and(|profile| current.agent(profile).is_some()) {
-            current
-        } else {
-            run_clients
-        };
+    let agent_profile = observed_profile
+        .as_deref()
+        .is_some_and(|profile| clients.agent(profile).is_some());
     config.connections = clients.connections.clone();
     let super::agent_handlers::AgentInputDecision {
         open_turn,
