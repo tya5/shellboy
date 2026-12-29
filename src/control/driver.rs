@@ -63,6 +63,60 @@ struct Snapshot {
     receipts: Vec<String>,
     events: Vec<String>,
 }
+#[derive(Clone)]
+struct RecoveryTarget {
+    thread: String,
+    run: String,
+    turn: String,
+    generation: i64,
+    profile: String,
+    model: String,
+    wake: bool,
+    agent: bool,
+}
+
+impl From<&Snapshot> for RecoveryTarget {
+    fn from(snapshot: &Snapshot) -> Self {
+        Self {
+            thread: snapshot.thread.clone(),
+            run: snapshot.run.clone(),
+            turn: snapshot.turn.clone(),
+            generation: snapshot.generation,
+            profile: snapshot.profile.clone(),
+            model: snapshot.model.clone(),
+            wake: snapshot.agent_wake.is_some(),
+            agent: snapshot.clients.agent(&snapshot.profile).is_some(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ChosenWake {
+    target: RecoveryTarget,
+    token: String,
+    definition: model::http::AgentGeneration,
+    settings: super::agent_handlers::AgentTurnSettings,
+}
+
+impl ChosenWake {
+    fn from_snapshot(snapshot: &Snapshot) -> Option<Self> {
+        Some(Self {
+            token: snapshot.agent_wake.clone()?,
+            target: snapshot.into(),
+            definition: snapshot
+                .clients
+                .agent(&snapshot.profile)
+                .expect("wake has an agent definition")
+                .clone(),
+            settings: super::agent_handlers::AgentTurnSettings {
+                cwd: snapshot.cwd.clone(),
+                model: snapshot.model.clone(),
+                effort: snapshot.effort.clone(),
+            },
+        })
+    }
+}
+
 enum Next {
     Ready(Box<Snapshot>),
     ReplaceAgentSession(
@@ -71,6 +125,7 @@ enum Next {
     ),
     UnconfirmedAgentCleanup,
     Idle,
+    Gone,
     Recheck,
     Drain,
     Done,
@@ -196,8 +251,7 @@ async fn drive_inner(
     let mut retry_budget = retry::RetryBudget::default();
     let mut instructions = Instructions::default();
     // Keep the chosen wake across preparation rechecks, but never pin its input lease.
-    let mut wake: Option<Snapshot> = None;
-    let mut wake_failure: Option<ApiError> = None;
+    let mut wake: Option<ChosenWake> = None;
     loop {
         if slot.stop.is_cancelled() {
             drain_and_stop(&control, &slot.run_id, &thread).await;
@@ -239,52 +293,14 @@ async fn drive_inner(
             return Ok(());
         }
         super::turn_interrupt::acknowledge(&control, &thread, &slot.run_id).await?;
-        if let Some(held) = wake.as_ref() {
-            if !wake_still_open(&control, held).await? {
-                wake = None;
-                wake_failure = None;
-            } else if let Some(error) = wake_failure.take() {
-                if error.is_storage_failure() {
-                    return Err(error);
-                }
-                if !control
-                    .shell
-                    .start_gate()
-                    .load(std::sync::atomic::Ordering::SeqCst)
-                {
-                    recover(&control, held, error, None).await?;
-                    wake = None;
-                    continue;
-                }
-            }
-        }
         let profile = preparation_profile(&control, &thread).await?;
-        let preparation_clients = if let Some(held) = wake.as_ref() {
-            if profile.as_deref() != Some(held.profile.as_str()) {
-                wake_failure = Some(ApiError::new(
-                    ErrorCode::OperationConflict,
-                    "Agent wake connection changed",
-                ));
-                continue;
-            }
-            let opener = held
-                .clients
-                .agent(&held.profile)
-                .expect("a wake has an agent definition");
-            if let Err(error) = control.require_agent_generation(&held.profile, opener) {
-                wake_failure = Some(error);
-                continue;
-            }
-            held.clients.clone()
+        let current = control.store.clients.snapshot();
+        let preparation_clients = if profile.as_deref().is_some_and(|profile| {
+            clients.agent(profile).is_some() && current.agent(profile).is_some()
+        }) {
+            current
         } else {
-            let current = control.store.clients.snapshot();
-            if profile.as_deref().is_some_and(|profile| {
-                clients.agent(profile).is_some() && current.agent(profile).is_some()
-            }) {
-                current
-            } else {
-                clients.clone()
-            }
+            clients.clone()
         };
         let prepared = next_with_clients(
             &control,
@@ -297,11 +313,15 @@ async fn drive_inner(
         .await;
         let snapshot = match prepared {
             Err(error) if wake.is_some() => {
-                wake_failure = Some(error);
+                refuse_wake(&control, &mut wake, error, &slot, boundary_guard).await?;
                 continue;
             }
             Err(error) => return Err(error),
             Ok(Next::Recheck) => continue,
+            Ok(Next::Gone) => {
+                wake = None;
+                continue;
+            }
             Ok(Next::ReplaceAgentSession(_, _) | Next::UnconfirmedAgentCleanup) => {
                 unreachable!("replacement handled by next")
             }
@@ -320,10 +340,8 @@ async fn drive_inner(
             }
             Ok(Next::Ready(snapshot)) => snapshot,
         };
-        if wake.is_none() && snapshot.agent_wake.is_some() {
-            let mut chosen = (*snapshot).clone();
-            chosen.input = None;
-            wake = Some(chosen);
+        if wake.is_none() {
+            wake = ChosenWake::from_snapshot(&snapshot);
         }
         let turn_binding = slot.bind_turn(&control, &snapshot.turn).await?;
         if turn_binding.cancel.is_cancelled() {
@@ -336,7 +354,8 @@ async fn drive_inner(
         retry_budget.observe(&snapshot.turn, snapshot.generation);
         if let Err(error) = control.gc.require_capacity().await {
             if wake.is_some() {
-                wake_failure = Some(error);
+                drop(snapshot);
+                refuse_wake(&control, &mut wake, error, &slot, boundary_guard).await?;
                 continue;
             }
             return fail_turn(&control, &snapshot, error).await;
@@ -362,7 +381,8 @@ async fn drive_inner(
                     Ok(true) => continue, // Reload the saved observation with this same wake.
                     Ok(false) => snapshot,
                     Err(error) => {
-                        wake_failure = Some(error);
+                        drop(snapshot);
+                        refuse_wake(&control, &mut wake, error, &slot, boundary_guard).await?;
                         continue;
                     }
                 }
@@ -387,23 +407,28 @@ async fn drive_inner(
             )
             .await
             {
-                Ok(true) => wake = None,
-                Ok(false) => {}
-                Err(failure) if failure.admitted => return Err(failure.error),
-                Err(failure) if wake.is_some() => {
-                    if !turn_binding.cancel.is_cancelled() {
-                        wake_failure = Some(failure.error);
-                    }
-                }
-                Err(failure) => {
-                    use delegated::PromptedFailure::*;
-                    match failure.prompted {
-                        Return => return Err(failure.error),
-                        RecoverAndReturn => {
-                            return fail_turn(&control, &snapshot, failure.error).await;
-                        }
-                        RecoverAndContinue => {
-                            recover(&control, &snapshot, failure.error, None).await?
+                delegated::DriveOutcome::Granted => wake = None,
+                delegated::DriveOutcome::Again => {}
+                delegated::DriveOutcome::Failed(error) => return Err(error),
+                delegated::DriveOutcome::Refused(refusal) => {
+                    if wake.is_some() {
+                        drop(snapshot);
+                        refuse_wake(
+                            &control,
+                            &mut wake,
+                            refusal.into_error(),
+                            &slot,
+                            boundary_guard,
+                        )
+                        .await?;
+                    } else {
+                        use delegated::Refusal::*;
+                        match refusal {
+                            Grant(error) => return fail_turn(&control, &snapshot, error).await,
+                            HandlerExited(error) => {
+                                recover(&control, &snapshot, error, None).await?
+                            }
+                            LaneClosed(error) | Admission(error) => return Err(error),
                         }
                     }
                 }
@@ -1055,13 +1080,41 @@ async fn preparation_profile(control: &Control, thread: &str) -> Result<Option<S
         .map_err(storage_error)
 }
 
-async fn wake_still_open(control: &Control, wake: &Snapshot) -> Result<bool, ApiError> {
-    let turn = wake.turn.clone();
-    let generation = wake.generation;
-    control.store.database.call(move |db| Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM turn WHERE id=?1 AND generation=?2 AND state IN ('preparing','running','waiting') AND interrupt_requested_at IS NULL)",
-        params![turn, generation], |row| row.get(0),
-    )?)).await.map_err(storage_error)
+async fn refuse_wake(
+    control: &Arc<Control>,
+    wake: &mut Option<ChosenWake>,
+    error: ApiError,
+    slot: &DriverSlot,
+    guard: tokio::sync::MutexGuard<'_, ()>,
+) -> Result<(), ApiError> {
+    if error.is_storage_failure() {
+        return Err(error);
+    }
+    let chosen = wake.as_ref().expect("only a chosen wake can be refused");
+    if slot.stop.is_cancelled()
+        || slot.turn.lock().await.as_ref().is_some_and(|binding| {
+            binding.turn == chosen.target.turn && binding.cancel.is_cancelled()
+        })
+    {
+        return Ok(());
+    }
+    if control.shell.starts_closed() {
+        drop(guard);
+        slot.stop.cancelled().await;
+        return Ok(());
+    }
+    recover_target(
+        control,
+        chosen.target.clone(),
+        error,
+        None,
+        None,
+        Vec::new(),
+        None,
+    )
+    .await?;
+    *wake = None;
+    Ok(())
 }
 
 async fn next_with_clients(
@@ -1070,7 +1123,7 @@ async fn next_with_clients(
     run_id: &str,
     clients: Arc<model::http::ClientSnapshot>,
     observed_profile: Option<String>,
-    held_wake: Option<&Snapshot>,
+    held_wake: Option<&ChosenWake>,
 ) -> Result<Next, ApiError> {
     let thread_id = thread.to_owned();
     let run_target = run_id.to_owned();
@@ -1090,35 +1143,32 @@ async fn next_with_clients(
         .is_some_and(|profile| clients.agent(profile).is_some());
     config.connections = clients.connections.clone();
     let wake_chosen = held_wake.is_some();
-    let decision = if let Some(held) = held_wake {
-        super::agent_handlers::AgentInputDecision {
-            open_turn: Some(held.turn.clone()),
-            view: None,
-            cleanup_confirmed: true,
-            background: false,
-            ended_work: Vec::new(),
-        }
+    enum Choice {
+        Fresh(super::agent_handlers::AgentInputDecision),
+        Held(ChosenWake),
+    }
+    let choice = if let Some(held) = held_wake {
+        Choice::Held(held.clone())
     } else {
-        control
-            .prepare_agent_input(
-                &thread_id,
-                &run_target,
-                agent_profile.then_some(clients.as_ref()),
-            )
-            .await?
+        Choice::Fresh(
+            control
+                .prepare_agent_input(
+                    &thread_id,
+                    &run_target,
+                    agent_profile.then_some(clients.as_ref()),
+                )
+                .await?,
+        )
     };
-    let super::agent_handlers::AgentInputDecision {
-        open_turn,
-        view: agent_view,
-        cleanup_confirmed,
-        background: agent_background,
-        ended_work,
-    } = decision;
-    let held_wake = held_wake.cloned();
+    let ended_work = match &choice {
+        Choice::Fresh(decision) => &decision.ended_work[..],
+        Choice::Held(_) => &[],
+    };
     let ended_settings = ended_work
         .iter()
         .map(|work| work.setting())
         .collect::<Vec<_>>();
+    let live_clients = control.store.clients.snapshot();
     #[cfg(test)]
     let fail_replacement_input = if ended_settings.is_empty() {
         false
@@ -1126,21 +1176,44 @@ async fn next_with_clients(
         let mut fault = control.agent_handlers.replacement_input_fault.lock().await;
         fault.as_deref() == Some(&thread_id) && fault.take().is_some()
     };
+    #[cfg(test)]
+    let fail_held_preparation = wake_chosen
+        && control
+            .pause_agent_preparation(
+                &thread_id,
+                super::agent_handlers::FinishCutAt::HeldPreparationStorage,
+            )
+            .await;
     let result = control.store.database.call(move|db|{
         let tx=db.transaction()?;
+        #[cfg(test)]
+        if fail_held_preparation {
+            return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None).into());
+        }
+        let status:Option<(String,Option<String>)>=tx.query_row("SELECT state,stop_reason FROM run WHERE thread_id=?1 AND id=?2",params![thread,run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        match status.as_ref().map(|(state, reason)| (state.as_str(), reason.as_deref())) {
+            Some(("stopping", _)) if matches!(choice, Choice::Held(_)) => return Ok((Next::Drain, choice)),
+            Some(("stopping", Some(super::state::MODEL_REQUEST_CEILING_REACHED))) => return Ok((Next::Drain, choice)),
+            Some(("live", _)) => {},
+            _ => return Ok((Next::Done, choice)),
+        }
         let mut turn = super::agent_handlers::open_agent_decision_turn(&tx, &run_id)?;
         let profile: Option<String> = tx.query_row("SELECT profile_id FROM thread WHERE id=?1", [&thread], |r| r.get(0)).optional()?;
-        if turn != open_turn || profile != observed_profile { return Ok(Next::Recheck); }
+        match &choice {
+            Choice::Fresh(fresh) if turn != fresh.open_turn || profile != observed_profile => return Ok((Next::Recheck, choice)),
+            Choice::Held(held) => {
+                let generation: Option<i64> = tx.query_row("SELECT generation FROM turn WHERE id=?1", [&held.target.turn], |r| r.get(0)).optional()?;
+                if turn.as_deref() != Some(&held.target.turn) || generation != Some(held.target.generation) { return Ok((Next::Gone, choice)); }
+                if profile.as_deref() != Some(&held.target.profile) || !live_clients.agent(&held.target.profile).is_some_and(|agent| agent.same_generation(&held.definition)) {
+                    return Err(ApiError::new(ErrorCode::OperationConflict, "Agent wake connection is no longer current").into());
+                }
+            }
+            Choice::Fresh(_) => {}
+        }
         let mut keys = Vec::new();
         let mut committed = Vec::new();
         let mut execution = super::thread_execution::Effects::default();
         let mut named = super::named_requests::Batch::default();
-        let status:Option<(String,Option<String>)>=tx.query_row("SELECT state,stop_reason FROM run WHERE thread_id=?1 AND id=?2",params![thread,run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        match status.as_ref().map(|(state, reason)| (state.as_str(), reason.as_deref())) {
-            Some(("stopping", Some(super::state::MODEL_REQUEST_CEILING_REACHED))) => return Ok(Next::Drain),
-            Some(("live", _)) => {},
-            _ => return Ok(Next::Done),
-        }
         let run=run_id;
         let interrupted:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state IN ('preparing','running','waiting','recovery_wait') AND interrupt_requested_at IS NOT NULL)",[&run],|r|r.get(0))?;
         if interrupted {
@@ -1148,11 +1221,11 @@ async fn next_with_clients(
             // Acknowledgement cannot pass it: wait for progress/stop rather
             // than filling the shared DB lane with an unbounded recheck loop.
             let blocked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn u JOIN tool_group g ON g.turn_id=u.id WHERE u.run_id=?1 AND u.state IN ('preparing','running','waiting','recovery_wait') AND u.interrupt_requested_at IS NOT NULL AND g.state<>'completed')",[&run],|r|r.get(0))?;
-            return Ok(if blocked {Next::Idle} else {Next::Recheck});
+            return Ok((if blocked {Next::Idle} else {Next::Recheck}, choice));
         }
         let had_turn = turn.is_some();
         let recovering:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM turn WHERE run_id=?1 AND state='recovery_wait')",[&run],|r|r.get(0))?;
-        if recovering{return Ok(Next::Done);}
+        if recovering{return Ok((Next::Done, choice));}
         super::reply::deleted_senders_before_admission_tx(&tx, &thread, &now(), &mut keys, &mut committed, &mut named)?;
         let before_selection = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
         let mut outputs = super::outputs::Batch::default();
@@ -1161,7 +1234,7 @@ async fn next_with_clients(
         // A foreign shell group can still be running. Do not let a later human
         // receipt overtake its accepted addition. Roll back partial adoption;
         // the originating group's completion nudges this driver again.
-        if attachment_blocked { return Ok(Next::Idle); }
+        if attachment_blocked { return Ok((Next::Idle, choice)); }
         let mut events:Vec<(String,String)>=tx.prepare("SELECT e.id,json_object('event_id',e.id,'kind',e.kind,'payload',json(e.payload_ref_json)) FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND e.kind<>'context_changed' ORDER BY e.created_at,e.id")?.query_map([&run],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
         // Messages held while an agent Turn was open start the next Turn, ahead of
         // background idling and Revisit; deliveries then join that Turn (#725).
@@ -1172,9 +1245,9 @@ async fn next_with_clients(
         if turn.is_none()&&(!events.is_empty()||attachment_count>0){turn=Some(super::state::create_turn_tx(&tx,&thread,&run,&now(),&now(),None)?);}
         if turn.is_none() {
             let owned:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM shell_execution WHERE owner_run_id=?1 AND state IN ('starting','running','stopping'))",[&run],|r|r.get(0))?;
-            if owned || agent_background {return Ok(Next::Idle);}
+            if owned || matches!(&choice, Choice::Fresh(fresh) if fresh.background) {return Ok((Next::Idle, choice));}
             // During shutdown, waiting Revisit messages are handed off at the next start.
-            if shutting_down.load(std::sync::atomic::Ordering::SeqCst) && super::revisit::has_pending(&tx,&thread)? { return Ok(Next::Done); }
+            if shutting_down.load(std::sync::atomic::Ordering::SeqCst) && super::revisit::has_pending(&tx,&thread)? { return Ok((Next::Done, choice)); }
             turn=super::revisit::release_tx(&tx,&thread,&run,&now(),super::revisit::RUN_COMPLETION)?;
             if turn.is_some() { keys.push(Key::CallerInput(thread.clone())); }
             if turn.is_none() && !shutting_down.load(std::sync::atomic::Ordering::SeqCst)
@@ -1188,7 +1261,7 @@ async fn next_with_clients(
                 // `app_shutdown`. The shutdown itself ends the handler or shell that kept this Run
                 // live, and that exit must not complete it, nor drain it before the capture (#759):
                 // wait for the token (or a nudge, which asks again and gets this answer).
-                if shutting_down.load(std::sync::atomic::Ordering::SeqCst) { return Ok(Next::Idle); }
+                if shutting_down.load(std::sync::atomic::Ordering::SeqCst) { return Ok((Next::Idle, choice)); }
                 let revision = history::selection_revision(&tx, &thread, history::ThreadScope::Live)?;
                 super::message_delivery::append_admitted_tx(&tx,&thread,revision as u64,&[],&now())?;
                 super::state::complete_idle_run(&tx, &run)?;
@@ -1197,30 +1270,26 @@ async fn next_with_clients(
                 clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), std::iter::once(thread.as_str()).chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
-                return Ok(Next::Done);
+                return Ok((Next::Done, choice));
             }
         }
         let turn=turn.expect("an active or Revisit Turn was established");
-        if agent_profile && !cleanup_confirmed { return Ok(Next::UnconfirmedAgentCleanup); }
-        let wake_settings = if let Some(held) = held_wake {
-            let generation: i64 = tx.query_row("SELECT generation FROM turn WHERE id=?1", [&turn], |r| r.get(0))?;
-            if generation != held.generation { return Ok(Next::Recheck); }
-            Some((held.agent_wake.expect("a held wake has its opener"), super::agent_handlers::AgentTurnSettings {
-                cwd: held.cwd, model: held.model, effort: held.effort,
-            }))
-        } else if let Some(view) = agent_view {
+        if agent_profile && matches!(&choice, Choice::Fresh(fresh) if !fresh.cleanup_confirmed) { return Ok((Next::UnconfirmedAgentCleanup, choice)); }
+        let wake_settings = if let Choice::Held(held) = &choice {
+            Some((held.token.clone(), held.settings.clone()))
+        } else if let Choice::Fresh(fresh) = &choice && let Some(view) = &fresh.view {
             use super::notification::Setting;
             let (profile, cwd, saved_session): (String, String, Option<String>) = tx.query_row(
                 "SELECT profile_id,cwd,backend_session FROM thread WHERE id=?1", [&thread], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
             if view.slot.connection() != profile {
-                return Ok(Next::ReplaceAgentSession(view, Some(Setting::Connection)));
+                return Ok((Next::ReplaceAgentSession(view.clone(), Some(Setting::Connection)), choice));
             }
             if had_turn && view.wake_turn.as_deref() == Some(&turn) {
-                Some((view.token, view.settings))
+                Some((view.token.clone(), view.settings.clone()))
             } else {
                 if view.settings.cwd != std::path::Path::new(&cwd) {
-                    return Ok(Next::ReplaceAgentSession(view, Some(Setting::Cwd)));
+                    return Ok((Next::ReplaceAgentSession(view.clone(), Some(Setting::Cwd)), choice));
                 }
                 let saved_session = saved_session.as_deref().and_then(|raw| {
                     clients.agent(&profile).and_then(|agent| {
@@ -1228,7 +1297,7 @@ async fn next_with_clients(
                     })
                 });
                 if view.session_id != saved_session {
-                    return Ok(Next::ReplaceAgentSession(view, None));
+                    return Ok((Next::ReplaceAgentSession(view.clone(), None), choice));
                 }
                 None
             }
@@ -1273,21 +1342,24 @@ async fn next_with_clients(
         let history_mutation = super::change_clock::HistoryMutation::between(before_selection, snapshot.selection);
         snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
         clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
-        wait_wakes.publish(keys);Ok(Next::Ready(Box::new(snapshot)))
+        wait_wakes.publish(keys);Ok((Next::Ready(Box::new(snapshot)), choice))
     }).await.map_err(storage_error);
     let result = match result {
-        Ok(Next::ReplaceAgentSession(view, setting)) => control
+        Ok((Next::ReplaceAgentSession(view, setting), _)) => control
             .replace_agent_session(view, setting)
             .await
             .map(|()| Next::Recheck),
-        Ok(Next::UnconfirmedAgentCleanup) => Err(super::agent_handlers::unconfirmed_cleanup()),
-        other => other,
+        Ok((Next::UnconfirmedAgentCleanup, _)) => Err(super::agent_handlers::unconfirmed_cleanup()),
+        Ok((next, choice)) => {
+            if let (Next::Ready(_), Choice::Fresh(decision)) = (&next, choice) {
+                control
+                    .acknowledge_ended_agent_work(decision.ended_work)
+                    .await;
+            }
+            Ok(next)
+        }
+        Err(error) => Err(error),
     };
-    // The fact and its input node commit together. A failed preparation
-    // keeps the owner-local fact for the next try.
-    if matches!(result, Ok(Next::Ready(_))) {
-        control.acknowledge_ended_agent_work(ended_work).await;
-    }
     if matches!(result, Ok(Next::Done | Next::Ready(_))) {
         let wakes = std::mem::take(&mut *committed_wakes.lock().unwrap());
         for thread in wakes {
@@ -1451,6 +1523,27 @@ async fn recover_with_observation(
     partial_attempts: Vec<String>,
     agent_report: Option<AgentFailureReport>,
 ) -> Result<bool, ApiError> {
+    recover_target(
+        control,
+        snapshot.into(),
+        error,
+        attempt,
+        observation,
+        partial_attempts,
+        agent_report,
+    )
+    .await
+}
+
+async fn recover_target(
+    control: &Arc<Control>,
+    snapshot: RecoveryTarget,
+    error: ApiError,
+    attempt: Option<String>,
+    observation: Option<trim_observation::DriverTrimObservation>,
+    partial_attempts: Vec<String>,
+    agent_report: Option<AgentFailureReport>,
+) -> Result<bool, ApiError> {
     let error = crate::config_setup::enrich(
         &control.store.config,
         Some(&snapshot.profile),
@@ -1473,7 +1566,6 @@ async fn recover_with_observation(
     let thread_id = snapshot.thread.clone();
     // A Turn opened for an agent's own cycle has no person's input to keep for
     // a retry: it settles failed instead of entering recovery (#713).
-    let snapshot = snapshot.clone();
     let wait_wakes = control.waits.keyed.clone();
     let reply_clock = control.change_clock.clone();
     let auto_retry_usage_limit = control.store.config.recovery.auto_retry_usage_limit;
@@ -1482,7 +1574,7 @@ async fn recover_with_observation(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
-            let wake = snapshot.agent_wake.is_some() && !tx.query_row(
+            let wake = snapshot.wake && !tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM receipt WHERE turn_id=?1 AND state='accepted')",
                 [&snapshot.turn], |r| r.get::<_, bool>(0),
             )?;
@@ -1514,7 +1606,7 @@ async fn recover_with_observation(
             save_partial_attempts(&tx, &snapshot, &partial_attempts)?;
             let mut settled_delegated = None;
             if let Some(attempt) = &attempt {
-                if snapshot.clients.agent(&snapshot.profile).is_some() {
+                if snapshot.agent {
                     let body = json!({"kind":"agent_interrupted","error":error});
                     model::request_path::settle_incomplete_delegated_attempt(&tx, attempt, (&snapshot.turn, snapshot.generation), body, agent_report.as_ref().and_then(|report| report.usage), &now())?;
                     model::request_path::save_reported_selection(&tx, attempt, agent_report.as_ref().and_then(|report| report.reported_selection.as_ref()))?;
