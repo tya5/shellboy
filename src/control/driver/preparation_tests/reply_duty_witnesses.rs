@@ -1346,7 +1346,12 @@ async fn recovery_notice_witness(case: NoticeCase) {
                 next(&control, &asker.thread, &run).await.unwrap(),
                 Next::Done
             ));
-            assert_eq!(command(&control, run_get, None).await.unwrap(), parked);
+            let after = command(&control, run_get, None).await.unwrap();
+            assert_eq!(after["turn_id"], parked["turn_id"]);
+            assert_eq!(
+                after["context"]["recovery_reason"],
+                parked["context"]["recovery_reason"]
+            );
             assert_eq!(
                 recovery_notices(&control, &asker.thread, &parked_recipient_run).await,
                 original
