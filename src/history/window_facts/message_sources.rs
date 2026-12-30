@@ -29,7 +29,7 @@ candidates(bucket,state,receipt_id,depth) AS (
 SELECT c.bucket,c.state,c.receipt_id,
     CASE WHEN r.message_node_id IN (SELECT value FROM json_each(?2))
         THEN r.message_node_id END
-FROM candidates c JOIN receipt r ON r.rowid=c.receipt_id";
+FROM candidates c CROSS JOIN receipt r ON r.rowid=c.receipt_id";
 pub(crate) const COMMON_SOURCES: &str =
     "WITH requested AS (SELECT DISTINCT value AS id FROM json_each(?1))
     SELECT q.id,n.created_at,COALESCE(n.kind IN ('user','user_message','message'),0),
