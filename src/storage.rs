@@ -489,6 +489,10 @@ impl Drop for ActiveJobGuard {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 type StepLog = Arc<Mutex<Vec<(&'static str, u64, bool)>>>;
+/// Test-only record of (kind, rows read) per worker job, while a test asks for it.
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[cfg(test)]
+type RowLog = Arc<Mutex<Option<Vec<(&'static str, u64)>>>>;
 /// A kind is reported after this many consecutive deferrals. Every deferral
 /// already consumed the full step budget, and the retry starts from the same
 /// committed state, so a second one shows the unit does not fit one slot.
@@ -555,6 +559,8 @@ struct Shared {
     checkpoint_attempts: Arc<AtomicUsize>,
     #[cfg(test)]
     background_steps: StepLog,
+    #[cfg(test)]
+    job_rows: RowLog,
     #[cfg(test)]
     thread_size_queued: Mutex<Option<oneshot::Sender<()>>>,
     #[cfg(test)]
@@ -970,6 +976,8 @@ impl DbWorker {
         let signals: Arc<crate::maintenance::Signals> = Arc::default();
         #[cfg(test)]
         let background_steps = Arc::new(Mutex::new(Vec::new()));
+        #[cfg(test)]
+        let job_rows = RowLog::default();
         let diagnostic_clock = DiagnosticClock::default();
         let (cleanup_failure, _) = watch::channel(None);
         #[cfg(test)]
@@ -993,6 +1001,8 @@ impl DbWorker {
             gc_coordinator: crate::compaction::WriterGcCoordinator::default(),
             #[cfg(test)]
             background_steps: background_steps.clone(),
+            #[cfg(test)]
+            job_rows: job_rows.clone(),
         };
         let join = thread::Builder::new()
             .name("shellboy-db".into())
@@ -1038,6 +1048,8 @@ impl DbWorker {
                 checkpoint_attempts,
                 #[cfg(test)]
                 background_steps,
+                #[cfg(test)]
+                job_rows,
                 #[cfg(test)]
                 thread_size_queued: Mutex::default(),
                 #[cfg(test)]
@@ -1420,6 +1432,18 @@ impl DbWorker {
     #[cfg(test)]
     pub(crate) fn take_background_steps(&self) -> Vec<(&'static str, u64, bool)> {
         std::mem::take(&mut *self.shared.background_steps.lock().unwrap())
+    }
+
+    /// From here on, keep the rows each worker job reads, with the job's kind.
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
+    pub(crate) fn record_job_rows(&self) {
+        *self.shared.job_rows.lock().unwrap() = Some(Vec::new());
+    }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
+    pub(crate) fn take_job_rows(&self) -> Vec<(&'static str, u64)> {
+        self.shared.job_rows.lock().unwrap().take().unwrap()
     }
 
     async fn admit(&self, lane: Lane, mut command: Command) -> Result<(), StorageError> {
@@ -2194,6 +2218,8 @@ struct WorkerState {
     gc_coordinator: crate::compaction::WriterGcCoordinator,
     #[cfg(test)]
     background_steps: StepLog,
+    #[cfg(test)]
+    job_rows: RowLog,
 }
 
 /// Two bounded lanes taken in strict alternation when both hold work, so a
@@ -2468,6 +2494,11 @@ fn run_worker(
                     .then(|| observation.counters())
                     .filter(|c| c.counter_scope.is_some() || c.rows.is_some());
                 drop(observation);
+                #[cfg(test)]
+                if let Some(log) = state.job_rows.lock().unwrap().as_mut() {
+                    let rows = counters.as_ref().and_then(|counters| counters.rows);
+                    log.push((kind, rows.expect("the worker counts rows")));
+                }
                 let run = state
                     .diagnostic_clock
                     .now()

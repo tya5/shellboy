@@ -3716,6 +3716,61 @@ mod tests {
         .unwrap();
     }
 
+    /// #810: the History around an agent Turn is above the model resend limit, and the
+    /// Turn runs; its attempt shows what the agent was granted.
+    #[tokio::test]
+    async fn an_agent_turn_runs_on_a_path_above_the_resend_limit() {
+        crate::test_watchdog::watchdog("agent Turn on a long path", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let seeded = thread.clone();
+            owner
+                .db
+                .call(move |db| {
+                    let text = "x".repeat(crate::model::MAX_RESPONSE_BYTES / 8);
+                    let tx = db.transaction()?;
+                    for node in 0..9 {
+                        crate::history::append_node(&tx, &seeded, &format!("earlier-{node}"), None, "assistant_response", &json!({"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}],"reasoning_epoch":0}), "now")?;
+                    }
+                    tx.commit()?;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            let sent = grant_settle_send(&data, &thread, "after a long history").await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            assert_eq!(grant_settle_run_end(&data, &run).await["status"], "satisfied");
+            let attempt: String = owner
+                .db
+                .call(|db| Ok(db.query_row("SELECT id FROM model_attempt", [], |row| row.get(0))?))
+                .await
+                .unwrap();
+            let shown = crate::request_inspect::execute(
+                crate::request_inspect::RequestOptions {
+                    thread_id: thread,
+                    attempt_id: Some(attempt),
+                    compare_attempt_id: None,
+                    body: true,
+                },
+                Some(root.path().join("config.toml")),
+                Some(data),
+                root.path(),
+            )
+            .await;
+            assert_eq!(shown["ok"], true, "{shown}");
+            let input = shown["result"]["body"]["input"].as_array().unwrap();
+            assert!(input.iter().any(|item| item["content"][0]["text"] == "after a long history"));
+            assert!(!input.iter().any(|item| item["role"] == "assistant"));
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn the_services_99_sequence_completes() {
         crate::test_watchdog::watchdog("services#99 sequence", async {

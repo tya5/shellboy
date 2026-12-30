@@ -890,6 +890,21 @@ fn settle_granted<'a>(
     Box::pin(async move { settle.await.map(|_| ()).map_err(Into::into) })
 }
 
+/// This Turn's settled steps in path order, from the Turn's nodes and never
+/// from a walk of the path (#810).
+const SETTLED_STEPS: &str = "SELECT n.id FROM node n INDEXED BY node_turn CROSS JOIN thread_path p ON p.thread_id=?1 AND p.node_id=n.id WHERE n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal";
+
+/// The grant's `attachments`, with each manifest bound to its entry.
+pub(super) fn grant_attachments(
+    prepared: &mut crate::attachments::PreparedAttachments,
+) -> Vec<Value> {
+    prepared.placements_with_manifest_mut().enumerate().map(|(index, (part, manifest))| {
+        manifest.api_item_index = Some(index);
+        manifest.api_content_index = Some(0);
+        json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})
+    }).collect()
+}
+
 pub(super) async fn drive(
     control: &Arc<Control>,
     snapshot: &Snapshot,
@@ -947,7 +962,7 @@ pub(super) async fn drive(
                 "SELECT EXISTS(SELECT 1 FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND (n.turn_id<>?2 OR n.kind='summary'))",
                 params![thread, turn], |row| row.get(0),
             )?;
-            let mut steps = db.prepare("SELECT n.id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal")?;
+            let mut steps = db.prepare(SETTLED_STEPS)?;
             let mut rows = steps.query(params![thread, turn])?;
             let mut settled = Vec::new();
             while let Some(row) = rows.next()? {
@@ -964,10 +979,10 @@ pub(super) async fn drive(
     let (session, history, mut input, settled) =
         match loaded.and_then(|(session, history, settled)| {
             let input = snapshot
-                .input
+                .agent_input
                 .as_ref()
-                .and_then(|replay| replay.node_items(&snapshot.selected_input.nodes))
-                .ok_or_else(|| invalid("Agent Turn input is not in the prepared replay"))?;
+                .map(|input| input.granted.items.clone())
+                .ok_or_else(|| invalid("Agent Turn was prepared without its input"))?;
             Ok((session, history, input, settled))
         }) {
             Ok(loaded) => loaded,
@@ -985,11 +1000,7 @@ pub(super) async fn drive(
     if !status_parts.is_empty() {
         input.push(json!({"role":"developer","content":status_parts}));
     }
-    let attachments = prepared.placements_with_manifest_mut().enumerate().map(|(index, (part, manifest))| {
-        manifest.api_item_index = Some(index);
-        manifest.api_content_index = Some(0);
-        json!({"source_node_id":part.source_node_id,"source_element_index":part.source_element_index,"content":part.content})
-    }).collect::<Vec<_>>();
+    let attachments = grant_attachments(&mut prepared);
     let prepared = Arc::new(prepared);
     let admitted_grant = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lane = TurnLane {
@@ -1126,9 +1137,9 @@ pub(super) async fn drive(
                             }
                         }
                         let boundary = snapshot
-                            .input
+                            .agent_input
                             .as_ref()
-                            .and_then(|lease| lease.selected_tail());
+                            .and_then(|input| input.selected_tail.as_deref());
                         steps = Some(Steps {
                             control, snapshot, attempt: &attempt,
                             output: Output::default(), text_position: TextPosition::Reserved,
@@ -1375,6 +1386,50 @@ mod tests {
                 .code,
             ErrorCode::InputLimit
         );
+    }
+
+    /// The settled steps of one Turn, and the SQLite steps to find them, behind
+    /// `history` path nodes of an earlier Turn (#810).
+    fn settled_steps(history: usize) -> (Vec<String>, u64) {
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at)VALUES('t','/','/a','p','m','0');
+             INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','0');
+             INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('old','t','r','completed','0'),('now','t','r','completed','1');",
+        )
+        .unwrap();
+        let tx = db.transaction().unwrap();
+        let append = |id: &str, turn: &str| {
+            let step = json!({"output":[],"delegated_step":true});
+            crate::history::append_node(&tx, "t", id, Some(turn), "assistant_response", &step, "0")
+                .unwrap();
+        };
+        for node in 0..history {
+            append(&format!("old-{node}"), "old");
+        }
+        // Path order, not ID order.
+        append("z-first", "now");
+        append("a-second", "now");
+        tx.commit().unwrap();
+        let mut trace =
+            crate::storage::statement_observation::StatementObservation::install_exhaustive_for_tests(&mut db);
+        let steps = trace
+            .connection()
+            .prepare(SETTLED_STEPS)
+            .unwrap()
+            .query_map(["t", "now"], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<String>, _>>()
+            .unwrap();
+        (steps, trace.counters().vm_steps)
+    }
+
+    #[test]
+    fn finding_settled_steps_does_not_walk_earlier_turns() {
+        let (steps, short) = settled_steps(10);
+        assert_eq!(steps, ["z-first", "a-second"]);
+        assert_eq!(settled_steps(100), (steps, short));
     }
 
     /// Only an ahead reset is saved as a fact the owner can arm; which reset is
