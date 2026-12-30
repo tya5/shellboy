@@ -667,10 +667,14 @@ completion. Recovery wait and shutdown preserve pending duties; a stopped or
 failed recipient Run settles its unanswered applied duties as `ignored` and
 notifies the sender.
 
-reply_reminder wakes its existing Run. reply_outcome notifies a live model
-sender's Run, or is saved as a context_changed notice for its next actual Turn
-when no Run is live; it never starts an idle sender. External senders observe
-terminal receipt facts with message get / wait reply_received, not an inbox.
+A `reply_reminder` wakes its existing Run. A `reply_outcome` offered to a live
+Run stays pending through an unprompted agent wake. It opens a prompted Turn
+after the wake finishes or is refused with the Run still live. Only preparation
+for a prompted Turn claims the reopened duty. An outcome arriving after the Run
+ends starts a prompted Turn by normal activation. An outcome not admitted before
+Stop or owner restart does not start a Turn on its own; the next prompted Turn
+can take it. External senders observe terminal receipt facts with `message get`
+and `wait reply_received`, not an inbox.
 
 Thread deletion transitions at most 16 pending recipient duties synchronously
 across the entire cascade. Remaining legacy duties are durable in the existing
