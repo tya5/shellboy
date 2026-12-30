@@ -864,9 +864,13 @@ impl RecoveryNotices {
             let payload = json!({"kind":"reply_recovery_wait","observed_at":at,"change":{
                 "message_ids":messages,"thread_id":thread,"run_id":run,"turn_id":turn,"generation":generation
             }});
+            let semantic = super::notification::Fact::ReplyRecoveryWait {
+                thread_id: thread.to_owned(),
+            }
+            .encoded();
             self.wake.extend(activate_notice_tx(tx, &asker, &id, at, false,
                 (&mut self.changed, &mut self.execution), || {
-                    tx.execute("INSERT INTO event(id,target_thread_id,kind,payload_ref_json,created_at,source_json) VALUES(?1,?2,'context_changed',?3,?4,'{}')", params![id,asker,payload.to_string(),at])?;
+                    tx.execute("INSERT INTO event(id,target_thread_id,kind,payload_ref_json,created_at,source_json,semantic_json) VALUES(?1,?2,'context_changed',?3,?4,'{}',?5)", params![id,asker,payload.to_string(),at,semantic])?;
                     Ok(())
                 })?);
         }

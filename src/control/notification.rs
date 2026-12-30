@@ -26,6 +26,9 @@ pub(super) enum Fact {
         input_operation_id: Option<String>,
     },
     RecoveryResumed,
+    ReplyRecoveryWait {
+        thread_id: String,
+    },
     ThreadSettingsChanged {
         changed_fields: Vec<Setting>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -59,6 +62,11 @@ impl Fact {
 
     pub(super) fn encoded(&self) -> Option<String> {
         match self {
+            Self::ReplyRecoveryWait { thread_id }
+                if thread_id.trim().is_empty() || thread_id.len() > MAX_OPAQUE_TOKEN_BYTES =>
+            {
+                return None;
+            }
             Self::ShellEnded { execution_id, .. }
                 if execution_id.trim().is_empty() || execution_id.len() > 256 =>
             {

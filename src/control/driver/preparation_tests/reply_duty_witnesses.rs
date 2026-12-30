@@ -1061,7 +1061,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         .unwrap();
         assert!(asker_state["run_id"].is_null());
         assert!(
-            recovery_notices(&control, &asker.thread, &parked.run)
+            recovery_notices(&control, &asker.thread, &parked)
                 .await
                 .is_empty()
         );
@@ -1119,7 +1119,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         .await
         .unwrap();
         assert_eq!(turn["state"], "failed");
-        let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+        let notices = recovery_notices(&control, &asker.thread, &parked).await;
         assert_eq!(notices.len(), 1);
         assert_eq!(
             notices[0].1["change"]["message_ids"],
@@ -1138,7 +1138,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         )
         .await;
         assert_eq!(
-            recovery_notices(&control, &asker.thread, &parked.run).await,
+            recovery_notices(&control, &asker.thread, &parked).await,
             notices
         );
         close(control, owner).await;
@@ -1176,7 +1176,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         let normal = ready(&control, &send(&control, &asker.thread).await).await;
         assert_ne!(normal.run, run);
         assert_eq!(
-            recovery_notices(&control, &asker.thread, &parked.run)
+            recovery_notices(&control, &asker.thread, &parked)
                 .await
                 .len(),
             1
@@ -1192,7 +1192,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
     }
     if case == NoticeCase::Preparation {
         assert!(
-            recovery_notices(&control, &asker.thread, &parked.run)
+            recovery_notices(&control, &asker.thread, &parked)
                 .await
                 .is_empty()
         );
@@ -1220,7 +1220,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
     let Next::Ready(snapshot) = next(&control, &asker.thread, &run).await.unwrap() else {
         panic!("notice did not join a Turn");
     };
-    let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+    let notices = recovery_notices(&control, &asker.thread, &parked).await;
     assert_eq!(notices.len(), 1);
     let ids = notices[0].1["change"]["message_ids"].as_array().unwrap();
     assert!(ids.contains(&json!(request.message_id)));
@@ -1282,13 +1282,17 @@ async fn recovery_notice_witness(case: NoticeCase) {
         let normal = ready(&control, &send(&control, &asker.thread).await).await;
         assert_ne!(normal.run, run);
         assert_eq!(
-            recovery_notices(&control, &asker.thread, &parked.run).await,
+            recovery_notices(&control, &asker.thread, &parked).await,
             notices
         );
     } else if case == NoticeCase::Reply {
         read(Command::RunRetry(RunRetryArgs::exact(parked.run.clone())))
             .await
             .unwrap();
+        assert_eq!(
+            recovery_notices(&control, &asker.thread, &parked).await,
+            notices
+        );
         let retried = ready(&control, &request).await;
         recover(&control, &retried, failure, None).await.unwrap();
         crate::test_watchdog::watchdog(
@@ -1310,7 +1314,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         else {
             panic!("second park did not open a Turn");
         };
-        let after = recovery_notices(&control, &asker.thread, &parked.run).await;
+        let after = recovery_notices(&control, &asker.thread, &parked).await;
         assert_eq!(after.len(), 2);
         assert!(after.contains(&notices[0]));
         assert!(
@@ -1361,7 +1365,7 @@ async fn assert_notice_parked(control: &Control, run: &str) {
 async fn recovery_notices(
     control: &Control,
     thread: &str,
-    recipient_run: &str,
+    recipient: &Snapshot,
 ) -> Vec<(String, Value)> {
     let history = command(
         control,
@@ -1395,8 +1399,11 @@ async fn recovery_notices(
         };
         if let Ok(notice) = serde_json::from_str::<Value>(&text[json_start..])
             && notice["kind"] == "reply_recovery_wait"
-            && notice["change"]["run_id"] == recipient_run
+            && notice["change"]["run_id"] == recipient.run
         {
+            let descriptor = json!({"kind":"reply_recovery_wait","thread_id":recipient.thread});
+            assert_eq!(body["provenance"]["notification"], descriptor);
+            assert_eq!(item["provenance"]["notification"], descriptor);
             notices.push((node.to_owned(), notice));
         }
     }

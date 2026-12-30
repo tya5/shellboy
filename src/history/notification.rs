@@ -44,6 +44,7 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
     let allowed: &[&str] = match kind {
         "turn_started" => &["kind", "input_operation_id"],
         "recovery_resumed" => &["kind"],
+        "reply_recovery_wait" => &["kind", "thread_id"],
         "instructions_observed" => &["kind", "observation"],
         "thread_settings_changed" => &["kind", "changed_fields", "agent_background_ended"],
         "shell_ended" => &["kind", "execution_id", "state", "exit_code"],
@@ -58,6 +59,12 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
         "turn_started" if projected_turn_start => {
             let id = fields.get("input_operation_id")?.as_str()?;
             if id.is_empty() || id.len() > MAX_OPAQUE_TOKEN_BYTES {
+                return None;
+            }
+        }
+        "reply_recovery_wait" => {
+            let id = fields.get("thread_id")?.as_str()?;
+            if id.trim().is_empty() || id.len() > MAX_OPAQUE_TOKEN_BYTES {
                 return None;
             }
         }
@@ -124,6 +131,29 @@ mod tests {
         for count in [127, 128, 129] {
             let raw=serde_json::json!({"kind":"shell_ended","execution_id":"\u{e9}".repeat(count),"state":"exited"}).to_string();
             assert_eq!(decode(&raw).is_some(), count <= 128);
+        }
+    }
+    #[test]
+    fn recovery_wait_descriptor_requires_only_a_bounded_thread_id() {
+        for raw in [
+            r#"{"kind":"reply_recovery_wait"}"#,
+            r#"{"kind":"reply_recovery_wait","thread_id":null}"#,
+            r#"{"kind":"reply_recovery_wait","thread_id":42}"#,
+            r#"{"kind":"reply_recovery_wait","thread_id":""}"#,
+            r#"{"kind":"reply_recovery_wait","thread_id":" "}"#,
+            r#"{"kind":"reply_recovery_wait","thread_id":"asked","run_id":"run"}"#,
+        ] {
+            assert!(decode(raw).is_none());
+        }
+        for len in [MAX_OPAQUE_TOKEN_BYTES, MAX_OPAQUE_TOKEN_BYTES + 1] {
+            let thread_id = "a".repeat(len);
+            let raw =
+                serde_json::json!({"kind":"reply_recovery_wait","thread_id":thread_id}).to_string();
+            assert_eq!(
+                decode(&raw),
+                (len == MAX_OPAQUE_TOKEN_BYTES)
+                    .then_some(NotificationDescriptor::ReplyRecoveryWait { thread_id })
+            );
         }
     }
     #[test]
