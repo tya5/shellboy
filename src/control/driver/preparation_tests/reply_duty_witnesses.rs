@@ -946,6 +946,21 @@ async fn interrupted_preparation_still_parks_without_notifying_the_asker() {
     recovery_notice_witness(NoticeCase::InterruptedPreparation).await;
 }
 
+#[tokio::test]
+async fn carried_message_keeps_recovery_notice_turn_retryable() {
+    recovery_notice_witness(NoticeCase::Carried).await;
+}
+
+#[tokio::test]
+async fn refused_wake_notice_reaches_next_delegated_grant() {
+    recovery_notice_witness(NoticeCase::RefusedWake).await;
+}
+
+#[tokio::test]
+async fn exhausted_automatic_resume_notifies_asker_once() {
+    recovery_notice_witness(NoticeCase::AutoResumeRemaining).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NoticeCase {
     Reply,
@@ -958,6 +973,9 @@ enum NoticeCase {
     AutoResume,
     ManualResume,
     Restart,
+    Carried,
+    RefusedWake,
+    AutoResumeRemaining,
 }
 
 async fn recovery_notice_witness(case: NoticeCase) {
@@ -965,7 +983,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let extra = match case {
         NoticeCase::ManualResume => "[recovery]\nauto_retry_usage_limit=false\n".into(),
-        NoticeCase::Delegated => {
+        NoticeCase::Delegated | NoticeCase::RefusedWake => {
             let argv = [
                 std::env::current_exe()
                     .unwrap()
@@ -983,7 +1001,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         _ => "response_max_retries=0\n".into(),
     };
     let (root, owner, control, initial) = fixture_with_config(&url, &extra).await;
-    let initial = if case == NoticeCase::Delegated {
+    let initial = if matches!(case, NoticeCase::Delegated | NoticeCase::RefusedWake) {
         let result = command(
             &control,
             Command::ThreadCreate(ThreadCreateArgs {
@@ -1014,7 +1032,26 @@ async fn recovery_notice_witness(case: NoticeCase) {
     let parked = ready(&control, &request).await;
     let attempt = start(&control, &parked).await;
     step(&control, &parked, &attempt).await;
-    finish(&control, &asker, &asker_attempt).await;
+    let carried = if case == NoticeCase::Carried {
+        let input = send(&control, &asker.thread).await;
+        assert_eq!(input.turn_id.as_deref(), Some(asker.turn.as_str()));
+        let interrupted = crate::control::turn_interrupt::admit_locked(
+            &control,
+            &asker.thread,
+            &asker.turn,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(interrupted["requested"], true);
+        crate::control::turn_interrupt::acknowledge(&control, &asker.thread, &asker.run)
+            .await
+            .unwrap();
+        Some(input)
+    } else {
+        finish(&control, &asker, &asker_attempt).await;
+        None
+    };
     // Retain the retiring driver slot so the notice's next boundary is under
     // test control. The real post-commit nudge is still required.
     let retiring = control
@@ -1022,12 +1059,17 @@ async fn recovery_notice_witness(case: NoticeCase) {
         .register_or_nudge_driver(&asker.thread, asker.run.clone(), &control.stop)
         .await
         .unwrap();
-    assert!(matches!(
-        next(&control, &asker.thread, &asker.run).await.unwrap(),
-        Next::Done
-    ));
+    if carried.is_none() {
+        assert!(matches!(
+            next(&control, &asker.thread, &asker.run).await.unwrap(),
+            Next::Done
+        ));
+    }
     let mut failure = ApiError::new(ErrorCode::IoFailed, "fixture failure");
-    if matches!(case, NoticeCase::AutoResume | NoticeCase::ManualResume) {
+    if matches!(
+        case,
+        NoticeCase::AutoResume | NoticeCase::ManualResume | NoticeCase::AutoResumeRemaining
+    ) {
         failure = failure.details(
             json!({"usage_limit":{"kind":"usage_limit_reached","resets_at":2_000_000_000}}),
         );
@@ -1087,6 +1129,103 @@ async fn recovery_notice_witness(case: NoticeCase) {
     }))
     .await
     .unwrap();
+    if case == NoticeCase::AutoResumeRemaining {
+        use crate::control::usage_limit_retry::{Step, drive};
+        assert!(status["run_id"].is_null());
+        for index in 0..129 {
+            let held = command(
+                &control,
+                Command::MessageSend(MessageSendArgs {
+                    thread_id: Some(recipient.clone()),
+                    text: format!("held input {index}"),
+                    human: false,
+                    deliver: Deliver::Next,
+                    max_model_requests: None,
+                    resume_recovery: false,
+                    sender_label: None,
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(held["delivery_status"], "held");
+        }
+        let at = chrono::DateTime::from_timestamp(2_000_000_000, 0).unwrap();
+        assert!(
+            matches!(drive(&control, move || at).await.unwrap(), Step::Admitted(thread, _) if thread == recipient)
+        );
+        assert_notice_parked(&control, &parked.run).await;
+        let status = read(Command::ThreadGet(crate::protocol::ThreadGetArgs {
+            thread_id: Some(asker.thread.clone()),
+            display: false,
+            include_execution: false,
+        }))
+        .await
+        .unwrap();
+        let run = status["run_id"]
+            .as_str()
+            .expect("manual wait must wake the asker");
+        assert!(matches!(
+            next(&control, &asker.thread, run).await.unwrap(),
+            Next::Ready(_)
+        ));
+        let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].1["change"]["generation"], parked.generation + 1);
+        assert_eq!(
+            notices[0].1["change"]["message_ids"],
+            json!([request.message_id])
+        );
+        assert!(matches!(
+            drive(&control, move || at).await.unwrap(),
+            Step::Waiting(None)
+        ));
+        assert_eq!(
+            recovery_notices(&control, &asker.thread, &parked.run).await,
+            notices
+        );
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        close(control, owner).await;
+        return;
+    }
+    if case == NoticeCase::Carried {
+        assert_eq!(status["run_id"], asker.run);
+        let Next::Ready(successor) = next(&control, &asker.thread, &asker.run).await.unwrap()
+        else {
+            panic!("carried input did not open a successor");
+        };
+        assert_ne!(successor.turn, asker.turn);
+        let receipt = details(&control, &carried.unwrap().message_id).await;
+        assert_eq!(receipt["turn_id"], asker.turn);
+        assert_eq!(receipt["delivery_status"], "applied");
+        assert_eq!(
+            recovery_notices(&control, &asker.thread, &parked.run)
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(
+            recover(&control, &successor, failure, None).await.unwrap(),
+            RecoveryDisposition::Parked
+        );
+        assert_notice_parked(&control, &asker.run).await;
+        read(Command::RunRetry(RunRetryArgs::exact(asker.run.clone())))
+            .await
+            .unwrap();
+        let Next::Ready(retried) = next(&control, &asker.thread, &asker.run).await.unwrap() else {
+            panic!("carried input must be retryable");
+        };
+        assert_eq!(retried.turn, successor.turn);
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        close(control, owner).await;
+        return;
+    }
     if case == NoticeCase::AutoResume {
         assert!(status["run_id"].is_null());
         control
@@ -1105,14 +1244,56 @@ async fn recovery_notice_witness(case: NoticeCase) {
         details(&control, &request.message_id).await["reply"]["state"],
         "pending"
     );
+    if case == NoticeCase::RefusedWake {
+        let Next::Ready(wake) = next(&control, &asker.thread, &run).await.unwrap() else {
+            panic!("notice did not link to the wake's input");
+        };
+        let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+        assert_eq!(notices.len(), 1);
+        let mut target = RecoveryTarget::from(wake.as_ref());
+        target.wake = true;
+        assert_eq!(
+            recover_target(&control, target, failure, None, None, Vec::new(), None)
+                .await
+                .unwrap(),
+            RecoveryDisposition::AgentWakeFailed
+        );
+        let normal = send(&control, &asker.thread).await;
+        assert_eq!(normal.run_id.as_deref(), Some(run.as_str()));
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        let replacement = drive_notice_attempt(
+            &control,
+            &listener,
+            &asker.thread,
+            &run,
+            true,
+            false,
+            Some(&request.message_id),
+        )
+        .await;
+        assert_ne!(replacement, wake.turn);
+        close(control, owner).await;
+        return;
+    }
     if matches!(case, NoticeCase::FailAfterLink | NoticeCase::Delegated) {
         control
             .live
             .remove_driver_if_current(&asker.thread, &retiring.id)
             .await;
         let delegated = case == NoticeCase::Delegated;
-        let failed =
-            drive_notice_attempt(&control, &listener, &asker.thread, &run, delegated, true).await;
+        let failed = drive_notice_attempt(
+            &control,
+            &listener,
+            &asker.thread,
+            &run,
+            delegated,
+            true,
+            None,
+        )
+        .await;
         let turn = read(Command::TurnGet(crate::protocol::TurnTarget {
             turn_id: failed,
         }))
@@ -1135,6 +1316,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
             next_run,
             delegated,
             false,
+            None,
         )
         .await;
         assert_eq!(
@@ -1452,6 +1634,7 @@ async fn drive_notice_attempt(
     run: &str,
     agent: bool,
     fail: bool,
+    expected_notice: Option<&str>,
 ) -> String {
     use crate::control::agent_handlers::{Slot, wake};
     use shellboy_protocol::agent::{FinishArgs, Outcome, WaitArgs};
@@ -1486,6 +1669,21 @@ async fn drive_notice_attempt(
                 input: false,
             }))
             .await;
+            if let Some(message) = expected_notice {
+                let notices = grant["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|item| {
+                        let text = item.to_string();
+                        text.contains("reply_recovery_wait") && text.contains(message)
+                    })
+                    .count();
+                assert_eq!(
+                    notices, 1,
+                    "the replacement grant must carry the pending notice"
+                );
+            }
             let result = request(Command::AgentTurnFinish(FinishArgs {
                 handler,
                 attempt_id: grant["attempt_id"].as_str().unwrap().into(),
