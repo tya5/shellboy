@@ -38,6 +38,12 @@ not compact, truncate, or retry on its own. Attachment expansion, read-only
 inspection and limits across concurrent drivers are separate contracts.
 History diagnostics count serialized characters over borrowed replay items.
 
+An external agent Turn does not load the replay ([#810](https://github.com/tya5/shellboy/issues/810)):
+its agent keeps its own context, so preparation converts only the Turn's own input
+nodes. The path length, the cache budget and the resend limit of the selected
+history do not apply to it. The first model Turn after a switch loads the replay as
+any model Turn does.
+
 ## Turnの文脈行（#183）
 
 `Shellboy context v1`（thread・run・turn・cwd・connection・model・effort・AGENTS参照）は、要求ごとに作り直して末尾へ付けない。driverの `next()` が、配送eventの追記の後、同じtransactionで kind=`context` のnodeとして選択経路の末尾に保存する（`Snapshot::ensure_context_tx`）。条件は「選択経路上で最後のcontext nodeが現在の値と一致しない」ことだけで、次の三つを一つの規則で扱う。

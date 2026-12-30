@@ -5,7 +5,7 @@ use crate::protocol::{
 };
 use futures_util::FutureExt;
 
-async fn command(
+pub(super) async fn command(
     control: &Control,
     command: Command,
     origin: Option<Origin>,
@@ -23,7 +23,7 @@ async fn command(
         .map(|r| r.result)
 }
 
-async fn create(control: &Control) -> String {
+pub(super) async fn create(control: &Control) -> String {
     command(
         control,
         Command::ThreadCreate(ThreadCreateArgs {
@@ -123,7 +123,7 @@ async fn answer(control: &Control, from: Origin, message: &str) -> Result<Value,
     .await
 }
 
-async fn agent_fixture() -> (tempfile::TempDir, DataOwner, Arc<Control>) {
+pub(super) async fn agent_fixture() -> (tempfile::TempDir, DataOwner, Arc<Control>) {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     // Drive the production handler-to-store boundaries directly, without a process.
@@ -139,7 +139,7 @@ async fn agent_fixture() -> (tempfile::TempDir, DataOwner, Arc<Control>) {
     (root, owner, control)
 }
 
-async fn start(control: &Arc<Control>, snapshot: &Snapshot) -> String {
+pub(super) async fn start(control: &Arc<Control>, snapshot: &Snapshot) -> String {
     let mut prepared = control
         .attachments
         .prepare_at_revision(
@@ -150,7 +150,11 @@ async fn start(control: &Arc<Control>, snapshot: &Snapshot) -> String {
         )
         .await
         .unwrap();
-    super::super::request::prepare_request(snapshot, None, &mut prepared, None, None).unwrap();
+    if snapshot.agent_input.is_some() {
+        super::super::delegated::grant_attachments(&mut prepared);
+    } else {
+        super::super::request::prepare_request(snapshot, None, &mut prepared, None, None).unwrap();
+    }
     let prepared = Arc::new(prepared);
     let attempt = id();
     assert!(
@@ -256,10 +260,12 @@ async fn cancelled_ask_is_not_delivered_as_reply_expected_after_retry() {
             "sender_deleted"
         );
         let prompt = retried
-            .input
+            .agent_input
             .as_ref()
             .unwrap()
-            .items()
+            .granted
+            .items
+            .iter()
             .map(Value::to_string)
             .collect::<Vec<_>>()
             .join("\n");
@@ -386,10 +392,12 @@ async fn deleted_asker_after_handoff_does_not_leave_reply_work() {
             let replacement = ready(&control, &send(&control, &receiver.thread).await).await;
             assert!(
                 !replacement
-                    .input
+                    .agent_input
                     .as_ref()
                     .unwrap()
-                    .items()
+                    .granted
+                    .items
+                    .iter()
                     .any(|item| item.to_string().contains("check checkout shipping")),
                 "{boundary}"
             );
@@ -1441,15 +1449,15 @@ async fn recovery_notice_witness(case: NoticeCase) {
             panic!("Retry must prepare the late message");
         };
         assert_eq!(retried.turn, turn);
-        let items = retried
-            .input
-            .as_ref()
-            .and_then(|input| input.node_items(&[late.message_id]))
-            .unwrap();
         assert!(
-            items.iter().any(
-                |item| item["role"] == "user" && item.to_string().contains("continue the work")
-            )
+            retried
+                .input
+                .as_ref()
+                .unwrap()
+                .sourced_items()
+                .any(|(node, _, item)| node == late.message_id
+                    && item["role"] == "user"
+                    && item.to_string().contains("continue the work"))
         );
         control
             .live

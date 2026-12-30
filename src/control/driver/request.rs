@@ -539,6 +539,9 @@ impl Snapshot {
         if let Some(replay) = &self.input {
             manifest["replay"] = json!(replay.witness());
         }
+        if let Some(input) = &self.agent_input {
+            manifest["agent_input"] = json!(input.granted.witness());
+        }
         // The Thread override in effect for this attempt, so inspection can
         // rebuild the same body after the Thread setting changes.
         if let Some(limit) = self.max_tokens {

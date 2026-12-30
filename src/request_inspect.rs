@@ -5,7 +5,7 @@
 //! reported as unknown rather than guessed.
 use crate::{
     config::{Config, LoadedConfig, PathEnvironment},
-    control::replay::{PathWitness, load_for_inspection},
+    control::replay::{AgentInput, AgentInputWitness, PathWitness, load_for_inspection},
     control::request_parts::{
         ContextLine, context_item, has_attachment_ref, last_saved_context, leading_items,
         same_context, strip_local,
@@ -188,7 +188,12 @@ struct Plan {
 }
 enum History {
     Current,
-    Prefix { path: PathWitness, characters: u64 },
+    Prefix {
+        path: PathWitness,
+        characters: u64,
+    },
+    /// An agent attempt: the input it was granted, not the History (#810).
+    Granted(AgentInputWitness),
 }
 
 /// run, instruction source, body, observed size, Thread AGENTS path.
@@ -264,11 +269,19 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
     let manifest: Value = serde_json::from_str(&manifest)
         .map_err(|_| fail("invalid_state", "Saved input manifest is not JSON"))?;
     let (run, agents, instructions) = turn_row(tx, thread, &turn)?;
-    let path = serde_json::from_value::<PathWitness>(manifest["replay"].clone())
-        .map_err(|_| cannot_reconstruct("replay_path_unavailable"))?;
-    let characters = manifest["history_characters"]
-        .as_u64()
-        .ok_or_else(|| cannot_reconstruct("history_characters_unavailable"))?;
+    let history = match manifest.get("agent_input") {
+        Some(granted) => History::Granted(
+            serde_json::from_value(granted.clone())
+                .map_err(|_| cannot_reconstruct("agent_input_unavailable"))?,
+        ),
+        None => History::Prefix {
+            path: serde_json::from_value(manifest["replay"].clone())
+                .map_err(|_| cannot_reconstruct("replay_path_unavailable"))?,
+            characters: manifest["history_characters"]
+                .as_u64()
+                .ok_or_else(|| cannot_reconstruct("history_characters_unavailable"))?,
+        },
+    };
     let usage = usage
         .and_then(|usage| serde_json::from_str::<Value>(&usage).ok())
         .map(|usage| {
@@ -294,7 +307,7 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
         cwd: None,
         agents,
         instructions,
-        history: History::Prefix { path, characters },
+        history,
         attachments_known_empty: manifest["attachments"]
             .as_array()
             .is_some_and(Vec::is_empty),
@@ -395,12 +408,45 @@ enum Part {
 struct Assembled {
     plan: Plan,
     parts: Vec<Part>,
-    /// The exact body when every part is known and the connection is configured.
+    /// The exact body when every part is known and the connection is configured;
+    /// for an agent attempt, the granted `input`.
     wire: Option<Value>,
     unknown: Vec<String>,
 }
 
+/// The grant's `input` as saved state gives it. Its instructions are delivered
+/// apart from the input, and there is no provider request to rebuild.
+fn assemble_granted(
+    tx: &Connection,
+    plan: &Plan,
+    saved: &AgentInputWitness,
+) -> Result<(Vec<Part>, Option<Value>, Vec<String>)> {
+    let input = AgentInput::load_saved(tx, &plan.thread, saved, plan.epoch)?
+        .ok_or_else(|| cannot_reconstruct("agent_input_mismatch"))?;
+    let mut unknown = Vec::new();
+    if !plan.attachments_known_empty {
+        unknown.push("attachments: granted from their state at send time".to_owned());
+    }
+    let wire = unknown.is_empty().then(|| json!({"input": input.items}));
+    let parts = input
+        .items
+        .into_iter()
+        .map(Part::Known)
+        .chain(unknown.iter().cloned().map(Part::Unknown))
+        .collect();
+    Ok((parts, wire, unknown))
+}
+
 fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
+    if let History::Granted(saved) = &plan.history {
+        let (parts, wire, unknown) = assemble_granted(tx, &plan, saved)?;
+        return Ok(Assembled {
+            plan,
+            parts,
+            wire,
+            unknown,
+        });
+    }
     let mut parts = Vec::new();
     let mut unknown = Vec::new();
     let mut note = |parts: &mut Vec<Part>, reason: String| {
@@ -440,6 +486,7 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             }
             Some(replay)
         }
+        History::Granted(_) => unreachable!("an agent attempt is assembled from its grant"),
     };
     if let Some(replay) = replay {
         for item in replay.items() {
@@ -603,7 +650,10 @@ impl Assembled {
         let plan = &self.plan;
         let (form, items): (&str, Vec<Value>) = match &self.wire {
             Some(wire) => (
-                "wire",
+                match plan.history {
+                    History::Granted(_) => "agent_input",
+                    History::Current | History::Prefix { .. } => "wire",
+                },
                 wire_items(wire)
                     .iter()
                     .enumerate()

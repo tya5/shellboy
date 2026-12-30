@@ -60,10 +60,17 @@ struct Snapshot {
     epoch: i64,
     cwd: PathBuf,
     agents: PathBuf,
+    /// A model Turn's selected History; `None` for an agent, which gets `agent_input`.
     input: Option<super::replay::ReplayLease>,
+    agent_input: Option<Arc<AgentTurnInput>>,
     receipts: Vec<String>,
     events: Arc<Vec<String>>,
     selected_input: PreparedTurnInput,
+}
+/// An agent Turn's own input, and the last selected node its live text follows.
+struct AgentTurnInput {
+    granted: super::replay::AgentInput,
+    selected_tail: Option<String>,
 }
 #[derive(Clone)]
 struct RecoveryTarget {
@@ -1357,7 +1364,7 @@ async fn next_with_clients(
             super::reply::offer_unadmitted_outcomes_tx(&tx,&thread,&run)?;
         }
         let events:Vec<(String,String)>=tx.prepare("SELECT e.id,json_object('event_id',e.id,'kind',e.kind,'payload',json(e.payload_ref_json)) FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND (?3 OR e.kind<>'reply_outcome') AND NOT (e.kind='context_changed' AND e.id GLOB 'reply-admission-?*') AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_row' AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_header' AND (json_extract(e.payload_ref_json,'$.kind') IS NOT 'agents_reference' OR json_extract(e.payload_ref_json,'$.change.excluded_turn_id') IS NOT ?2) AND (e.kind<>'context_changed' OR NOT EXISTS(SELECT 1 FROM delivery done WHERE done.event_id=e.id AND done.state='processed')) ORDER BY e.created_at,e.id")?.query_map(params![run,turn,prompted],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
-        let mut snapshot=tx.query_row("SELECT u.generation,t.selection_revision,t.profile_revision,t.profile_id,t.model_id,t.effort,t.reasoning_epoch,t.cwd,COALESCE((SELECT s.source_path FROM instruction_snapshot s WHERE s.id=u.instruction_snapshot_id),t.agents_path),t.max_tokens,u.recovery_reason_json FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=?1",[&turn],|r|Ok(Snapshot{clients:clients.clone(),thread:thread.clone(),run:run.clone(),turn:turn.clone(),generation:r.get(0)?,human_retry:super::usage_limit_retry::is_human_retry(r.get::<_, Option<String>>(10)?.as_deref(), r.get(0)?),selection:r.get(1)?,profile_revision:r.get(2)?,agent_wake:None,profile:r.get(3)?,model:r.get(4)?,effort:r.get(5)?,max_tokens:r.get::<_,Option<i64>>(9)?.map(|v|v as u64),epoch:r.get(6)?,cwd:PathBuf::from(r.get::<_,String>(7)?),agents:PathBuf::from(r.get::<_,String>(8)?),cache_comparison_response_id:None,cache_diagnostics_enabled:false,input_bytes:None,input:None,receipts:vec![],events:Arc::default(),selected_input:PreparedTurnInput::default()}))?;
+        let mut snapshot=tx.query_row("SELECT u.generation,t.selection_revision,t.profile_revision,t.profile_id,t.model_id,t.effort,t.reasoning_epoch,t.cwd,COALESCE((SELECT s.source_path FROM instruction_snapshot s WHERE s.id=u.instruction_snapshot_id),t.agents_path),t.max_tokens,u.recovery_reason_json FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=?1",[&turn],|r|Ok(Snapshot{clients:clients.clone(),thread:thread.clone(),run:run.clone(),turn:turn.clone(),generation:r.get(0)?,human_retry:super::usage_limit_retry::is_human_retry(r.get::<_, Option<String>>(10)?.as_deref(), r.get(0)?),selection:r.get(1)?,profile_revision:r.get(2)?,agent_wake:None,profile:r.get(3)?,model:r.get(4)?,effort:r.get(5)?,max_tokens:r.get::<_,Option<i64>>(9)?.map(|v|v as u64),epoch:r.get(6)?,cwd:PathBuf::from(r.get::<_,String>(7)?),agents:PathBuf::from(r.get::<_,String>(8)?),cache_comparison_response_id:None,cache_diagnostics_enabled:false,input_bytes:None,input:None,agent_input:None,receipts:vec![],events:Arc::default(),selected_input:PreparedTurnInput::default()}))?;
         if let Some((token, settings)) = wake_settings {
             snapshot.agent_wake = Some(token);
             snapshot.cwd = settings.cwd;
@@ -1391,7 +1398,16 @@ async fn next_with_clients(
         if instructions_fixed { snapshot.ensure_context_tx(&tx,&now())?; }
         snapshot.selection=history::selection_revision(&tx, &thread, history::ThreadScope::Any)?;
         let history_mutation = super::change_clock::HistoryMutation::between(before_selection, snapshot.selection);
-        snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
+        if snapshot.clients.agent(&snapshot.profile).is_some() {
+            // The agent keeps its own context: read only what this Turn grants (#810).
+            snapshot.agent_input=Some(Arc::new(AgentTurnInput {
+                granted: super::replay::AgentInput::load(&tx,&thread,&snapshot.selected_input.nodes,snapshot.epoch)?,
+                selected_tail: tx.query_row("SELECT node_id FROM thread_path WHERE thread_id=?1 ORDER BY ordinal DESC LIMIT 1",[&thread],|r|r.get(0)).optional()?,
+            }));
+            tx.commit()?;
+        } else {
+            snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
+        }
         clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
         wait_wakes.publish(keys);Ok((Next::Ready(Box::new(snapshot)), choice))
     }).await.map_err(storage_error);

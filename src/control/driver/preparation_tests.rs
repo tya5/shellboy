@@ -4812,4 +4812,5 @@ async fn delayed_stop_does_not_cancel_later_compaction_or_context_edit() {
     close(control, owner).await;
 }
 
+mod agent_input;
 mod reply_duty_witnesses;

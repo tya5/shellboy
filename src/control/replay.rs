@@ -223,14 +223,15 @@ impl PathWitness {
         .expect("SHA-256 writes are infallible");
     }
 
-    fn of(frames: &[Arc<Frame>]) -> Self {
+    fn of<'a>(frames: impl ExactSizeIterator<Item = &'a Frame>) -> Self {
+        let nodes = frames.len();
         let mut hash = Sha256::new();
         for frame in frames {
             let stamp = &frame.stamp;
             Self::append_stamp(&mut hash, &stamp.id, stamp.revision, stamp.tombstone);
         }
         Self {
-            nodes: frames.len(),
+            nodes,
             sha256: finish_sha256_hex(hash),
         }
     }
@@ -261,7 +262,7 @@ impl ReplayLease {
                     + tail.map_or(0, str::len),
             )?;
         }
-        let witness = PathWitness::of(frames);
+        let witness = PathWitness::of(frames.iter().map(Arc::as_ref));
         let selected_tail = tail.map(str::to_owned);
         let frames = ordering.order(frames).map_err(StorageError::from)?;
         for frame in &frames {
@@ -501,19 +502,6 @@ impl ReplayLease {
     }
     pub fn materialize(&self) -> Vec<Value> {
         self.items().cloned().collect()
-    }
-    /// Converted items of the named saved nodes, in this lease's path order.
-    /// `None` when a named node is not part of the lease.
-    pub(crate) fn node_items(&self, nodes: &[String]) -> Option<Vec<Value>> {
-        let mut wanted: std::collections::HashSet<&str> =
-            nodes.iter().map(String::as_str).collect();
-        let mut items = Vec::new();
-        for frame in &self.0.frames {
-            if wanted.remove(frame.stamp.id.as_str()) {
-                items.extend(frame.items.iter().cloned());
-            }
-        }
-        wanted.is_empty().then_some(items)
     }
 }
 struct Entry {
@@ -780,6 +768,53 @@ impl ReplayCache {
         state.compact_metadata();
     }
 }
+type ReadPreamble = fn(&Connection, &str, &str) -> rusqlite::Result<Option<String>>;
+
+/// Saved input nodes converted one by one, without the path around them. They
+/// are messages, notices and attachments: none carries reasoning or a tool group.
+fn input_frames(
+    db: &Connection,
+    thread: &str,
+    nodes: &[String],
+    epoch: i64,
+    preamble: ReadPreamble,
+) -> Result<Vec<Frame>, StorageError> {
+    let ledger = Arc::new(Ledger::default());
+    let mut work = AssemblyBudget(MAX_RESPONSE_BYTES);
+    let mut statement = db.prepare_cached(
+        "SELECT kind,payload_revision,deleted_reason IS NOT NULL OR payload_json IS NULL,
+                import_origin_json IS NOT NULL,octet_length(payload_json),
+                CASE WHEN octet_length(payload_json)<=?2 THEN payload_json END
+         FROM node WHERE id=?1",
+    )?;
+    let mut frames = Vec::with_capacity(nodes.len());
+    for (ordinal, node) in nodes.iter().enumerate() {
+        let mut rows = statement.query(rusqlite::params![node, work.0 as i64])?;
+        let row = rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        let mut stamp = Stamp {
+            id: node.clone(),
+            revision: row.get(1)?,
+            tombstone: row.get(2)?,
+            kind: row.get(0)?,
+            imported: row.get(3)?,
+            preamble: None,
+        };
+        let body = if stamp.tombstone {
+            None
+        } else {
+            work.check(row.get::<_, i64>(4)? as usize)?;
+            Some(row_text(row, 5)?)
+        };
+        if body.is_some() && stamp.kind == "user" {
+            stamp.preamble = preamble(db, node, thread)?;
+        }
+        let frame = decode_frame(ordinal, stamp, body, epoch, false, |_| false, &ledger)?;
+        work.charge(frame.bytes)?;
+        frames.push(frame);
+    }
+    Ok(frames)
+}
+
 /// One saved message that is not on the selected path yet, projected as a
 /// grant projects its input: the sender preamble, then the converted items (#730).
 pub(crate) fn project_message_node(
@@ -788,26 +823,68 @@ pub(crate) fn project_message_node(
     node: &str,
     epoch: i64,
 ) -> Result<Vec<Value>, StorageError> {
-    let (kind, body): (String, String) = db.query_row(
-        "SELECT kind,payload_json FROM node WHERE id=?1",
-        [node],
-        |row| Ok((row.get(0)?, row.get(1)?)),
+    let frames = input_frames(
+        db,
+        thread,
+        &[node.to_owned()],
+        epoch,
+        admission::held_preamble,
     )?;
-    let value: Value =
-        serde_json::from_str(&body).map_err(|error| StorageError::Schema(error.to_string()))?;
-    let mut items = convert_source(value, epoch, false, false);
-    let preamble = if kind == "user" {
-        admission::held_preamble(db, node, thread)?
-    } else {
-        None
-    };
-    if let Some(text) = preamble.filter(|_| !items.is_empty()) {
-        items.insert(
-            0,
-            serde_json::json!({"role":"developer","content":[{"type":"input_text","text":text}]}),
-        );
+    Ok(frames
+        .iter()
+        .flat_map(|frame| frame.items.iter().cloned())
+        .collect())
+}
+
+/// What one agent Turn is granted: its own input nodes, never the History
+/// around them (#810).
+pub(crate) struct AgentInput {
+    pub(crate) items: Vec<Value>,
+    witness: AgentInputWitness,
+}
+/// The granted nodes in path order, recorded in the attempt's manifest so
+/// `shellboy thread request --attempt` can show the same input again.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct AgentInputWitness {
+    node_ids: Vec<String>,
+    #[serde(flatten)]
+    stamps: PathWitness,
+}
+impl AgentInput {
+    pub(crate) fn load(
+        db: &Connection,
+        thread: &str,
+        nodes: &[String],
+        epoch: i64,
+    ) -> Result<Self, StorageError> {
+        let frames = input_frames(db, thread, nodes, epoch, admission::preamble)?;
+        Ok(Self {
+            witness: AgentInputWitness {
+                node_ids: nodes.to_vec(),
+                stamps: PathWitness::of(frames.iter()),
+            },
+            items: frames
+                .iter()
+                .flat_map(|frame| frame.items.iter().cloned())
+                .collect(),
+        })
     }
-    Ok(items)
+    /// The input a saved attempt was granted; `None` when a node has changed.
+    pub(crate) fn load_saved(
+        db: &Connection,
+        thread: &str,
+        saved: &AgentInputWitness,
+        epoch: i64,
+    ) -> Result<Option<Self>, StorageError> {
+        match Self::load(db, thread, &saved.node_ids, epoch) {
+            Ok(input) => Ok((input.witness == *saved).then_some(input)),
+            Err(StorageError::Sqlite(rusqlite::Error::QueryReturnedNoRows)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+    pub(crate) fn witness(&self) -> &AgentInputWitness {
+        &self.witness
+    }
 }
 
 pub(crate) fn convert(value: Value, epoch: i64) -> Vec<Value> {

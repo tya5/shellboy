@@ -1867,6 +1867,11 @@ original provider request bytes. Unavailable inputs remain unknown. An
 `extra_body_env` field selected for the request makes the offline wire body
 and its totals unknown; inspection never resolves the environment.
 
+For a Turn run by an external agent, `--attempt` shows the input that Turn gave
+to the agent, not the Thread's history: `form` is `agent_input`, and `--body`
+prints it as `body.input`. Messages that joined the Turn later are not included.
+Attempts saved before this was recorded return `cannot_reconstruct_exactly`.
+
 ### Inspect One Attempt's Usage And Cache Diagnostics
 
 ```bash
