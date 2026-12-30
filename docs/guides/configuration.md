@@ -27,9 +27,8 @@ existing file. The commands apply to a build/release containing this feature.
 
 ```sh
 shellboy config init
-# Edit the config_path printed in the JSON result; choose your API root and model.
-# Set the variable named by api_key_env if your endpoint needs a key.
-# Otherwise, remove api_key_env from the connection.
+# Open the reported config_path, uncomment one connection block, and fill its placeholders.
+# If it uses api_key_env, set the named environment variable.
 shellboy config check
 shellboy
 ```
@@ -45,6 +44,10 @@ credential examples later in this guide. After correcting an environment-backed 
 
 `config check` reads the same strict TOML and reports the resolved paths, missing
 connection/model settings and credential-variable presence (never its value).
+If an owner is already running for the resolved data directory, the check
+reports that it cannot verify that owner's environment and names the shutdown
+command for that directory. A stored key (`credentials set`) can be used
+without a restart when the owner has no environment key.
 For a model default connection it sends only a bounded **GET model catalog**
 request and checks whether `default_model` is advertised. For an agent default
 connection it validates locally: no `default_model` is required, no catalog is
@@ -171,8 +174,11 @@ shellboy config set --expected-hash HASH --set default_model=my-model
   `connections."my.proxy".base_url`. Quote the whole argument so shell parsing preserves the TOML quotes: `--set 'connections."my.proxy".base_url=https://example.test/v1'`. `VALUE` is JSON when it parses as JSON and a plain string otherwise, so
   write `'"123"'` for the string `123`. Command-line values can be visible to other local processes.
 - `data_dir` can't be changed here, because a restart would then open another, possibly empty, directory.
-- Add a connection with an object, `--set 'connections.new={"base_url":"https://x.example/v1","api_key_env":"X_KEY"}'`,
-  and remove one with `--unset connections.new`. Other tables are changed one field at a time.
+- If a connection name is absent both in the file and in effect, add it with all required fields in one request,
+  for example `--set connections.new.base_url=https://x.example/v1 --set connections.new.api=responses`.
+  For a name found only in the file, adopt the file or explicitly replace the whole definition with
+  `--set 'connections.new={"base_url":"https://x.example/v1","api_key_env":"X_KEY"}'`.
+  Remove a connection with `--unset connections.new`. Other tables are changed one field at a time.
 - Removing the running default or embedding connection is refused before writing. Change the default in a separate
   operation first. Removing another connection a Thread uses is accepted. For a model connection, the current Run (including retries)
   finishes on the old generation and the next Run stops in `recovery_wait` with `config_invalid`. For an agent connection, no new Turn starts on the removed definition. Move the Thread with
@@ -291,6 +297,89 @@ TOML quotes or escaping. Shellboy rejects oversized names on load and on
 rename any oversized key in the TOML and update references to it, such as
 `default_connection` or `embedding.connection`. If the connection uses a stored
 credential, set it for the new name using the normal credential command.
+
+## First connection examples
+
+Pick one block from `config init`. Set `default_model` to a model ID from your
+provider or local server, and set the named variable before starting Shellboy
+if a key is required. `config check` checks the model catalog without sending a
+conversation request. For an installed agent it checks the definition without
+launching the handler. These examples are not a built-in model catalog.
+
+### OpenAI
+
+[Provider documentation](https://developers.openai.com/api/reference/resources/responses).
+
+```toml
+default_connection = "openai"
+default_model = "REPLACE_WITH_MODEL_ID"
+[connections.openai]
+api = "responses"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+```
+
+### Anthropic
+
+[Provider documentation](https://platform.claude.com/docs/en/api/messages).
+
+```toml
+default_connection = "anthropic"
+default_model = "REPLACE_WITH_MODEL_ID"
+[connections.anthropic]
+api = "anthropic_messages"
+base_url = "https://api.anthropic.com/v1"
+api_key_env = "ANTHROPIC_API_KEY"
+api_key_header = "x-api-key"
+```
+
+### OpenRouter
+
+[Provider documentation](https://openrouter.ai/docs/api_reference/overview).
+
+```toml
+default_connection = "openrouter"
+default_model = "REPLACE_WITH_MODEL_ID"
+[connections.openrouter]
+api = "chat_completions"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+```
+
+### Ollama
+
+[Provider documentation](https://docs.ollama.com/api/openai-compatibility).
+
+```toml
+default_connection = "ollama"
+default_model = "REPLACE_WITH_MODEL_ID"
+[connections.ollama]
+api = "chat_completions"
+base_url = "http://localhost:11434/v1"
+```
+
+### LM Studio
+
+[Provider documentation](https://lmstudio.ai/docs/developer/openai-compat).
+
+```toml
+default_connection = "lmstudio"
+default_model = "REPLACE_WITH_MODEL_ID"
+[connections.lmstudio]
+api = "chat_completions"
+base_url = "http://127.0.0.1:1234/v1"
+```
+
+### Installed agent
+
+Use the command for your already installed Shellboy-compatible handler.
+
+```toml
+default_connection = "agent"
+[connections.agent]
+kind = "agent"
+handler = { command = ["/path/to/installed-handler"] }
+```
 
 ## Minimal connection example
 

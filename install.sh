@@ -52,6 +52,7 @@ case "$installed_version" in
 esac
 dir=${SHELLBOY_INSTALL_DIR:-$HOME/.local/bin}
 mkdir -p "$dir"
+case "$dir" in /*) ;; *) dir=$PWD/$dir ;; esac
 # Stage on the destination filesystem, then rename so readers never see a partial copy.
 staged=$(mktemp "$dir/.shellboy-install-pid-$$.XXXXXX")
 trap 'rm -rf "$tmp"; rm -f "$staged"' 0
@@ -65,9 +66,13 @@ if [ -e "$dir/shellboy" ] || [ -L "$dir/shellboy" ]; then
 fi
 mv -f "$staged" "$dir/shellboy"
 printf 'Installed %s to %s\n' "$installed_version" "$dir/shellboy"
+setup_command=shellboy
 case ":${PATH:-}:" in
     *:"$dir":*) ;;
-    *) printf 'Add the install directory to PATH (no shell files were changed):\n  export PATH="%s:$PATH"\n' "$dir" ;;
+    *)
+        setup_command="'$(printf '%s' "$dir/shellboy" | sed "s/'/'\\\\''/g")'"
+        printf 'Add the install directory to PATH (no shell files were changed):\n  export PATH="%s:$PATH"\n' "$dir"
+        ;;
 esac
 printf '%s\n' \
     'Upgrading an existing installation?' \
@@ -76,7 +81,7 @@ printf '%s\n' \
     "Read upgrade details: https://github.com/tya5/shellboy/releases/tag/$version"
 
 printf '%s\n' \
-    'First setup: shellboy config init -> edit the reported config file and set the variable named by api_key_env if your endpoint needs a key; otherwise remove api_key_env -> shellboy config check -> shellboy' \
+    "First setup: $setup_command config init -> uncomment and fill in one connection block -> $setup_command config check -> $setup_command" \
     'Keep API key values in the environment, not the config file. Use the same --config path for every step.' \
-    'Guide: shellboy docs get --id shellboy/configuration' \
+    "Guide: $setup_command docs get --id shellboy/configuration" \
     'For older releases without config init/check, follow the bundled configuration guide manually.'

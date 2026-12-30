@@ -454,6 +454,19 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
         let data = root
             .path()
             .join("owner's \u{2018}\u{2019}\u{201a}\u{201b} \u{96ea} data");
+        let owner = if status == 200 && advertised && key_enabled {
+            Some(
+                shellboy::app::DataOwner::start(
+                    Some(path.clone()),
+                    Some(data.clone()),
+                    root.path().into(),
+                )
+                .await
+                .unwrap(),
+            )
+        } else {
+            None
+        };
         let passed_data = data.clone();
         let (ok, value, text) = tokio::task::spawn_blocking(move || {
             run(command(&home)
@@ -475,7 +488,26 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
             let setup = &value["result"]["setup"];
             assert_eq!(value["result"]["model_advertised"], true);
             assert_eq!(setup["missing"], serde_json::json!([]));
-            let argv = launch_arguments(setup["next"].as_str().unwrap());
+            let next = setup["next"].as_str().unwrap();
+            let next = if owner.is_some() {
+                let shutdown = next
+                    .split_once("run ")
+                    .unwrap()
+                    .1
+                    .split_once(", then")
+                    .unwrap()
+                    .0;
+                let cli = shellboy::cli::Cli::try_parse_from(launch_arguments(shutdown)).unwrap();
+                assert_eq!(cli.data_dir.as_deref(), Some(data.as_path()));
+                assert!(matches!(
+                    cli.command,
+                    Some(shellboy::cli::CliCommand::Shutdown)
+                ));
+                next.split_once("Next: ").unwrap().1
+            } else {
+                next
+            };
+            let argv = launch_arguments(next);
             assert_eq!(argv.first().map(String::as_str), Some("shellboy"));
             let launch = shellboy::cli::Cli::try_parse_from(argv).unwrap();
             assert!(launch.command.is_none());
@@ -504,6 +536,9 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
             connections, 1,
             "extra connections after the completed command"
         );
+        if let Some(owner) = owner {
+            owner.shutdown().await.unwrap();
+        }
     }
     // A bound, non-listening TCP port can time out on macOS rather than
     // refuse. Own a listening endpoint and reset the catalog request instead.
@@ -536,7 +571,7 @@ async fn check_only_gets_catalog_and_preserves_status_and_base_root_hint_without
 }
 
 #[test]
-fn setup_report_is_pure_and_minimal_template_matches_bundled_defaults() {
+fn setup_report_is_pure_and_shipped_template_does_not_select_a_connection() {
     use shellboy::{config::Config, config_setup};
     assert!(Config::default().indexing.auto_history);
     assert!(
@@ -549,16 +584,8 @@ fn setup_report_is_pure_and_minimal_template_matches_bundled_defaults() {
     let config = Config::parse(MINIMAL).unwrap();
     let full = Config::parse(TEMPLATE).unwrap();
     assert_eq!(full.ui.language, shellboy::shared::startup::UiLanguage::En);
-    assert_eq!(config.default_connection, full.default_connection);
-    assert_eq!(config.default_model, full.default_model);
-    assert_eq!(
-        config.connections["proxy"].base_url,
-        full.connections["proxy"].base_url
-    );
-    assert_eq!(
-        config.connections["proxy"].api_key_env,
-        full.connections["proxy"].api_key_env
-    );
+    assert!(full.connections.is_empty());
+    assert!(full.default_connection.is_none());
     let missing = report(
         &config,
         Some("proxy"),
@@ -760,11 +787,25 @@ language = 'ja'
         reason.details.as_ref().unwrap()["setup"]["config_path"],
         path.to_str().unwrap()
     );
+    assert!(reason.message.contains(&key_name));
+    let hint = reason.hint.as_deref().unwrap();
+    assert!(hint.contains("credentials set") && hint.contains("started"));
+    let next = hint
+        .split_once("run ")
+        .unwrap()
+        .1
+        .split_once(", then")
+        .unwrap()
+        .0;
+    let shutdown = shellboy::cli::Cli::try_parse_from(launch_arguments(next)).unwrap();
+    assert_eq!(shutdown.data_dir.unwrap(), root.path().join("data"));
+    assert!(matches!(
+        shutdown.command,
+        Some(shellboy::cli::CliCommand::Shutdown)
+    ));
     let notice = shellboy::config_setup::tui_error(&reason);
     assert!(
-        notice.contains(&key_name)
-            && notice.contains("未設定または空")
-            && notice.contains("config check"),
+        notice.contains(&key_name) && notice.contains("起動時") && notice.contains("shutdown"),
         "{notice}"
     );
     control.shutdown().await.unwrap();
@@ -835,4 +876,82 @@ fn clean_redraw_config_check_rejects_non_boolean_before_network() {
         .args(["config", "check"]));
     assert!(!ok && text.contains("clean_redraw"), "{text}");
     assert!(!root.path().join("xdg-data").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shipped_connection_blocks_pass_config_check() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let root = tempfile::tempdir().unwrap();
+    let mut names = Vec::new();
+    for block in TEMPLATE.split("\n\n") {
+        let lines: Vec<_> = block
+            .lines()
+            .filter_map(|line| line.strip_prefix("# "))
+            .filter(|line| line.starts_with('[') || line.contains(" = "))
+            .collect();
+        let Some(name) = lines
+            .iter()
+            .find_map(|line| line.strip_prefix("[connections.")?.strip_suffix(']'))
+        else {
+            continue;
+        };
+        names.push(name);
+        let raw = lines.join("\n");
+        let parsed = shellboy::config::Config::parse(&raw).unwrap();
+        let connection = &parsed.connections[name];
+        let path = root.path().join("block.toml");
+        let mut candidate = raw.replace("REPLACE_WITH_MODEL_ID", "fixture-model");
+        let server = if connection.agent.is_none() {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            candidate = candidate.replace(
+                &connection.base_url,
+                &format!("http://{}/v1", listener.local_addr().unwrap()),
+            );
+            Some(tokio::spawn(async move {
+                let (mut stream, _) =
+                    crate::test_watchdog::watchdog("template catalog request", listener.accept())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    assert!(request.len() < 16 * 1024);
+                    request.push(stream.read_u8().await.unwrap());
+                }
+                assert!(request.starts_with(b"GET /v1/models HTTP/1.1\r\n"));
+                let body = r#"{"data":[{"id":"fixture-model"}]}"#;
+                stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }))
+        } else {
+            None
+        };
+        std::fs::write(&path, candidate).unwrap();
+        let home = root.path().to_owned();
+        let key = connection.api_key_env.clone();
+        let (ok, response, text) = tokio::task::spawn_blocking(move || {
+            let mut cmd = command(&home);
+            if let Some(key) = key {
+                cmd.env(key, "fixture-key");
+            }
+            run(cmd.arg("--config").arg(path).args(["config", "check"]))
+        })
+        .await
+        .unwrap();
+        assert!(ok, "{name}: {text}");
+        assert_eq!(response["result"]["connection"], name);
+        if let Some(server) = server {
+            server.await.unwrap();
+        }
+    }
+    assert_eq!(
+        names,
+        [
+            "openai",
+            "anthropic",
+            "openrouter",
+            "ollama",
+            "lmstudio",
+            "agent"
+        ]
+    );
 }

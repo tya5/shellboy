@@ -1,14 +1,58 @@
-# Edit this file: replace the URL and model IDs.
-# Keys are read from environment variables; do not paste credentials here.
-default_connection = "proxy"
-default_model = "REPLACE_WITH_MODEL_ID"
+# Uncomment exactly one connection block and fill in its placeholders.
+# Put API keys in the named environment variables, not in this file.
 
-[connections.proxy]
-# api = "responses" # Or "chat_completions" (stateless history, no reasoning-item replay)
-# or "anthropic_messages" (native Anthropic API; see max_tokens).
-# max_tokens = 32768 # anthropic_messages only.
-base_url = "https://proxy.example/v1"
-api_key_env = "SHELLBOY_API_KEY"
+## OpenAI
+# https://developers.openai.com/api/reference/resources/responses
+# default_connection = "openai"
+# default_model = "REPLACE_WITH_MODEL_ID"
+# [connections.openai]
+# api = "responses"
+# base_url = "https://api.openai.com/v1"
+# api_key_env = "OPENAI_API_KEY"
+
+## Anthropic
+# https://platform.claude.com/docs/en/api/messages
+# default_connection = "anthropic"
+# default_model = "REPLACE_WITH_MODEL_ID"
+# [connections.anthropic]
+# api = "anthropic_messages"
+# base_url = "https://api.anthropic.com/v1"
+# api_key_env = "ANTHROPIC_API_KEY"
+# api_key_header = "x-api-key"
+
+## OpenRouter
+# https://openrouter.ai/docs/api_reference/overview
+# default_connection = "openrouter"
+# default_model = "REPLACE_WITH_MODEL_ID"
+# [connections.openrouter]
+# api = "chat_completions"
+# base_url = "https://openrouter.ai/api/v1"
+# api_key_env = "OPENROUTER_API_KEY"
+
+## Ollama
+# https://docs.ollama.com/api/openai-compatibility
+# default_connection = "ollama"
+# default_model = "REPLACE_WITH_MODEL_ID"
+# [connections.ollama]
+# api = "chat_completions"
+# base_url = "http://localhost:11434/v1"
+
+## LM Studio
+# https://lmstudio.ai/docs/developer/openai-compat
+# default_connection = "lmstudio"
+# default_model = "REPLACE_WITH_MODEL_ID"
+# [connections.lmstudio]
+# api = "chat_completions"
+# base_url = "http://127.0.0.1:1234/v1"
+
+## Installed agent
+# Use the command for your already installed Shellboy-compatible handler.
+# default_connection = "agent"
+# [connections.agent]
+# kind = "agent"
+# handler = { command = ["/path/to/installed-handler"] }
+
+## Optional settings (put connection-specific fields under the chosen connection)
 # Optional model-list filters (case-sensitive * and ?; direct IDs still work).
 # models.include = ["gpt-*"]
 # models.exclude = ["*-preview"]

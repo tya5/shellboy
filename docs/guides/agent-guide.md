@@ -1477,7 +1477,7 @@ the action automatically.
 Read settings with `shellboy config get`; it never returns a credential value. Change them with
 `shellboy config set` only when the user asked for that change, not to work around a problem you met. Before
 writing, show the current and new values of each field. Pass `result.file.content_hash` as `--expected-hash`.
-For hand-edited TOML, read `config get`: compare `file.values` with `loaded.values` and check `field_state` for pending changes and their application boundary. Only adopt when the user asked to apply the reviewed hand edits: `shellboy config adopt --expected-hash HASH` uses `file.content_hash`. It never rewrites the file and does not apply startup settings. `config set` does not adopt unrelated edits.
+For hand-edited TOML, read `config get`: compare `file.values` with `loaded.values` and check `field_state` for pending changes and their application boundary. Only adopt when the user asked to apply the reviewed hand edits: `shellboy config adopt --expected-hash HASH` uses `file.content_hash`. It never rewrites the file and does not apply startup settings. `config set` does not adopt unrelated edits. Fields can create a connection in one request only when the name is absent from both the saved file and the running configuration. Supply the complete definition together; a refusal leaves the file unchanged.
 Afterwards, distinguish the returned `changes`, `restart_required`, and
 `applied_to_running_owner`; the last can be true even if the file did not change.
 Follow the receipt hint. If reading individual changes, use `startup_consumer` only on rows with `restart_required: true`: reopen the TUI for `tui`, or restart the owner for `owner`. The result-level flag alone does not identify the action.

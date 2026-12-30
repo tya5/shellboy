@@ -26,7 +26,7 @@ To read the script first or install by hand, see [Download](#download). The inst
 
 > **Safety:** Shellboy has no command sandbox or per-command approval. Model commands run with your OS account's privileges. Use a dedicated account, container, or VM for valuable work. [Safety model](docs/guides/user-guide.md#safety-model)
 
-1. Run `shellboy config init` and open the `config_path` shown in its output. Set `base_url` to your API root (for example, `https://proxy.example/v1`) and `default_model` to your model ID. If a key is required, set `api_key_env` to the environment variable name and put the key itself in that variable. For a keyless endpoint, remove `api_key_env`. Optional: `shellboy config check` reads the model list without sending a conversation request. [First setup](docs/guides/configuration.md#first-setup-without-an-owner)
+1. Run `shellboy config init` and open the `config_path` shown in its output. Uncomment one connection block and fill in its placeholders. If it needs a key, set the environment variable named by `api_key_env`. Optional: `shellboy config check` reads the model list without sending a conversation request. [First setup](docs/guides/configuration.md#first-setup-without-an-owner)
 2. In a folder with a README you are happy to share with that endpoint, run `shellboy`.
 3. At "Ready for input", type "Summarize this folder's README in three bullets. Do not change files." and press Enter. This sends a model request and may incur charges.
 

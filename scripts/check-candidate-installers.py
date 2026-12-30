@@ -56,7 +56,7 @@ def check(assets, tag, schema, powershell=None):
     archive = f'shellboy-{tag}-{target}.{suffix}'
     with tempfile.TemporaryDirectory(prefix='shellboy-candidate-install-') as tmp:
         root = Path(tmp)
-        dest = root / 'isolated install directory'
+        dest = root / "isolated install's directory"
         env = {k: v for k, v in os.environ.items() if k != 'SHELLBOY_VERSION'}
         env.update(SHELLBOY_INSTALL_DIR=str(dest), CANDIDATE_ASSETS=str(assets),
                    CANDIDATE_TAG=tag, CANDIDATE_ARCHIVE=archive)
@@ -99,12 +99,20 @@ cp "$CANDIDATE_ASSETS/${url##*/}" "$out"
         first = run()
         if first.returncode:
             raise AssertionError(first.stdout + first.stderr)
+        setup = next(line for line in first.stdout.splitlines() if line.startswith('First setup: '))
+        first_command = setup.removeprefix('First setup: ').split(' config init', 1)[0]
         binary = dest / executable
+        expected_command = ("& '" + str(binary).replace("'", "''") + "'" if powershell
+                            else "'" + str(binary).replace("'", "'\\''") + "'")
+        assert first_command == expected_command, setup
         version = verify_version(binary, tag[1:], schema)
         original = binary.read_bytes()
+        env['PATH'] = str(dest) + os.pathsep + env['PATH']
         second = run()
         if second.returncode:
             raise AssertionError(second.stdout + second.stderr)
+        assert any(line.startswith('First setup: shellboy config init')
+                   for line in second.stdout.splitlines()), second.stdout
         backups = list(dest.glob(executable + '.backup-*'))
         assert len(backups) == 1 and backups[0].read_bytes() == original
         assert binary.read_bytes() == original

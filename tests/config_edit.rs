@@ -279,7 +279,7 @@ fn connection_spill_is_visible_and_editable_as_a_native_boolean() {
 
 #[test]
 fn the_commented_template_keeps_every_other_line() {
-    let edited = edit_text(TEMPLATE, &[change("default_model", json!("chosen"))]).unwrap();
+    let edited = edit_text(TEMPLATE, &[change("ui.language", json!("ja"))]).unwrap();
     let before: Vec<&str> = TEMPLATE.lines().collect();
     let after: Vec<&str> = edited.lines().collect();
     assert_eq!(before.len(), after.len());
@@ -289,7 +289,7 @@ fn the_commented_template_keeps_every_other_line() {
         .filter(|(old, new)| old != new)
         .collect();
     assert_eq!(different.len(), 1, "{different:?}");
-    assert!(different[0].1.contains("chosen"));
+    assert!(different[0].1.contains("ja"));
 }
 
 #[test]
@@ -2207,4 +2207,67 @@ async fn invalid_legacy_instructions_leave_the_owner_ready_and_can_be_corrected(
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn config_edit_creates_from_fields_only_when_name_is_absent_in_both() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = owner(root.path(), "http://127.0.0.1:1/v1").await;
+    let control = Control::new(&owner, root.path().into());
+    let file = root.path().join("config.toml");
+    let saved = std::fs::read_to_string(&file).unwrap()
+        + "\n[connections.saved]\nbase_url = 'http://127.0.0.1:1/v1'\n";
+    std::fs::write(&file, &saved).unwrap();
+    let apply_fields = async |changes: Vec<ConfigChange>| {
+        let op = format!(
+            "{}:{}",
+            owner.operation_epoch.current(),
+            uuid::Uuid::new_v4()
+        );
+        set(
+            &control,
+            &op,
+            ConfigSetArgs {
+                expected_hash: None,
+                changes,
+            },
+        )
+        .await
+    };
+    for (name, clue) in [("saved", "adopt"), ("new", "base_url")] {
+        let error = apply_fields(vec![change(
+            &format!("connections.{name}.api"),
+            json!("chat_completions"),
+        )])
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::ConfigInvalid);
+        assert!(format!("{} {:?}", error.message, error.hint).contains(clue));
+        assert_eq!(error.details.unwrap()["written"], false);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), saved);
+    }
+    apply_fields(vec![
+        change("connections.new.api", json!("chat_completions")),
+        change("connections.new.base_url", json!("http://127.0.0.1:1/v1")),
+    ])
+    .await
+    .unwrap();
+    let view = request(&control, Command::ConfigGet(ConfigGetArgs {})).await;
+    assert_eq!(
+        view["loaded"]["values"]["connections"]["new"]["api"],
+        "chat_completions"
+    );
+    assert!(
+        view["loaded"]["values"]["connections"]
+            .get("saved")
+            .is_none()
+    );
+    assert!(
+        Config::parse(&std::fs::read_to_string(&file).unwrap())
+            .unwrap()
+            .connections
+            .contains_key("new")
+    );
+    control.shutdown().await.unwrap();
+    owner.shutdown().await.unwrap();
 }

@@ -417,7 +417,7 @@ fn attach_error(message: &'static str) -> ApiError {
         .hint("Run shellboy serve explicitly for startup diagnostics")
 }
 
-fn profile_is_unowned(data: &std::path::Path) -> Result<bool, ApiError> {
+pub(crate) fn profile_is_unowned(data: &std::path::Path) -> Result<bool, ApiError> {
     use std::io::ErrorKind;
     match std::fs::symlink_metadata(data) {
         Ok(metadata) if metadata.is_dir() && !metadata.is_symlink() => {
