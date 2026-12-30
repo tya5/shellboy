@@ -11609,6 +11609,23 @@
         {
           "additionalProperties": false,
           "properties": {
+            "kind": {
+              "const": "reply_recovery_wait",
+              "type": "string"
+            },
+            "thread_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "thread_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "agent_background_ended": {
               "type": [
                 "boolean",

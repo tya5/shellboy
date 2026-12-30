@@ -10,6 +10,9 @@ pub enum NotificationDescriptor {
         input_operation_id: Option<String>,
     },
     RecoveryResumed,
+    ReplyRecoveryWait {
+        thread_id: String,
+    },
     ThreadSettingsChanged {
         changed_fields: Vec<NotificationSetting>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -176,6 +176,14 @@ producer snapshot. The ID names the triggering send, not a History node or the
 selected input frontier. See the [producer contract](notification-producer-predicates.md)
 and the [snapshot writer](https://github.com/tya5/shellboy/blob/3d4c7f984b6773016b716d2b495d5cf1bd0047e6/src/control/context.rs#L39-L81).
 
+`history.read`, `history.list`, and `history.window` may return a saved
+`provenance.notification` of `{"kind":"reply_recovery_wait","thread_id":"..."}`.
+The ID names the asked Thread and the time is `provenance.created_at` on the
+History node. This is a past fact, not a current recovery indicator: it does
+not change after Retry, answer, cancellation, or deletion of the asked Thread.
+Read the Thread or request for current state. Earlier notices without a saved
+descriptor remain unnamed; clients do not parse the model notice text.
+
 
 `HistoryRelationsArgs` はnode_id、必須relation（previous/next/sources/replacements）、limit既定50・最大200、任意cursor。`Page<RelationItem>` の各要素はnode_id/provenanceと、置換関係に限るreplacement_id/source_revision/source_hashを持つ。previous/nextは会話辺、sourcesはcompleted置換出力→出典、replacementsは出典→completed置換出力である。relation item直下のsource_revision/hashは置換記録時の出典witness、provenance.source_revisionは返却nodeの現在版であり区別する。cursorは対象node・relation・revisionとwatermarkに束縛し、追加関係を途中pageへ混入させない。履歴変更・無制限の祖先/子孫探索は含めない。採用経路は既存history.listで取得する。
 
