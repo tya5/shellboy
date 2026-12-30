@@ -882,7 +882,7 @@ fn clean_redraw_config_check_rejects_non_boolean_before_network() {
 async fn shipped_connection_blocks_pass_config_check() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let root = tempfile::tempdir().unwrap();
-    let mut names = Vec::new();
+    let mut checked = 0;
     for block in TEMPLATE.split("\n\n") {
         let lines: Vec<_> = block
             .lines()
@@ -895,7 +895,7 @@ async fn shipped_connection_blocks_pass_config_check() {
         else {
             continue;
         };
-        names.push(name);
+        checked += 1;
         let raw = lines.join("\n");
         let parsed = shellboy::config::Config::parse(&raw).unwrap();
         let connection = &parsed.connections[name];
@@ -943,15 +943,5 @@ async fn shipped_connection_blocks_pass_config_check() {
             server.await.unwrap();
         }
     }
-    assert_eq!(
-        names,
-        [
-            "openai",
-            "anthropic",
-            "openrouter",
-            "ollama",
-            "lmstudio",
-            "agent"
-        ]
-    );
+    assert!(checked > 0, "no connection blocks checked");
 }

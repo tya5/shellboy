@@ -49,6 +49,22 @@ def verify_assets(assets, tag):
     return entries, hashlib.sha256(sums).hexdigest()
 
 
+def verify_setup_command(output, binary, env, powershell, on_path):
+    line, = (line for line in output.splitlines() if ' config init' in line)
+    prefix = line.split(' config init', 1)[0]
+    command = prefix.partition(': ')[2] or prefix
+    if on_path:
+        assert command == 'shellboy', line
+    if powershell:
+        # The call operator introduces a path expression; PowerShell resolves it.
+        script = f"(Get-Command -ErrorAction Stop {command.removeprefix('& ')}).Source"
+        args = [powershell, '-NoProfile', '-NonInteractive', '-Command', script]
+    else:
+        args = ['sh', '-c', f'command -v {command}']
+    resolved = subprocess.check_output(args, env=env, text=True, timeout=30).strip()
+    assert Path(resolved).samefile(binary), (line, resolved)
+
+
 def check(assets, tag, schema, powershell=None):
     import platform
     entries, sums_digest = verify_assets(assets, tag)
@@ -99,20 +115,15 @@ cp "$CANDIDATE_ASSETS/${url##*/}" "$out"
         first = run()
         if first.returncode:
             raise AssertionError(first.stdout + first.stderr)
-        setup = next(line for line in first.stdout.splitlines() if line.startswith('First setup: '))
-        first_command = setup.removeprefix('First setup: ').split(' config init', 1)[0]
         binary = dest / executable
-        expected_command = ("& '" + str(binary).replace("'", "''") + "'" if powershell
-                            else "'" + str(binary).replace("'", "'\\''") + "'")
-        assert first_command == expected_command, setup
+        verify_setup_command(first.stdout, binary, env, powershell, on_path=False)
         version = verify_version(binary, tag[1:], schema)
         original = binary.read_bytes()
         env['PATH'] = str(dest) + os.pathsep + env['PATH']
         second = run()
         if second.returncode:
             raise AssertionError(second.stdout + second.stderr)
-        assert any(line.startswith('First setup: shellboy config init')
-                   for line in second.stdout.splitlines()), second.stdout
+        verify_setup_command(second.stdout, binary, env, powershell, on_path=True)
         backups = list(dest.glob(executable + '.backup-*'))
         assert len(backups) == 1 and backups[0].read_bytes() == original
         assert binary.read_bytes() == original

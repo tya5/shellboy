@@ -26,7 +26,7 @@ pub const TEMPLATE: &str = include_str!("../config.example.toml");
 pub const MINIMAL: &str = "default_connection = \"proxy\"\ndefault_model = \"REPLACE_WITH_MODEL_ID\"\n[connections.proxy]\nbase_url = \"https://proxy.example/v1\"\napi_key_env = \"SHELLBOY_API_KEY\"";
 pub const ROOT_HINT: &str = "Use the API root, e.g. https://proxy.example/v1, not https://proxy.example/v1/responses; Shellboy appends /models for checks and /responses or /chat/completions for conversations according to api. Check the proxy's API-root path.";
 pub const PRECEDENCE: &str = "config: --config > OS default; data-dir: --data-dir > SHELLBOY_DATA_DIR > TOML data_dir > OS default";
-pub const NEXT: &str = "shellboy config init -> edit the selected file and set the variable named by api_key_env if your endpoint needs a key; otherwise remove api_key_env -> shellboy config check -> start Shellboy (restart it if it is running); guide: shellboy docs get --id shellboy/configuration (use the same --config/--data-dir options)";
+pub const NEXT: &str = "shellboy config init -> uncomment and fill in one connection block; if it uses api_key_env, set that variable -> shellboy config check -> start Shellboy (restart it if it is running); guide: shellboy docs get --id shellboy/configuration (use the same --config/--data-dir options)";
 
 pub fn credential_set(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| !value.trim().is_empty())
@@ -143,18 +143,27 @@ fn owner_credential_advice(
         return None;
     }
     let name = setup.credential_env.as_deref()?;
-    let shutdown = shutdown_command(setup.data_dir.as_deref()?);
+    let data = setup.data_dir.as_deref()?;
+    let shutdown = shutdown_command(data);
+    let store = format!(
+        "shellboy --data-dir {} credentials set --connection NAME",
+        quote_path(data)
+    );
     Some(match language {
         UiLanguage::En => format!(
-            "{name} was missing or empty in the environment the owner started with. To use an environment key, run {shutdown}, then start Shellboy from the terminal that has the key. To continue without a restart, use shellboy credentials set for this connection."
+            "{name} was missing or empty in the environment the owner started with. To use an environment key, run {shutdown}, then start Shellboy from the terminal that has the key. To continue without a restart, pipe the key to {store}, replacing NAME with the connection name."
         ),
         UiLanguage::Ja => format!(
-            "オーナー起動時の環境では {name} が未設定または空でした。環境変数を使う場合は {shutdown} を実行し、キーを設定した端末から Shellboy を起動してください。再起動せずに続けるには、この接続に shellboy credentials set を使ってください。"
+            "オーナー起動時の環境では {name} が未設定または空でした。環境変数を使う場合は {shutdown} を実行し、キーを設定した端末から Shellboy を起動してください。再起動せずに続けるには、NAME を接続名に置き換え、キーを標準入力で {store} に渡してください。"
         ),
     })
 }
 
 pub fn tui_error(error: &ApiError) -> String {
+    tui_error_presentation(error).0
+}
+
+fn tui_error_presentation(error: &ApiError) -> (String, bool) {
     let language = error
         .details
         .as_ref()
@@ -171,20 +180,21 @@ pub fn tui_error(error: &ApiError) -> String {
         .and_then(|details| details.get("setup"))
         .and_then(|value| serde_json::from_value::<SetupReport>(value.clone()).ok())
         .map_or_else(
-            || error.message.clone(),
+            || (error.message.clone(), false),
             |report| {
-                owner_credential_advice(error, &report, language)
-                    .unwrap_or_else(|| report.render(language, None))
+                let message = owner_credential_advice(error, &report, language)
+                    .unwrap_or_else(|| report.render(language, None));
+                (message, true)
             },
         )
 }
 
 pub(crate) fn tui_error_details(error: &ApiError) -> String {
-    let message = tui_error(error);
+    let (message, presents_setup) = tui_error_presentation(error);
     let separator = "\n";
     let mut shown = format!("{message}{separator}{:?}", error.code);
     if let Some(hint) = &error.hint
-        && hint != &message
+        && !presents_setup
     {
         shown.push_str(separator);
         shown.push_str(hint);
