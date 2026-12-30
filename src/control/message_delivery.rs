@@ -207,7 +207,7 @@ pub(crate) fn joinable_agent_input(
 pub(crate) fn held_hint(reason: Option<&str>) -> &'static str {
     match reason {
         Some("run_completion") => {
-            "Wait for the target Run to finish; the message is already saved."
+            "Message saved. When the target Run would otherwise finish, it continues with this message in a new Turn."
         }
         Some(super::revisit::AGENT_TURN) => {
             "The agent's current Turn keeps its prompt; this saved message starts the next Turn."

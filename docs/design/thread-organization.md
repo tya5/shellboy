@@ -380,7 +380,7 @@ adopted design for stage 1; the sections above remain the study.
   Threads.
 - Auto-unarchive: the single new-Run branch of `assign_message` clears
   `archived_at` and records a `thread_unarchived` context entry
-  (`{reason:"run_started"}`). Only a message that actually starts a Run does: a message into an existing live Run, a held one, or a reply that is only queued does not. `--deliver complete` on an idle Thread is assigned `new_run` immediately, so it does unarchive; against a live Run it is held until the Run ends and does not.
+  (`{reason:"run_started"}`). Only a message that actually starts a Run does: a message into an existing live Run, a held one, or a reply that is only queued does not. `--deliver complete` on an idle Thread is assigned `new_run` immediately, so it does unarchive; against a live Run it waits until the Run would otherwise finish, then joins a new Turn of the same Run and does not unarchive the Thread.
 - List cursors are bound to the archived mode through the scope string; a cursor
   from another mode is `cursor_expired`.
 - TUI: Ctrl+A archives (with descendants, no confirmation: reversible) or, in the

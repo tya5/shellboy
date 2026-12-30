@@ -3299,7 +3299,7 @@ fn assign_message(
             status = DeliveryStatus::Held;
             reason = Some("stopping");
         } else if deliver == Deliver::Complete && !recovering {
-            // Revisit: unassigned until this Run ends (see control::revisit).
+            // Revisit: unassigned until this Run would otherwise finish.
             status = DeliveryStatus::Held;
             reason = Some(super::revisit::RUN_COMPLETION);
         } else {
