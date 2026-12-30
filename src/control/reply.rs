@@ -837,7 +837,7 @@ impl RecoveryNotices {
         thread: &str,
         run: &str,
         turn: &str,
-        generation: i64,
+        (generation, at): (i64, &str),
         reason: &Value,
     ) -> rusqlite::Result<()> {
         let live: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM run r JOIN turn u ON u.run_id=r.id WHERE r.id=?1 AND r.state='live' AND u.id=?2 AND u.interrupt_requested_at IS NULL)", params![run,turn], |r| r.get(0))?;
@@ -856,9 +856,6 @@ impl RecoveryNotices {
                 askers.entry(asker).or_default().push(row.get(0)?);
             }
         }
-        let at = reason["details"]["last_failure_at"]
-            .as_str()
-            .expect("saved failure time");
         for (asker, messages) in askers {
             let id = format!("reply-recovery-{turn}-{generation}-{asker}");
             let payload = json!({"kind":"reply_recovery_wait","observed_at":at,"change":{

@@ -109,7 +109,7 @@ pub(super) fn resume_recovery_turn_tx(
             && let Some(reason) = &parsed
         {
             let mut notices = super::reply::RecoveryNotices::default();
-            notices.record(tx, thread, run, turn, generation + 1, reason)?;
+            notices.record(tx, thread, run, turn, (generation + 1, at), reason)?;
             effects.changed_threads.extend(notices.changed);
             effects.quiet_wake_threads.extend(notices.wake);
             for thread in notices.execution.iter() {
@@ -316,7 +316,10 @@ pub(super) fn recover_turn_with_outputs(
             "recovery_wait",
             json!({"thread_id":thread,"run_id":run,"turn_id":turn,"generation":generation,"state":"recovery_wait","error":reason}),
         )?;
-        notices.record(tx, thread, run, turn, generation, &reason)?;
+        let at = reason["details"]["last_failure_at"]
+            .as_str()
+            .expect("saved failure time");
+        notices.record(tx, thread, run, turn, (generation, at), &reason)?;
     }
     Ok(changed > 0)
 }

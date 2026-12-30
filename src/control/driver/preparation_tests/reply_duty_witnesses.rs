@@ -1211,6 +1211,13 @@ async fn recovery_notice_witness(case: NoticeCase) {
         let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
         assert_eq!(notices.len(), 1);
         assert_eq!(notices[0].1["change"]["generation"], parked.generation + 1);
+        let asker_run = read(Command::RunGet(crate::protocol::RunTarget {
+            run_id: run.into(),
+        }))
+        .await
+        .unwrap();
+        assert_eq!(notices[0].1["at"], at.to_rfc3339());
+        assert_eq!(asker_run["context"]["created_at"], at.to_rfc3339());
         assert_eq!(
             notices[0].1["change"]["message_ids"],
             json!([request.message_id])
