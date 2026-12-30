@@ -111,11 +111,32 @@ impl AgentHandlers {
         tokio::sync::oneshot::Receiver<()>,
         tokio::sync::oneshot::Sender<()>,
     ) {
+        Self::fixture_cut(&self.publication_cut, thread, at).await
+    }
+
+    pub(super) async fn fixture_finish_cut(
+        &self,
+        thread: &str,
+        at: FinishCutAt,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        Self::fixture_cut(&self.finish_cut, thread, at).await
+    }
+
+    async fn fixture_cut(
+        cut: &Mutex<Option<FinishCut>>,
+        thread: &str,
+        at: FinishCutAt,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
         let (reached, observe) = tokio::sync::oneshot::channel();
         let (release, resume) = tokio::sync::oneshot::channel();
         assert!(
-            self.publication_cut
-                .lock()
+            cut.lock()
                 .await
                 .replace(FinishCut {
                     thread: thread.into(),
@@ -6627,12 +6648,7 @@ mod tests {
             assert_eq!(invoke(start(&key), None).await.0, json!({"kind":"refused","reason":"no_live_run"}));
 
             let pause = async |thread: &str, at| {
-                let (reached, wait) = tokio::sync::oneshot::channel();
-                let (resume, hold) = tokio::sync::oneshot::channel();
-                *control.agent_handlers.finish_cut.lock().await = Some(FinishCut {
-                    thread: thread.into(), at, reached, resume: hold,
-                });
-                (wait, resume)
+                control.agent_handlers.fixture_finish_cut(thread, at).await
             };
             let finish_command = |key: &HandlerKey, grant: &Value, background_pending| Command::AgentTurnFinish(FinishArgs {
                 handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,

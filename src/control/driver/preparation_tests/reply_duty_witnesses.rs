@@ -2217,3 +2217,404 @@ async fn drive_notice_attempt(
         .await;
     (turn, late)
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OutcomeWake {
+    BeforePreparation,
+    DuringWake,
+    Refused,
+    Stopped,
+}
+
+#[tokio::test]
+async fn reply_outcome_before_wake_preparation() {
+    crate::test_watchdog::watchdog(
+        "pending reply outcome after a completed unprompted wake",
+        reply_outcome_across_wake(OutcomeWake::BeforePreparation),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn reply_outcome_during_wake() {
+    crate::test_watchdog::watchdog(
+        "reply outcome arriving in an active unprompted wake",
+        reply_outcome_across_wake(OutcomeWake::DuringWake),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn reply_outcome_after_refused_wake() {
+    crate::test_watchdog::watchdog(
+        "pending reply outcome after refusal of an unprompted wake",
+        reply_outcome_across_wake(OutcomeWake::Refused),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn reply_outcome_after_stopped_wake() {
+    crate::test_watchdog::watchdog(
+        "pending reply outcome after Stop and later input",
+        reply_outcome_across_wake(OutcomeWake::Stopped),
+    )
+    .await
+    .unwrap();
+}
+
+async fn reply_outcome_across_wake(case: OutcomeWake) {
+    use crate::control::agent_handlers::{FinishCutAt, Slot, wake};
+    use crate::protocol::{RunTarget, WaitArgs, WaitCondition};
+    use crate::test_watchdog::watchdog;
+    use shellboy_protocol::agent::{FinishArgs, Outcome, TurnStartArgs};
+
+    let config = format!(
+        "[connections.outcome_agent]\nkind='agent'\nhandler.command={}\n",
+        serde_json::to_string(&[
+            std::env::current_exe().unwrap().to_str().unwrap(),
+            "--exact",
+            "control::agent_handlers::tests::idle_pull_child",
+        ])
+        .unwrap()
+    );
+    let (_root, owner, control, initial) =
+        fixture_with_config("http://127.0.0.1:1/v1", &config).await;
+    let d = ready(&control, &initial).await;
+    let d_attempt = start(&control, &d).await;
+    let b_thread = command(
+        &control,
+        Command::ThreadCreate(ThreadCreateArgs {
+            agents: None,
+            connection: Some("outcome_agent".into()),
+            cwd: None,
+            model: Some("fixture".into()),
+            effort: None,
+            parent_thread_id: None,
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    let thread = b_thread["thread_id"].as_str().unwrap();
+    let owed = ask(&control, origin(&owner, &d), thread).await;
+    let b = ready(&control, &owed).await;
+    let start_driver = async |run: &str| {
+        let slot = control
+            .live
+            .register_or_nudge_driver(thread, run.into(), &control.stop)
+            .await
+            .unwrap();
+        let task = tokio::spawn(Box::pin(drive(
+            control.clone(),
+            thread.into(),
+            slot.clone(),
+        )));
+        (slot, task)
+    };
+    let (initial_slot, initial_task) = start_driver(&b.run).await;
+    let handler_slot = Slot::turn("outcome_agent", thread);
+    let publication = control.waits.keyed.subscribe([wake(&handler_slot)]);
+    let handler_after = async |previous: Option<&str>| loop {
+        if let Some(handler) = control.agent_handlers.fixture_handler(&handler_slot).await
+            && previous != Some(handler.token.as_str())
+        {
+            break handler;
+        }
+        watchdog(
+            "delegated handler publication",
+            publication.notify.notified(),
+        )
+        .await
+        .unwrap();
+    };
+    let invoke = async |command| {
+        let reply = control
+            .request(Request::new(
+                format!("{}:{}", control.store.operation_epoch.current(), id()),
+                command,
+            ))
+            .await;
+        reply.result.unwrap_or_else(|| panic!("{:?}", reply.error))
+    };
+    let pull = async |handler| {
+        invoke(Command::AgentTurnWait(shellboy_protocol::agent::WaitArgs {
+            input: false,
+            handler,
+            attempt_id: None,
+        }))
+        .await
+    };
+    let finish_grant = async |handler, grant: &Value, outcome, background_pending| {
+        invoke(Command::AgentTurnFinish(FinishArgs {
+            handler,
+            attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+            outcome,
+            failure_reason: None,
+            usage: None,
+            reported_selection: None,
+            context: None,
+            background_pending,
+        }))
+        .await
+    };
+    let reply_wait = |timeout_ms| {
+        Command::Wait(WaitArgs {
+            conditions: vec![WaitCondition::ReplyReceived {
+                message_id: owed.message_id.clone(),
+            }],
+            timeout_ms,
+            settlement_cursor: None,
+        })
+    };
+    let assert_reply_open = async || {
+        assert_eq!(invoke(reply_wait(0)).await["status"], "timeout");
+    };
+    let wait_end = async |run: &str| {
+        let end = invoke(Command::Wait(WaitArgs {
+            conditions: vec![WaitCondition::RunEnded { run_id: run.into() }],
+            timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
+            settlement_cursor: None,
+        }))
+        .await;
+        assert_eq!(end["status"], "satisfied");
+    };
+
+    let opener = handler_after(None).await;
+    let original = pull(opener.clone()).await;
+    assert_eq!(original["turn_id"], b.turn);
+    let question = ask(&control, origin(&owner, &b), &create(&control).await).await;
+    let c = ready(&control, &question).await;
+    let c_attempt = start(&control, &c).await;
+    step(&control, &c, &c_attempt).await;
+    assert_eq!(
+        finish_grant(opener, &original, Outcome::Completed, false).await["kind"],
+        "reported"
+    );
+    wait_end(&b.run).await;
+    initial_task.await.unwrap().unwrap();
+    control
+        .live
+        .remove_driver_if_current(thread, &initial_slot.id)
+        .await;
+    assert_eq!(
+        details(&control, &owed.message_id).await["reply"]["state"],
+        "awaiting_own_ask"
+    );
+
+    let wait_operation = format!("{}:{}", control.store.operation_epoch.current(), id());
+    let parked = control.observe_wait_park(&wait_operation);
+    let reply_waiter = tokio::spawn({
+        let control = control.clone();
+        let request = Request::new(
+            wait_operation,
+            reply_wait(crate::protocol::DEFAULT_WAIT_TIMEOUT_MS),
+        );
+        async move { control.request(request).await }
+    });
+    watchdog("asker wait parked before the wake", parked)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let later = send(&control, thread).await;
+    let wake_run = later.run_id.unwrap();
+    let (mut driver_slot, mut task) = start_driver(&wake_run).await;
+    let opener = handler_after(None).await;
+    let background = pull(opener.clone()).await;
+    assert_eq!(background["run_id"], wake_run);
+    assert_eq!(
+        finish_grant(opener.clone(), &background, Outcome::Completed, true).await["kind"],
+        "reported"
+    );
+
+    let end_question = async || {
+        command(
+            &control,
+            Command::RunStop(RunStopTarget::exact(c.run.clone())),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(stop_without_driver(&control, &c.run).await);
+        assert_eq!(
+            details(&control, &question.message_id).await["reply"]["state"],
+            "ignored"
+        );
+        assert_eq!(
+            details(&control, &owed.message_id).await["reply"]["state"],
+            "pending"
+        );
+    };
+    let boundary = control.boundary(thread).await;
+    let hold = if matches!(case, OutcomeWake::BeforePreparation | OutcomeWake::Refused) {
+        Some(boundary.lock().await)
+    } else {
+        None
+    };
+    let refusal_cut = if case == OutcomeWake::Refused {
+        Some(
+            control
+                .agent_handlers
+                .fixture_publication_cut(thread, FinishCutAt::Published)
+                .await,
+        )
+    } else {
+        None
+    };
+    let started = invoke(Command::AgentTurnStart(TurnStartArgs {
+        handler: opener.clone(),
+    }))
+    .await;
+    assert_eq!(started["kind"], "started");
+    if hold.is_some() {
+        end_question().await;
+    }
+    drop(hold);
+
+    let count_outcome = |grant: &Value| {
+        grant["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| {
+                let event = item
+                    .pointer("/content/0/text")?
+                    .as_str()?
+                    .strip_prefix("Shellboy event v1: ")?;
+                serde_json::from_str::<Value>(event).ok()
+            })
+            .filter(|event| {
+                event["payload"]["kind"] == "reply_outcome"
+                    && event["payload"]["message_id"] == question.message_id
+            })
+            .count()
+    };
+    let (handler, run) = if let Some((published, release)) = refusal_cut {
+        watchdog(
+            "unprompted wake grant published before first pull",
+            published,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        control.agent_handlers.fixture_exit(&handler_slot).await;
+        release.send(()).unwrap();
+        (handler_after(Some(&opener.token)).await, wake_run.clone())
+    } else {
+        let grant = pull(opener.clone()).await;
+        assert_eq!(grant["turn_id"], started["turn_id"]);
+        assert_eq!(grant["trigger"], "agent");
+        assert_eq!(
+            count_outcome(&grant),
+            0,
+            "an unprompted grant took the reply outcome"
+        );
+        assert_reply_open().await;
+        if case == OutcomeWake::Stopped {
+            let (swept, release) = control
+                .agent_handlers
+                .fixture_finish_cut(thread, FinishCutAt::Swept)
+                .await;
+            invoke(Command::RunStop(RunStopTarget::exact(wake_run.clone()))).await;
+            let (cancelled, ()) = tokio::join!(
+                finish_grant(opener.clone(), &grant, Outcome::Cancelled, false),
+                async {
+                    watchdog(
+                        "stopping Run swept its agent slot before terminal settlement",
+                        swept,
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    end_question().await;
+                    assert_reply_open().await;
+                    release.send(()).unwrap();
+                }
+            );
+            assert_eq!(cancelled["kind"], "cancelled");
+            wait_end(&wake_run).await;
+            assert_eq!(
+                invoke(Command::RunGet(RunTarget {
+                    run_id: wake_run.clone()
+                }))
+                .await["state"],
+                "stopped"
+            );
+            assert_reply_open().await;
+            task.await.unwrap().unwrap();
+            control
+                .live
+                .remove_driver_if_current(thread, &driver_slot.id)
+                .await;
+            let later = send(&control, thread).await;
+            let run = later.run_id.unwrap();
+            assert_ne!(run, wake_run);
+            (driver_slot, task) = start_driver(&run).await;
+            (handler_after(Some(&opener.token)).await, run)
+        } else {
+            if case == OutcomeWake::DuringWake {
+                end_question().await;
+            }
+            assert_reply_open().await;
+            assert_eq!(
+                finish_grant(opener.clone(), &grant, Outcome::Completed, false).await["kind"],
+                "reported"
+            );
+            (opener, wake_run.clone())
+        }
+    };
+
+    assert_reply_open().await;
+    let prompted = pull(handler.clone()).await;
+    assert_eq!(prompted["trigger"], "input");
+    assert_eq!(prompted["run_id"], run);
+    assert_ne!(prompted["turn_id"], started["turn_id"]);
+    assert_eq!(count_outcome(&prompted), 1);
+    if case == OutcomeWake::Refused {
+        let refused = invoke(Command::TurnGet(crate::protocol::TurnTarget {
+            turn_id: started["turn_id"].as_str().unwrap().into(),
+        }))
+        .await;
+        assert_eq!(refused["state"], "failed");
+    }
+    let reply_from = Origin {
+        turn_id: prompted["turn_id"].as_str().unwrap().into(),
+        run_id: run.clone(),
+        ..origin(&owner, &b)
+    };
+    let answered = answer(&control, reply_from.clone(), &owed.message_id)
+        .await
+        .unwrap();
+    let settled = reply_waiter.await.unwrap().result.unwrap();
+    assert_eq!(settled["status"], "satisfied");
+    assert_eq!(settled["matched"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        details(&control, &owed.message_id).await["reply"]["node_id"],
+        answered["message_id"]
+    );
+    assert!(
+        answer(&control, reply_from, &owed.message_id)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        finish_grant(handler, &prompted, Outcome::Completed, false).await["kind"],
+        "reported"
+    );
+    wait_end(&run).await;
+    assert_eq!(
+        invoke(Command::RunGet(RunTarget { run_id: run })).await["turn_id"],
+        prompted["turn_id"]
+    );
+    task.await.unwrap().unwrap();
+    control
+        .live
+        .remove_driver_if_current(thread, &driver_slot.id)
+        .await;
+    finish(&control, &d, &d_attempt).await;
+    close(control, owner).await;
+}
