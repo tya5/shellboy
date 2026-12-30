@@ -517,7 +517,7 @@ impl Snapshot {
         if tx.execute("UPDATE turn SET state='running' WHERE id=?1 AND generation=?2 AND state IN ('preparing','running','waiting')",params![self.turn,self.generation])? != 1 {
             return Err(ApiError::new(ErrorCode::OperationConflict,"Turn changed before attempt admission").into());
         }
-        let mut manifest = json!({"receipts":self.receipts,"events":self.events,"attachments":attempt_attachments.manifest,"input_characters":input_characters,"history_characters":history_characters});
+        let mut manifest = json!({"receipts":self.receipts,"events":self.events.as_slice(),"attachments":attempt_attachments.manifest,"input_characters":input_characters,"history_characters":history_characters});
         // Enough to rebuild this request later from saved state (#137): which
         // path nodes were replayed, and the cwd its context line named.
         if let Some(replay) = &self.input {
