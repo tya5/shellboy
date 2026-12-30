@@ -930,6 +930,12 @@ pub(super) async fn drive(
         }
         Err(error) => return DriveOutcome::Refused(Refusal::Grant(error)),
     };
+    if snapshot.selected_input.bytes > crate::protocol::MAX_FRAME_BYTES {
+        return DriveOutcome::Refused(Refusal::Grant(ApiError::new(
+            ErrorCode::InputLimit,
+            "Agent Turn input exceeds the assembly limit",
+        )));
+    }
     let loaded = {
         let thread = snapshot.thread.clone();
         let turn = snapshot.turn.clone();

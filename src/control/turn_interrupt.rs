@@ -2,7 +2,8 @@
 use super::*;
 use rusqlite::{OptionalExtension, params};
 
-type PreparedEvents = Arc<Mutex<Option<(i64, Arc<Vec<String>>)>>>;
+type PreparedInputCut = (i64, Arc<Vec<String>>);
+type PreparedEvents = Arc<Mutex<Option<PreparedInputCut>>>;
 
 #[derive(Clone)]
 pub(super) struct TurnBinding {
@@ -16,6 +17,15 @@ impl DriverSlot {
         &self,
         control: &Control,
         turn: &str,
+    ) -> Result<TurnBinding, ApiError> {
+        self.bind_turn_with_input(control, turn, None).await
+    }
+
+    pub(super) async fn bind_turn_with_input(
+        &self,
+        control: &Control,
+        turn: &str,
+        prepared: Option<PreparedInputCut>,
     ) -> Result<TurnBinding, ApiError> {
         let binding = {
             let mut current = self.turn.lock().await;
@@ -32,6 +42,9 @@ impl DriverSlot {
                 binding
             }
         };
+        if let Some(prepared) = prepared {
+            *binding.prepared_events.lock().await = Some(prepared);
+        }
         let target = turn.to_owned();
         let requested = control
             .store
@@ -267,7 +280,7 @@ pub(super) async fn acknowledge_with_report(
             && prepared_turn == turn && prepared_generation == generation - 1 {
             admitted.extend(events.iter().cloned());
         }
-        for event in &admitted { message_delivery::settle_pending_notification_tx(&tx,event,&run)?; }
+        for event in &admitted { message_delivery::settle_notification_tx(&tx,event,&run,None)?; }
         tx.execute("UPDATE turn SET state='stopped',ended_at=?2 WHERE id=?1",params![turn,at])?;
         message_delivery::repair_terminal_tx(&tx,&at)?;
         let mut effects = super::db::MutationResult::default();

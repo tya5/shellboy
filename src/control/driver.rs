@@ -356,7 +356,7 @@ async fn drive_inner(
         if wake.is_none() {
             wake = ChosenWake::from_snapshot(&snapshot);
         }
-        let turn_binding = slot.bind_turn(&control, &snapshot.turn).await?;
+        let turn_binding = snapshot.bind_input(&control, &slot).await?;
         if turn_binding.cancel.is_cancelled() {
             continue;
         }
@@ -892,6 +892,10 @@ impl RequestCaller for ConversationCaller<'_, '_> {
             else {
                 return Ok(None);
             };
+            let binding = refreshed.bind_input(self.control, self.slot).await?;
+            if binding.cancel.is_cancelled() {
+                return Ok(None);
+            }
             if refreshed.turn != self.snapshot.turn
                 || refreshed.generation != self.snapshot.generation
                 || refreshed.selection != self.snapshot.selection
@@ -1393,13 +1397,6 @@ async fn next_with_clients(
             .map(|()| Next::Recheck),
         Ok((Next::UnconfirmedAgentCleanup, _)) => Err(super::agent_handlers::unconfirmed_cleanup()),
         Ok((next, choice)) => {
-            if let Next::Ready(snapshot) = &next
-                && let Some(slot) = control.live.driver_for_run(&thread_id, &run_target).await
-            {
-                let binding = slot.bind_turn(control, &snapshot.turn).await?;
-                *binding.prepared_events.lock().await =
-                    Some((snapshot.generation, snapshot.events.clone()));
-            }
             if let (Next::Ready(_), Choice::Fresh(decision)) = (&next, choice) {
                 control
                     .acknowledge_ended_agent_work(decision.ended_work)
@@ -1503,7 +1500,7 @@ fn fail_recovery_notice_tx(
         return Ok(false);
     }
     for event in notices {
-        super::message_delivery::settle_pending_notification_tx(tx, event, &target.run)?;
+        super::message_delivery::settle_notification_tx(tx, event, &target.run, None)?;
     }
     Ok(true)
 }
