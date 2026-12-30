@@ -669,6 +669,12 @@ async fn interruption_after_outcome_admission_retires_the_notice_and_keeps_the_o
     )
     .await;
     let outcome_run = f.live_run("worker").await;
+    let slot = f
+        .control
+        .live
+        .register_or_nudge_driver("worker", outcome_run.clone(), &f.control.stop)
+        .await
+        .unwrap();
     let handling = f.admit("worker", &outcome_run).await;
     let notice = format!("reply-outcome-{question}");
     assert!(handling.events.contains(&notice));
@@ -678,19 +684,20 @@ async fn interruption_after_outcome_admission_retires_the_notice_and_keeps_the_o
     );
 
     // A human interrupts the Turn that admitted the notice, before adoption.
-    let turn = handling.turn.clone();
-    f.control
-        .store
-        .database
-        .call(move |db| {
-            db.execute(
-                "UPDATE turn SET interrupt_requested_at='interrupt' WHERE id=?1",
-                [turn],
-            )?;
-            Ok(())
-        })
+    let binding = handling.bind_input(&f.control, &slot).await.unwrap();
+    let interrupted = f
+        .control
+        .request(Request::new(
+            format!("{}:interrupt-outcome", f.owner.operation_epoch.current()),
+            Command::TurnInterrupt(crate::protocol::TurnTarget {
+                turn_id: handling.turn.clone(),
+            }),
+        ))
         .await
+        .result
         .unwrap();
+    assert_eq!(interrupted["requested"], true);
+    assert!(binding.cancel.is_cancelled());
     super::super::turn_interrupt::acknowledge(&f.control, "worker", &outcome_run)
         .await
         .unwrap();
@@ -716,5 +723,9 @@ async fn interruption_after_outcome_admission_retires_the_notice_and_keeps_the_o
     let reply = f.reply_fact(&duty).await.0;
     assert_eq!(reply["state"], "pending");
     assert_eq!(reply["owner_run_id"], outcome_run.as_str());
+    f.control
+        .live
+        .remove_driver_if_current("worker", &slot.id)
+        .await;
     f.shutdown().await;
 }
