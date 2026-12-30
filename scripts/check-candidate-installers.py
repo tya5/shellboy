@@ -5,6 +5,7 @@ Downloads are a strict local mirror of the candidate's intended release URLs;
 this does not claim unpublished URLs work. Native binaries/archives are real.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -49,20 +50,42 @@ def verify_assets(assets, tag):
     return entries, hashlib.sha256(sums).hexdigest()
 
 
-def verify_setup_command(output, binary, env, powershell, on_path):
-    line, = (line for line in output.splitlines() if ' config init' in line)
-    prefix = line.split(' config init', 1)[0]
-    command = prefix.partition(': ')[2] or prefix
-    if on_path:
-        assert command == 'shellboy', line
-    if powershell:
-        # The call operator introduces a path expression; PowerShell resolves it.
-        script = f"(Get-Command -ErrorAction Stop {command.removeprefix('& ')}).Source"
-        args = [powershell, '-NoProfile', '-NonInteractive', '-Command', script]
-    else:
-        args = ['sh', '-c', f'command -v {command}']
-    resolved = subprocess.check_output(args, env=env, text=True, timeout=30).strip()
-    assert Path(resolved).samefile(binary), (line, resolved)
+def verify_setup_command(output, root, binary, env, powershell, on_path):
+    launcher = shutil.which(powershell or 'sh', path=env['PATH'])
+    assert launcher, f'Missing setup shell: {powershell or "sh"}'
+    # Use the first setup invocation on each line; other examples can coexist.
+    for line in output.splitlines():
+        prefix, marker, _ = line.partition(' config init')
+        if not marker:
+            continue
+        command = prefix.partition(': ')[2] or prefix
+        if (command == 'shellboy') != on_path:
+            continue
+        invocation = command + marker
+        if powershell:
+            encoded = base64.b64encode(invocation.encode('utf-16-le')).decode('ascii')
+            args = [launcher, '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]
+        else:
+            args = [launcher, '-c', invocation]
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            home = Path(tmp).resolve()
+            setup_env = dict(env, HOME=str(home), USERPROFILE=str(home),
+                             APPDATA=str(home / 'appdata'), LOCALAPPDATA=str(home / 'localappdata'),
+                             XDG_CONFIG_HOME=str(home / 'config'), XDG_DATA_HOME=str(home / 'data'),
+                             PATH=str(binary.parent if on_path else home))
+            result = subprocess.run(args, cwd=home, env=setup_env, capture_output=True,
+                                    text=True, encoding='utf-8', timeout=30)
+            if result.returncode:
+                continue
+            try:
+                reply = json.loads(result.stdout)
+                path = Path(reply['result']['config_path']).resolve()
+                if (reply['ok'] and reply['result']['created'] and path.is_relative_to(home)
+                        and path.is_file() and path.stat().st_size > 0):
+                    return
+            except (ValueError, KeyError, TypeError):
+                continue
+    raise AssertionError(f'No runnable config init invocation (on PATH: {on_path}): {output}')
 
 
 def check(assets, tag, schema, powershell=None):
@@ -116,14 +139,14 @@ cp "$CANDIDATE_ASSETS/${url##*/}" "$out"
         if first.returncode:
             raise AssertionError(first.stdout + first.stderr)
         binary = dest / executable
-        verify_setup_command(first.stdout, binary, env, powershell, on_path=False)
+        verify_setup_command(first.stdout, root, binary, env, powershell, on_path=False)
         version = verify_version(binary, tag[1:], schema)
         original = binary.read_bytes()
         env['PATH'] = str(dest) + os.pathsep + env['PATH']
         second = run()
         if second.returncode:
             raise AssertionError(second.stdout + second.stderr)
-        verify_setup_command(second.stdout, binary, env, powershell, on_path=True)
+        verify_setup_command(second.stdout, root, binary, env, powershell, on_path=True)
         backups = list(dest.glob(executable + '.backup-*'))
         assert len(backups) == 1 and backups[0].read_bytes() == original
         assert binary.read_bytes() == original
