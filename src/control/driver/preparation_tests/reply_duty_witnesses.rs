@@ -1278,15 +1278,20 @@ async fn recovery_notice_witness(case: NoticeCase) {
         "pending"
     );
     if case == NoticeCase::AssemblyLimit {
-        let (thread, run) = (asker.thread.clone(), run.clone());
-        let turn = control.store.database.call(move |db| {
+        let saved = read(Command::RunGet(crate::protocol::RunTarget {
+            run_id: run.clone(),
+        }))
+        .await
+        .unwrap();
+        let turn = saved["turn_id"].as_str().unwrap().to_owned();
+        let (thread, target) = (asker.thread.clone(), turn.clone());
+        control.store.database.call(move |db| {
             let tx = db.transaction()?;
             let at = now();
-            let turn = crate::control::state::create_turn_tx(&tx, &thread, &run, &at, &at, None)?;
             let oversized = "x".repeat(crate::protocol::MAX_FRAME_BYTES - std::mem::size_of::<String>() + 1);
-            history::append_node(&tx, &thread, &oversized, Some(&turn), "event", &json!({"role":"developer","content":[{"type":"input_text","text":"oversized ID fixture"}]}), &at)?;
+            history::append_node(&tx, &thread, &oversized, Some(&target), "event", &json!({"role":"developer","content":[{"type":"input_text","text":"oversized ID fixture"}]}), &at)?;
             tx.commit()?;
-            Ok(turn)
+            Ok(())
         }).await.unwrap();
         control
             .live
