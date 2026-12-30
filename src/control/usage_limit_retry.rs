@@ -210,7 +210,7 @@ fn step(
 }
 
 pub(super) async fn drive(
-    owner: &super::Control,
+    owner: &std::sync::Arc<super::Control>,
     now: impl FnOnce() -> DateTime<Utc> + Send + 'static,
 ) -> Result<Step, crate::storage::StorageError> {
     if !owner.store.config.recovery.auto_retry_usage_limit {
@@ -219,12 +219,12 @@ pub(super) async fn drive(
     let stop = owner.stop.clone();
     let wakes = owner.waits.keyed.clone();
     let clock = owner.change_clock.clone();
-    owner
+    let (result, effects) = owner
         .store
         .database
         .call(move |db| {
             if stop.is_cancelled() {
-                return Ok(Step::Waiting(None));
+                return Ok((Step::Waiting(None), None));
             }
             let tx = db.transaction()?;
             let mut effects = super::db::MutationResult::default();
@@ -234,19 +234,23 @@ pub(super) async fn drive(
                 clock.record_lifecycle_commit(
                     db,
                     effects.changed_threads.iter().map(String::as_str),
-                    [thread.as_str()],
+                    std::iter::once(thread.as_str()).chain(effects.execution_threads.iter()),
                     Some(&effects.named_requests),
                 );
                 wakes.publish(
                     keys.iter()
                         .cloned()
-                        .chain(effects.wait_keys)
+                        .chain(std::mem::take(&mut effects.wait_keys))
                         .chain([super::wait::wakes::Key::CallerInput(thread.clone())]),
                 );
             }
-            Ok(result)
+            Ok((result, Some(effects)))
         })
-        .await
+        .await?;
+    if matches!(result, Step::Admitted(..)) {
+        owner.apply_effects(effects).await;
+    }
+    Ok(result)
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

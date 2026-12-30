@@ -36,19 +36,8 @@ pub(super) fn create_turn_tx(
 /// Authorization, context actor and wake policy remain at each admission caller.
 pub(super) fn resume_recovery_turn_tx(
     tx: &rusqlite::Transaction<'_>,
-    thread: &str,
-    run: &str,
-    turn: &str,
-    generation: i64,
-    at: &str,
-) -> Result<bool, StorageError> {
-    resume_recovery_turn_with_retry_tx(tx, (thread, run, turn, generation), false, at)
-}
-
-pub(super) fn resume_recovery_turn_with_retry_tx(
-    tx: &rusqlite::Transaction<'_>,
     (thread, run, turn, generation): (&str, &str, &str, i64),
-    human_retry: bool,
+    (human_retry, auto_retry, effects): (bool, bool, &mut super::db::MutationResult),
     at: &str,
 ) -> Result<bool, StorageError> {
     use super::usage_limit_retry as usage;
@@ -67,6 +56,7 @@ pub(super) fn resume_recovery_turn_with_retry_tx(
     let mut parsed: Option<Value> = reason
         .as_deref()
         .and_then(|text| serde_json::from_str(text).ok());
+    let was_automatic = auto_retry && parsed.as_ref().and_then(usage::eligible_reset).is_some();
     let consumed_now = parsed.as_mut().is_some_and(|reason| {
         let Some(reset) = usage::reset(reason) else {
             return false;
@@ -93,7 +83,7 @@ pub(super) fn resume_recovery_turn_with_retry_tx(
             (
                 "recovery_wait",
                 if consumed_now {
-                    parsed.map(|value| value.to_string())
+                    parsed.as_ref().map(Value::to_string)
                 } else {
                     reason
                 },
@@ -114,6 +104,18 @@ pub(super) fn resume_recovery_turn_with_retry_tx(
     )?;
     if changed == 1 {
         tx.execute("DELETE FROM turn_foreground_hold WHERE turn_id=?1", [turn])?;
+        if state == "recovery_wait"
+            && was_automatic
+            && let Some(reason) = &parsed
+        {
+            let mut notices = super::reply::RecoveryNotices::default();
+            notices.record(tx, thread, run, turn, generation + 1, reason)?;
+            effects.changed_threads.extend(notices.changed);
+            effects.quiet_wake_threads.extend(notices.wake);
+            for thread in notices.execution.iter() {
+                effects.execution_threads.record(thread.to_owned());
+            }
+        }
     }
     // The caller rolls back the receipt batch if the transition writes no row.
     Ok(changed == 1)

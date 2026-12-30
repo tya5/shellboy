@@ -243,7 +243,17 @@ pub(super) async fn acknowledge_with_report(
         if group_running{return Ok(CancellationSettlement::NotOwned);}
         let at=state::now();
         // Settle only notifications that were already in this Turn's input.
-        let admitted:Vec<String>=tx.prepare("SELECT event_id FROM delivery WHERE recipient_id=?1 AND state='pending' AND (included_attempt_id IN (SELECT id FROM model_attempt WHERE turn_id=?2) OR event_id IN (SELECT json_extract(payload_json,'$.event_id') FROM node WHERE turn_id=?2 AND kind='event'))")?.query_map(params![run,turn],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        // Selecting the Turn's own start observation is part of the input
+        // transaction, even if the first attempt has not been admitted yet.
+        let prepared: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM node n JOIN thread_path p ON p.node_id=n.id
+                           WHERE p.thread_id=?1 AND n.turn_id=?2 AND n.notification_event_id=?2)",
+            params![thread,turn], |row| row.get(0),
+        )?;
+        let mut admitted: std::collections::BTreeSet<String> = tx.prepare("SELECT event_id FROM delivery WHERE recipient_id=?1 AND state='pending' AND included_attempt_id IN (SELECT id FROM model_attempt WHERE turn_id=?2)")?.query_map(params![run,turn],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        if prepared {
+            admitted.extend(message_delivery::turn_input(&tx, &thread, &run, &turn)?.filter(|item| item.selected && item.pending).filter_map(|item| item.event));
+        }
         for event in &admitted { message_delivery::settle_notification_tx(&tx,event,&run,None)?; }
         tx.execute("UPDATE turn SET state='stopped',ended_at=?2 WHERE id=?1",params![turn,at])?;
         message_delivery::repair_terminal_tx(&tx,&at)?;

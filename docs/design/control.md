@@ -729,10 +729,19 @@ recovery never resets the count or starts a Run merely because it had a ceiling.
 
 The recovery-wait write stages one `reply_recovery_wait` context notice per
 live model asker of an applied request owned by the parking Run, unless Core
-can resume this wait itself. It saves idle asker activation in the transaction,
-wakes after commit, and never
-resumes parked or stopping askers. If a Turn fails after preparation with at least one admitted recovery notice,
-no assigned or applied message, and no other driving notice, it fails without
-parking and settles those notices. Preparation failure still parks normally;
-Retry can admit the pending notice. Restart does not start a
-Run for a saved notice.
+can resume this wait itself. If consuming a usage-limit reset leaves held
+input beyond the one-batch admission limit, the same transition stages the
+notice for the new, manual-wait generation. It saves idle asker activation in
+the transaction, wakes after commit, and never resumes parked or stopping askers. A Turn's selected input is its own input nodes, messages carried forward after
+interruption, and the original selected nodes of its pending recovery notices,
+in path order without duplicates. Delegated grants, attempt linking and notice
+settlement use this membership. A carried message protects the new Turn's
+recovery without changing the receipt's original assignment.
+
+A wake refused before its first attempt leaves the notice pending, whether it
+was linked before refusal or arrived later. It can drive the next ordinary Turn,
+which reuses the linked node. A failure after preparation with only recovery
+notices ends that Turn and settles those notices; it cannot drive another one.
+A preparation failure still parks normally and Retry can admit pending notices.
+Restart preserves the notices and links for the next admitted Turn but does not
+start a Run for them.

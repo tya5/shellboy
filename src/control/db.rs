@@ -2318,7 +2318,13 @@ impl Store {
             Command::RunRetry(args) => {
                 run_action::check_selection(tx, &args.run_id, args.expected_selection.as_ref())?;
                 check_expected_turn(tx, &args.run_id, args.expected_turn.as_ref())?;
-                retry_run(tx, &args.run_id, caller, now)
+                retry_run(
+                    tx,
+                    &args.run_id,
+                    caller,
+                    now,
+                    self.config.recovery.auto_retry_usage_limit,
+                )
             }
             Command::CompactPreview(_) => Err(error(
                 ErrorCode::InvalidState,
@@ -3089,7 +3095,12 @@ impl Store {
                 caller,
                 args,
                 now,
-                (input_operation_id, agent_connection.is_some(), &mut result),
+                (
+                    input_operation_id,
+                    agent_connection.is_some(),
+                    self.config.recovery.auto_retry_usage_limit,
+                    &mut result,
+                ),
             )?
         };
         let message_id = uuid::Uuid::new_v4().to_string();
@@ -3229,7 +3240,12 @@ fn assign_message(
     caller: Option<&Origin>,
     args: &MessageSendArgs,
     now: &str,
-    (input_operation_id, agent, effects): (Option<&str>, bool, &mut MutationResult),
+    (input_operation_id, agent, auto_retry, effects): (
+        Option<&str>,
+        bool,
+        bool,
+        &mut MutationResult,
+    ),
 ) -> Result<MessageAssignment> {
     let MessageSendArgs {
         deliver,
@@ -3316,7 +3332,10 @@ fn assign_message(
                     if state == "recovery_wait" {
                         withdraw_deleted_senders(tx, id, now, effects).map_err(sql_error)?;
                         if !super::state::resume_recovery_turn_tx(
-                            tx, id, &run_id, &turn_id, generation, now,
+                            tx,
+                            (id, &run_id, &turn_id, generation),
+                            (false, auto_retry, effects),
+                            now,
                         )
                         .map_err(StorageError::into_api_error)?
                         {
@@ -4295,6 +4314,7 @@ fn retry_run(
     id: &str,
     caller: Option<&Origin>,
     now: &str,
+    auto_retry: bool,
 ) -> Result<MutationResult> {
     let details = run_details(tx, id)?;
     if details.state != RunState::Live {
@@ -4322,9 +4342,8 @@ fn retry_run(
         tx,
         (&details.thread_id, id, &turn, generation),
         actor(caller),
-        caller.is_none(),
+        (caller.is_none(), auto_retry, &mut result),
         now,
-        &mut result,
     )
     .map_err(StorageError::into_api_error)?;
     result.wait_keys.extend([
@@ -4334,7 +4353,7 @@ fn retry_run(
         super::wait::wakes::Key::Turn(turn),
     ]);
     result.result = serde_json::to_value(run_details(tx, id)?).unwrap();
-    result.execution_threads = details.thread_id.clone().into();
+    result.execution_threads.record(details.thread_id.clone());
     result.quiet_wake_threads.push(details.thread_id);
     Ok(result)
 }
@@ -4366,9 +4385,8 @@ pub(super) fn resume_run_tx(
         tx,
         (thread, run, turn, generation),
         actor,
-        false,
+        (false, true, effects),
         now,
-        effects,
     )
 }
 
@@ -4376,15 +4394,14 @@ fn resume_run_with_source_tx(
     tx: &Transaction<'_>,
     (thread, run, turn, generation): (&str, &str, &str, i64),
     actor: Value,
-    human_retry: bool,
+    (human_retry, auto_retry, effects): (bool, bool, &mut MutationResult),
     now: &str,
-    effects: &mut MutationResult,
 ) -> std::result::Result<(), StorageError> {
     withdraw_deleted_senders(tx, thread, now, effects)?;
-    if !super::state::resume_recovery_turn_with_retry_tx(
+    if !super::state::resume_recovery_turn_tx(
         tx,
         (thread, run, turn, generation),
-        human_retry,
+        (human_retry, auto_retry, effects),
         now,
     )? {
         return Err(error(ErrorCode::InvalidState, "Run has no recoverable Turn").into());
@@ -6899,7 +6916,7 @@ mod interrupted_message_assignment_tests {
                     text: String::new(),
                 },
                 "resume",
-                (None, false, &mut MutationResult::default()),
+                (None, false, false, &mut MutationResult::default()),
             )
             .unwrap();
             assert_eq!(assigned.assignment, Assignment::NewRun);
@@ -8638,7 +8655,9 @@ mod retry_tracking_diagnosis_287 {
                 .unwrap();
             assert_eq!(baseline.changes.len(), 1);
             let tx = db.transaction().unwrap();
-            let accepted = retry_run(&tx, "run", None, "accepted").unwrap().result;
+            let accepted = retry_run(&tx, "run", None, "accepted", false)
+                .unwrap()
+                .result;
             tx.commit().unwrap();
             assert_eq!(accepted["run_id"], "run");
             assert_eq!(accepted["turn_id"], "turn");
