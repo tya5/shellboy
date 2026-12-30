@@ -966,6 +966,16 @@ async fn exhausted_automatic_resume_notifies_asker_once() {
     recovery_notice_witness(NoticeCase::AutoResumeRemaining).await;
 }
 
+#[tokio::test]
+async fn late_accepted_message_parks_and_is_admitted_on_retry() {
+    recovery_notice_witness(NoticeCase::LateMessage).await;
+}
+
+#[tokio::test]
+async fn prepared_but_unattempted_notice_waits_across_restart() {
+    recovery_notice_witness(NoticeCase::RestartPrepared).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NoticeCase {
     Reply,
@@ -979,6 +989,8 @@ enum NoticeCase {
     AutoResume,
     ManualResume,
     Restart,
+    RestartPrepared,
+    LateMessage,
     Carried,
     RefusedWake,
     NoticeAfterRefusal,
@@ -1462,7 +1474,18 @@ async fn recovery_notice_witness(case: NoticeCase) {
         close(control, owner).await;
         return;
     }
-    if case == NoticeCase::Restart {
+    if matches!(case, NoticeCase::Restart | NoticeCase::RestartPrepared) {
+        let prepared = if case == NoticeCase::RestartPrepared {
+            assert!(matches!(
+                next(&control, &asker.thread, &run).await.unwrap(),
+                Next::Ready(_)
+            ));
+            let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+            assert_eq!(notices.len(), 1);
+            Some(notices)
+        } else {
+            None
+        };
         control
             .live
             .remove_driver_if_current(&asker.thread, &retiring.id)
@@ -1493,12 +1516,17 @@ async fn recovery_notice_witness(case: NoticeCase) {
         );
         let normal = ready(&control, &send(&control, &asker.thread).await).await;
         assert_ne!(normal.run, run);
-        assert_eq!(
-            recovery_notices(&control, &asker.thread, &parked.run)
-                .await
-                .len(),
-            1
-        );
+        let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+        assert_eq!(notices.len(), 1);
+        if let Some(prepared) = prepared {
+            assert_eq!(notices, prepared);
+            assert!(
+                normal
+                    .events
+                    .iter()
+                    .any(|event| event.starts_with("reply-recovery-"))
+            );
+        }
         let attempt = start(&control, &normal).await;
         finish(&control, &normal, &attempt).await;
         assert!(matches!(
@@ -1538,6 +1566,42 @@ async fn recovery_notice_witness(case: NoticeCase) {
     let Next::Ready(snapshot) = next(&control, &asker.thread, &run).await.unwrap() else {
         panic!("notice did not join a Turn");
     };
+    if case == NoticeCase::LateMessage {
+        let attempt = start(&control, &snapshot).await;
+        let late = send(&control, &asker.thread).await;
+        assert_eq!(late.turn_id.as_deref(), Some(snapshot.turn.as_str()));
+        assert_eq!(
+            details(&control, &late.message_id).await["delivery_status"],
+            "accepted"
+        );
+        assert_eq!(
+            recover(&control, &snapshot, failure, Some(attempt))
+                .await
+                .unwrap(),
+            RecoveryDisposition::Parked
+        );
+        assert_notice_parked(&control, &run).await;
+        read(Command::RunRetry(RunRetryArgs::exact(run.clone())))
+            .await
+            .unwrap();
+        let Next::Ready(retried) = next(&control, &asker.thread, &run).await.unwrap() else {
+            panic!("Retry must prepare the late message");
+        };
+        assert_eq!(retried.turn, snapshot.turn);
+        assert!(
+            retried
+                .input
+                .as_ref()
+                .and_then(|input| input.node_items(&[late.message_id]))
+                .is_some()
+        );
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        close(control, owner).await;
+        return;
+    }
     let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
     assert_eq!(notices.len(), 1);
     let ids = notices[0].1["change"]["message_ids"].as_array().unwrap();
@@ -1771,7 +1835,15 @@ async fn refuse_prepared_notice_wake(control: &Arc<Control>, thread: &str, run: 
     // decision exactly as it does after a pre-grant refusal in the driver.
     snapshot.agent_wake = Some(id());
     let mut wake = ChosenWake::from_snapshot(&snapshot);
-    let slot = control.live.driver_for_run(thread, run).await.unwrap();
+    let fixture_slot = control
+        .live
+        .register_or_nudge_driver(thread, run.into(), &control.stop)
+        .await;
+    let slot = control
+        .live
+        .driver_for_run(thread, run)
+        .await
+        .expect("fixture owns the refused Run");
     let boundary = control.boundary(thread).await;
     refuse_wake(
         control,
@@ -1783,6 +1855,12 @@ async fn refuse_prepared_notice_wake(control: &Arc<Control>, thread: &str, run: 
     .await
     .unwrap();
     assert!(wake.is_none());
+    if let Some(slot) = fixture_slot {
+        control
+            .live
+            .remove_driver_if_current(thread, &slot.id)
+            .await;
+    }
     snapshot.turn
 }
 
@@ -1827,6 +1905,13 @@ async fn drive_notice_attempt(
         .register_or_nudge_driver(thread, run.into(), &control.stop)
         .await
         .unwrap();
+    let adopted_notice = |run: String| async move {
+        control.store.database.call(move |db| {
+            let mut stmt = db.prepare("SELECT d.included_attempt_id,d.processed_attempt_id FROM delivery d JOIN event e ON e.id=d.event_id WHERE d.recipient_id=?1 AND json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait'")?;
+            let rows = stmt.query_map([run], |r| Ok((r.get::<_, String>(0)?,r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        }).await.unwrap()
+    };
     let exchange = async {
         if agent {
             let handler_slot = Slot::turn("notice_agent", thread);
@@ -1883,9 +1968,10 @@ async fn drive_notice_attempt(
             }))
             .await;
             assert_eq!(result["kind"], "reported");
-            grant["turn_id"].as_str().unwrap().into()
+            (grant["turn_id"].as_str().unwrap().to_owned(), None)
         } else {
             let (mut stream, _) = receive().await;
+            let mut adopted = None;
             if adopt_tool {
                 respond(&mut stream, "200 OK", json!({"id":"fixture-tool","status":"completed","output":[{
                     "type":"function_call","name":"shell","call_id":"fixture-call","arguments":"{\"command\":\"printf tool\"}"
@@ -1900,6 +1986,13 @@ async fn drive_notice_attempt(
                 let original_turn = turn["turn_id"].clone();
                 let (next, body) = receive().await;
                 stream = next;
+                let evidence = adopted_notice(run.to_owned()).await;
+                assert_eq!(evidence.len(), 1);
+                assert_eq!(
+                    evidence[0].0, evidence[0].1,
+                    "next attempt must not offer the adopted notice again"
+                );
+                adopted = Some(evidence);
                 assert!(
                     body["input"]
                         .as_array()
@@ -1937,10 +2030,10 @@ async fn drive_notice_attempt(
                 )
             };
             respond(&mut stream, status, payload).await;
-            turn
+            (turn, adopted)
         }
     };
-    let (result, turn) =
+    let (result, (turn, adopted)) =
         crate::test_watchdog::watchdog("real recovery notice driver and provider", async {
             tokio::join!(
                 tokio::spawn(Box::pin(drive(
@@ -1963,6 +2056,13 @@ async fn drive_notice_attempt(
     .unwrap();
     assert_eq!(saved["state"], "completed");
     assert_eq!(saved["turn_id"], turn);
+    if let Some(adopted) = adopted {
+        assert_eq!(
+            adopted_notice(run.to_owned()).await,
+            adopted,
+            "the notice must not be settled again"
+        );
+    }
     control
         .live
         .remove_driver_if_current(thread, &slot.id)
