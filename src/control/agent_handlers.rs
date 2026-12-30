@@ -103,6 +103,41 @@ pub(super) struct AgentHandlers {
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[cfg(test)]
 impl AgentHandlers {
+    pub(super) async fn fixture_publication_cut(
+        &self,
+        thread: &str,
+        at: FinishCutAt,
+    ) -> (
+        tokio::sync::oneshot::Receiver<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        let (reached, observe) = tokio::sync::oneshot::channel();
+        let (release, resume) = tokio::sync::oneshot::channel();
+        assert!(
+            self.publication_cut
+                .lock()
+                .await
+                .replace(FinishCut {
+                    thread: thread.into(),
+                    at,
+                    reached,
+                    resume,
+                })
+                .is_none()
+        );
+        (observe, release)
+    }
+
+    pub(super) async fn fixture_exit(&self, slot: &Slot) {
+        let completion = {
+            let entries = self.entries.lock().await;
+            let opener = &entries[slot];
+            opener.handle.stop();
+            opener.completion.clone()
+        };
+        assert!(confirm_cleanup(completion).await);
+    }
+
     pub(super) async fn fixture_handler(&self, slot: &Slot) -> Option<HandlerKey> {
         self.entries
             .lock()

@@ -93,17 +93,14 @@ pub(super) fn select_turn_input(
                 driving: row.get(3)?,
             });
         }
-        let node: String = row.get(0)?;
-        if agent {
+        if agent && bytes <= crate::protocol::MAX_FRAME_BYTES {
+            let node: String = row.get(0)?;
             bytes = bytes.saturating_add(node.len() + std::mem::size_of::<String>());
-            if bytes > crate::protocol::MAX_FRAME_BYTES {
-                return Err(ApiError::new(
-                    ErrorCode::InputLimit,
-                    "Agent Turn input exceeds the assembly limit",
-                )
-                .into());
+            if bytes <= crate::protocol::MAX_FRAME_BYTES {
+                nodes.push(node);
+            } else {
+                nodes.clear();
             }
-            nodes.push(node);
         }
     }
     Ok((
@@ -152,17 +149,6 @@ pub(super) fn attempt_events(
         })
     })?
     .collect()
-}
-
-pub(super) fn settle_pending_notification_tx(
-    db: &Connection,
-    event: &str,
-    run: &str,
-) -> rusqlite::Result<()> {
-    if db.query_row("SELECT EXISTS(SELECT 1 FROM delivery WHERE event_id=?1 AND recipient_id=?2 AND state='pending')", params![event,run], |row| row.get::<_,bool>(0))? {
-        settle_notification_tx(db, event, run, None)?;
-    }
-    Ok(())
 }
 
 pub(super) fn plan_turn_input(
@@ -263,14 +249,16 @@ pub(crate) fn settle_notification_tx(
     run: &str,
     attempt: Option<&str>,
 ) -> rusqlite::Result<()> {
-    db.execute(
-        "UPDATE delivery SET state='processed',processed_attempt_id=COALESCE(?3,processed_attempt_id) WHERE event_id=?1 AND recipient_id=?2",
+    let settled = db.execute(
+        "UPDATE delivery SET state='processed',processed_attempt_id=COALESCE(?3,processed_attempt_id) WHERE event_id=?1 AND recipient_id=?2 AND state='pending'",
         params![event, run, attempt],
     )?;
-    db.execute(
-        "UPDATE event SET target_run_id=?2 WHERE id=?1 AND kind IN ('context_changed','reply_outcome') AND target_run_id IS NULL",
-        params![event, run],
-    )?;
+    if settled != 0 {
+        db.execute(
+            "UPDATE event SET target_run_id=?2 WHERE id=?1 AND kind IN ('context_changed','reply_outcome') AND target_run_id IS NULL",
+            params![event, run],
+        )?;
+    }
     Ok(())
 }
 

@@ -55,7 +55,10 @@ impl Instructions {
             )
             .await?
             {
-                Next::Ready(snapshot) => Some(snapshot),
+                Next::Ready(snapshot) => {
+                    let binding = snapshot.bind_input(control, slot).await?;
+                    (!binding.cancel.is_cancelled()).then_some(snapshot)
+                }
                 _ => None,
             },
         )
@@ -356,6 +359,19 @@ pub(crate) fn same_context(saved: &Value, current: &Value) -> bool {
 }
 
 impl Snapshot {
+    pub(super) async fn bind_input(
+        &self,
+        control: &Control,
+        slot: &DriverSlot,
+    ) -> Result<super::super::turn_interrupt::TurnBinding, ApiError> {
+        slot.bind_turn_with_input(
+            control,
+            &self.turn,
+            Some((self.generation, self.events.clone())),
+        )
+        .await
+    }
+
     fn context(&self) -> Value {
         context_item(&ContextLine {
             thread: &self.thread,
