@@ -933,6 +933,7 @@ pub(super) async fn drive(
     let loaded = {
         let thread = snapshot.thread.clone();
         let turn = snapshot.turn.clone();
+        let run = snapshot.run.clone();
         crate::control::db::read_only(&control.store.database, "AgentTurnGrant", move |db| {
             let session = db.query_row("SELECT backend_session FROM thread WHERE id=?1", [&thread], |r| r.get::<_, Option<String>>(0))?;
             // The delegated adoption receipt also predates persisted session bindings.
@@ -942,12 +943,10 @@ pub(super) async fn drive(
             )?;
             // Which saved nodes are this Turn's input; their model items come
             // from the same replay projection the native request sends (#725).
-            let mut query = db.prepare("SELECT n.id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND n.kind IN ('user','event','attachment') ORDER BY p.ordinal")?;
-            let mut rows = query.query(params![thread, turn])?;
             let mut nodes = Vec::new();
             let mut bytes = 0usize;
-            while let Some(row) = rows.next()? {
-                let id: String = row.get(0)?;
+            for item in crate::control::message_delivery::turn_input(db, &thread, &run, &turn)?.filter(|item| item.selected) {
+                let id = item.node;
                 bytes = bytes.saturating_add(id.len() + std::mem::size_of::<String>());
                 if bytes > crate::protocol::MAX_FRAME_BYTES {
                     return Err(ApiError::new(ErrorCode::InputLimit, "Agent Turn input exceeds the assembly limit").into());

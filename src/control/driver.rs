@@ -73,6 +73,7 @@ struct RecoveryTarget {
     model: String,
     wake: bool,
     agent: bool,
+    prepared_events: Vec<String>,
 }
 
 impl From<&Snapshot> for RecoveryTarget {
@@ -86,6 +87,7 @@ impl From<&Snapshot> for RecoveryTarget {
             model: snapshot.model.clone(),
             wake: snapshot.agent_wake.is_some(),
             agent: snapshot.clients.agent(&snapshot.profile).is_some(),
+            prepared_events: snapshot.events.clone(),
         }
     }
 }
@@ -1377,6 +1379,9 @@ async fn next_with_clients(
                 super::reply::admit_tx(&tx, &thread, Some(super::message_delivery::AdmittingRun { run: &run, turn: Some(&turn) }), super::reply::AdmissionEvidence::LinkedNotification(event), &now())?;
             }
         }
+        let linked: std::collections::HashSet<_> = super::message_delivery::turn_input(&tx, &thread, &run, &turn)?
+            .filter(|item| item.selected).filter_map(|item| item.event).collect();
+        snapshot.events.retain(|event| linked.contains(event));
         #[cfg(test)]
         if fail_replacement_input {
             return Err(invalid("Injected replacement input failure").into());
@@ -1485,43 +1490,24 @@ async fn recover_preparation(
 
 fn fail_recovery_notice_tx(
     tx: &rusqlite::Transaction<'_>,
-    run: &str,
-    turn: &str,
-    generation: i64,
+    target: &RecoveryTarget,
+    notices: &[String],
     error: &ApiError,
 ) -> Result<bool, crate::storage::StorageError> {
     let eligible: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM turn u JOIN run r ON r.id=u.run_id
-         WHERE u.id=?1 AND r.id=?2 AND r.state='live' AND u.interrupt_requested_at IS NULL
-           AND NOT EXISTS(SELECT 1 FROM receipt a WHERE a.run_id=?2 AND a.turn_id=?1
-                          AND a.state IN ('accepted','applied')))",
-        params![turn, run],
+         WHERE u.id=?1 AND r.id=?2 AND r.state='live' AND u.interrupt_requested_at IS NULL)",
+        params![target.turn, target.run],
         |r| r.get(0),
     )?;
-    if !eligible {
-        return Ok(false);
-    }
-    let mut stmt = tx.prepare(concat!(
-        "SELECT e.id,",
-        recovery_notice_sql!(),
-        " FROM node n JOIN event e ON e.id=n.notification_event_id WHERE n.turn_id=?1 AND ",
-        driving_notice_sql!(),
-    ))?;
-    let mut notices = Vec::new();
-    for row in stmt.query_map([turn], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
-    })? {
-        let (event, recovery) = row?;
-        if !recovery {
-            return Ok(false);
-        }
-        notices.push(event);
-    }
-    if notices.is_empty() || !super::state::fail_turn_tx(tx, turn, generation, error)? {
+    if !eligible
+        || notices.is_empty()
+        || !super::state::fail_turn_tx(tx, &target.turn, target.generation, error)?
+    {
         return Ok(false);
     }
     for event in notices {
-        super::message_delivery::settle_notification_tx(tx, &event, run, None)?;
+        super::message_delivery::settle_notification_tx(tx, event, &target.run, None)?;
     }
     Ok(true)
 }
@@ -1674,12 +1660,20 @@ async fn recover_target(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
-            let wake = snapshot.wake && !tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM receipt WHERE turn_id=?1 AND state='accepted')",
-                [&snapshot.turn], |r| r.get::<_, bool>(0),
-            )?;
+            let mut protected = false;
+            let mut other_driving = false;
+            let mut recovery_events = Vec::new();
+            for input in super::message_delivery::turn_input(&tx, &snapshot.thread, &snapshot.run, &snapshot.turn)? {
+                protected |= input.protected;
+                other_driving |= input.driving_event;
+                if input.recovery_notice && let Some(event) = input.event && snapshot.prepared_events.contains(&event) {
+                    recovery_events.push(event);
+                }
+            }
+            let wake = snapshot.wake && !protected;
             let mut error = error;
-            let notice_failure = !wake && fail_recovery_notice_tx(&tx, &snapshot.run, &snapshot.turn, snapshot.generation, &error)?;
+            let notice_failure = !protected && !wake && !other_driving
+                && fail_recovery_notice_tx(&tx, &snapshot, &recovery_events, &error)?;
             // A wake Turn settles failed below and never parks, so it is never promised a resume.
             super::usage_limit_retry::set_hint(
                 &tx,

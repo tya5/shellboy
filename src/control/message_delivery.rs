@@ -13,6 +13,70 @@ use serde_json::{Value, json};
 mod hold;
 pub(crate) use hold::MessageHolds;
 
+/// The saved inputs attributable to this Turn, in selected path order. A
+/// fresh accepted receipt protects its Turn even before it can join the path.
+pub(super) struct TurnInput {
+    pub node: String,
+    pub selected: bool,
+    pub protected: bool,
+    pub event: Option<String>,
+    pub pending: bool,
+    pub recovery_notice: bool,
+    pub driving_event: bool,
+}
+
+pub(super) fn turn_input(
+    db: &Connection,
+    thread: &str,
+    run: &str,
+    turn: &str,
+) -> rusqlite::Result<impl Iterator<Item = TurnInput>> {
+    let mut stmt = db.prepare(
+        "WITH inputs(id) AS (
+           SELECT id FROM node WHERE turn_id=?3 AND kind IN ('user','event','attachment')
+           UNION
+           SELECT message_node_id FROM receipt WHERE target_thread_id=?1 AND run_id=?2 AND state='applied'
+             AND hold_reason='carried_after_turn_interruption'
+             AND json_extract(result_json,'$.delivery_context.run_id')=?2
+             AND json_extract(result_json,'$.delivery_context.turn_id')=?3
+           UNION
+           SELECT n.id FROM delivery d JOIN event e ON e.id=d.event_id
+             JOIN node n ON n.notification_event_id=e.id
+             WHERE d.recipient_id=?2 AND d.state='pending' AND e.target_thread_id=?1
+               AND e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait'
+         )
+         SELECT n.id,p.node_id IS NOT NULL,
+           EXISTS(SELECT 1 FROM receipt r WHERE r.message_node_id=n.id AND r.target_thread_id=?1
+                  AND r.run_id=?2 AND r.state IN ('accepted','applied')),
+           e.id, COALESCE(d.state='pending',0),
+           COALESCE(e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait',0),
+           COALESCE(e.kind<>'context_changed',0)
+         FROM inputs m JOIN node n ON n.id=m.id
+         LEFT JOIN thread_path p ON p.thread_id=?1 AND p.node_id=n.id
+         LEFT JOIN event e ON e.id=n.notification_event_id AND e.target_thread_id=?1
+         LEFT JOIN delivery d ON d.event_id=e.id AND d.recipient_id=?2
+         WHERE (p.node_id IS NOT NULL OR EXISTS(SELECT 1 FROM receipt r WHERE r.message_node_id=n.id
+                 AND r.target_thread_id=?1 AND r.run_id=?2 AND r.turn_id=?3 AND r.state='accepted'))
+           AND (COALESCE(e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait',0)=0
+                OR d.state='pending')
+         ORDER BY p.ordinal,n.id",
+    )?;
+    let rows = stmt
+        .query_map(params![thread, run, turn], |row| {
+            Ok(TurnInput {
+                node: row.get(0)?,
+                selected: row.get(1)?,
+                protected: row.get(2)?,
+                event: row.get(3)?,
+                pending: row.get(4)?,
+                recovery_notice: row.get(5)?,
+                driving_event: row.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter())
+}
+
 pub(super) fn plan_turn_input(
     db: &Connection,
     thread: &str,
@@ -1015,7 +1079,10 @@ mod tests {
             let tx = db.transaction().unwrap();
             assert!(
                 super::super::state::resume_recovery_turn_tx(
-                    &tx, "t", "new", "next", generation, "resume"
+                    &tx,
+                    ("t", "new", "next", generation),
+                    (false, false, &mut Default::default()),
+                    "resume"
                 )
                 .unwrap()
             );
@@ -1048,7 +1115,10 @@ mod tests {
             let tx = db.transaction().unwrap();
             assert!(
                 super::super::state::resume_recovery_turn_tx(
-                    &tx, "t", "new", "next", generation, "resume"
+                    &tx,
+                    ("t", "new", "next", generation),
+                    (false, false, &mut Default::default()),
+                    "resume"
                 )
                 .unwrap()
             );
@@ -1095,17 +1165,18 @@ mod tests {
             let tx = db.transaction().unwrap();
             assert!(
                 super::super::state::resume_recovery_turn_tx(
-                    &tx, "t", "new", "next", generation, "resume"
+                    &tx,
+                    ("t", "new", "next", generation),
+                    (false, false, &mut Default::default()),
+                    "resume"
                 )
                 .unwrap()
             );
             assert!(
                 !super::super::state::resume_recovery_turn_tx(
                     &tx,
-                    "t",
-                    "new",
-                    "next",
-                    generation,
+                    ("t", "new", "next", generation),
+                    (false, false, &mut Default::default()),
                     "stale concurrent retry",
                 )
                 .unwrap()

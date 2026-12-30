@@ -954,6 +954,9 @@ async fn carried_message_keeps_recovery_notice_turn_retryable() {
 #[tokio::test]
 async fn refused_wake_notice_reaches_next_delegated_grant() {
     recovery_notice_witness(NoticeCase::RefusedWake).await;
+    recovery_notice_witness(NoticeCase::NoticeAfterRefusal).await;
+    recovery_notice_witness(NoticeCase::RestartAfterRefusal).await;
+    recovery_notice_witness(NoticeCase::ReplacementFails).await;
 }
 
 #[tokio::test]
@@ -975,15 +978,25 @@ enum NoticeCase {
     Restart,
     Carried,
     RefusedWake,
+    NoticeAfterRefusal,
+    RestartAfterRefusal,
+    ReplacementFails,
     AutoResumeRemaining,
 }
 
 async fn recovery_notice_witness(case: NoticeCase) {
+    let refused_wake = matches!(
+        case,
+        NoticeCase::RefusedWake
+            | NoticeCase::NoticeAfterRefusal
+            | NoticeCase::RestartAfterRefusal
+            | NoticeCase::ReplacementFails
+    );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let extra = match case {
         NoticeCase::ManualResume => "[recovery]\nauto_retry_usage_limit=false\n".into(),
-        NoticeCase::Delegated | NoticeCase::RefusedWake => {
+        _ if case == NoticeCase::Delegated || refused_wake => {
             let argv = [
                 std::env::current_exe()
                     .unwrap()
@@ -1001,7 +1014,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         _ => "response_max_retries=0\n".into(),
     };
     let (root, owner, control, initial) = fixture_with_config(&url, &extra).await;
-    let initial = if matches!(case, NoticeCase::Delegated | NoticeCase::RefusedWake) {
+    let initial = if case == NoticeCase::Delegated || refused_wake {
         let result = command(
             &control,
             Command::ThreadCreate(ThreadCreateArgs {
@@ -1059,7 +1072,24 @@ async fn recovery_notice_witness(case: NoticeCase) {
         .register_or_nudge_driver(&asker.thread, asker.run.clone(), &control.stop)
         .await
         .unwrap();
-    if carried.is_none() {
+    let refused_before_notice = if case == NoticeCase::NoticeAfterRefusal {
+        let (thread, run) = (asker.thread.clone(), asker.run.clone());
+        control
+            .store
+            .database
+            .call(move |db| {
+                let tx = db.transaction()?;
+                crate::control::state::create_turn_tx(&tx, &thread, &run, &now(), &now(), None)?;
+                tx.commit()?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        Some(refuse_prepared_notice_wake(&control, &asker.thread, &asker.run).await)
+    } else {
+        None
+    };
+    if carried.is_none() && refused_before_notice.is_none() {
         assert!(matches!(
             next(&control, &asker.thread, &asker.run).await.unwrap(),
             Next::Done
@@ -1165,6 +1195,12 @@ async fn recovery_notice_witness(case: NoticeCase) {
         let run = status["run_id"]
             .as_str()
             .expect("manual wait must wake the asker");
+        crate::test_watchdog::watchdog(
+            "manual recovery notice wakes asker",
+            retiring.nudge.notified(),
+        )
+        .await
+        .unwrap();
         assert!(matches!(
             next(&control, &asker.thread, run).await.unwrap(),
             Next::Ready(_)
@@ -1239,42 +1275,94 @@ async fn recovery_notice_witness(case: NoticeCase) {
         .await
         .unwrap();
     let run = status["run_id"].as_str().unwrap().to_owned();
-    assert_ne!(run, asker.run);
+    if refused_before_notice.is_some() {
+        assert_eq!(run, asker.run);
+    } else {
+        assert_ne!(run, asker.run);
+    }
     assert_eq!(
         details(&control, &request.message_id).await["reply"]["state"],
         "pending"
     );
-    if case == NoticeCase::RefusedWake {
-        let Next::Ready(wake) = next(&control, &asker.thread, &run).await.unwrap() else {
-            panic!("notice did not link to the wake's input");
+    if refused_wake {
+        let wake = match refused_before_notice {
+            Some(wake) => wake,
+            None => refuse_prepared_notice_wake(&control, &asker.thread, &run).await,
         };
-        let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
-        assert_eq!(notices.len(), 1);
-        let mut target = RecoveryTarget::from(wake.as_ref());
-        target.wake = true;
+        let original = recovery_notices(&control, &asker.thread, &parked.run).await;
         assert_eq!(
-            recover_target(&control, target, failure, None, None, Vec::new(), None)
-                .await
-                .unwrap(),
-            RecoveryDisposition::AgentWakeFailed
+            original.len(),
+            usize::from(case != NoticeCase::NoticeAfterRefusal)
         );
-        let normal = send(&control, &asker.thread).await;
-        assert_eq!(normal.run_id.as_deref(), Some(run.as_str()));
         control
             .live
             .remove_driver_if_current(&asker.thread, &retiring.id)
             .await;
-        let replacement = drive_notice_attempt(
-            &control,
-            &listener,
-            &asker.thread,
-            &run,
-            true,
-            false,
-            Some(&request.message_id),
-        )
-        .await;
-        assert_ne!(replacement, wake.turn);
+        let (control, owner, run) = if case == NoticeCase::RestartAfterRefusal {
+            close(control, owner).await;
+            let owner = DataOwner::start(
+                Some(root.path().join("config.toml")),
+                Some(root.path().join("data")),
+                root.path().into(),
+            )
+            .await
+            .unwrap();
+            let control = Control::new(&owner, root.path().into());
+            let status = command(
+                &control,
+                Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    thread_id: Some(asker.thread.clone()),
+                    display: false,
+                    include_execution: false,
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(
+                status["run_id"].is_null(),
+                "restart must not start an asker"
+            );
+            let new_run = send(&control, &asker.thread).await.run_id.unwrap();
+            assert_ne!(new_run, run);
+            (control, owner, new_run)
+        } else {
+            (control, owner, run)
+        };
+        let replacement = if case == NoticeCase::ReplacementFails {
+            let Next::Ready(replacement) = next(&control, &asker.thread, &run).await.unwrap()
+            else {
+                panic!("pending notice must drive one replacement Turn");
+            };
+            assert_eq!(
+                recover(&control, &replacement, failure, None)
+                    .await
+                    .unwrap(),
+                RecoveryDisposition::NoticeOnlyFailed
+            );
+            assert!(matches!(
+                next(&control, &asker.thread, &run).await.unwrap(),
+                Next::Done
+            ));
+            replacement.turn
+        } else {
+            drive_notice_attempt(
+                &control,
+                &listener,
+                &asker.thread,
+                &run,
+                true,
+                false,
+                Some(&request.message_id),
+            )
+            .await
+        };
+        assert_ne!(replacement, wake);
+        let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
+        assert_eq!(notices.len(), 1);
+        if !original.is_empty() {
+            assert_eq!(notices, original);
+        }
         close(control, owner).await;
         return;
     }
@@ -1625,6 +1713,22 @@ async fn recovery_notices(
         }
     }
     notices
+}
+
+async fn refuse_prepared_notice_wake(control: &Arc<Control>, thread: &str, run: &str) -> String {
+    let Next::Ready(wake) = next(control, thread, run).await.unwrap() else {
+        panic!("wake input did not prepare");
+    };
+    let mut target = RecoveryTarget::from(wake.as_ref());
+    target.wake = true;
+    let failure = ApiError::new(ErrorCode::IoFailed, "fixture wake refused before grant");
+    assert_eq!(
+        recover_target(control, target, failure, None, None, Vec::new(), None)
+            .await
+            .unwrap(),
+        RecoveryDisposition::AgentWakeFailed
+    );
+    wake.turn
 }
 
 async fn drive_notice_attempt(
