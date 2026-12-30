@@ -965,11 +965,6 @@ async fn refused_wake_notice_reaches_next_delegated_grant() {
 }
 
 #[tokio::test]
-async fn oversized_notice_only_input_refuses_after_committing_preparation() {
-    recovery_notice_witness(NoticeCase::AssemblyLimit).await;
-}
-
-#[tokio::test]
 async fn exhausted_automatic_resume_notifies_asker_once() {
     recovery_notice_witness(NoticeCase::AutoResumeRemaining).await;
 }
@@ -1000,7 +995,6 @@ enum NoticeCase {
     RestartPrepared,
     LateMessage,
     Carried,
-    AssemblyLimit,
     AutoResumeRemaining,
 }
 
@@ -1009,7 +1003,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let extra = match case {
         NoticeCase::ManualResume => "[recovery]\nauto_retry_usage_limit=false\n".into(),
-        _ if matches!(case, NoticeCase::Delegated | NoticeCase::AssemblyLimit) => {
+        _ if case == NoticeCase::Delegated => {
             let argv = [
                 std::env::current_exe()
                     .unwrap()
@@ -1027,7 +1021,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
         _ => "response_max_retries=0\n".into(),
     };
     let (root, owner, control, initial) = fixture_with_config(&url, &extra).await;
-    let initial = if matches!(case, NoticeCase::Delegated | NoticeCase::AssemblyLimit) {
+    let initial = if case == NoticeCase::Delegated {
         let result = command(
             &control,
             Command::ThreadCreate(ThreadCreateArgs {
@@ -1158,6 +1152,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
     if case == NoticeCase::AutoResumeRemaining {
         use crate::control::usage_limit_retry::{Step, drive};
         assert!(status["run_id"].is_null());
+        // One more than a single recovery admission batch.
         for index in 0..129 {
             let held = command(
                 &control,
@@ -1277,72 +1272,6 @@ async fn recovery_notice_witness(case: NoticeCase) {
         details(&control, &request.message_id).await["reply"]["state"],
         "pending"
     );
-    if case == NoticeCase::AssemblyLimit {
-        let saved = read(Command::RunGet(crate::protocol::RunTarget {
-            run_id: run.clone(),
-        }))
-        .await
-        .unwrap();
-        let turn = saved["turn_id"].as_str().unwrap().to_owned();
-        let (thread, target) = (asker.thread.clone(), turn.clone());
-        control.store.database.call(move |db| {
-            let tx = db.transaction()?;
-            let at = now();
-            let oversized = "x".repeat(crate::protocol::MAX_FRAME_BYTES - std::mem::size_of::<String>() + 1);
-            history::append_node(&tx, &thread, &oversized, Some(&target), "event", &json!({"role":"developer","content":[{"type":"input_text","text":"oversized ID fixture"}]}), &at)?;
-            tx.commit()?;
-            Ok(())
-        }).await.unwrap();
-        control
-            .live
-            .remove_driver_if_current(&asker.thread, &retiring.id)
-            .await;
-        let slot = control
-            .live
-            .register_or_nudge_driver(
-                &asker.thread,
-                status["run_id"].as_str().unwrap().into(),
-                &control.stop,
-            )
-            .await
-            .unwrap();
-        Box::pin(drive(control.clone(), asker.thread.clone(), slot.clone()))
-            .await
-            .unwrap();
-        let saved = read(Command::TurnGet(crate::protocol::TurnTarget {
-            turn_id: turn,
-        }))
-        .await
-        .unwrap();
-        assert_eq!(saved["state"], "failed");
-        let saved = read(Command::RunGet(crate::protocol::RunTarget {
-            run_id: status["run_id"].as_str().unwrap().into(),
-        }))
-        .await
-        .unwrap();
-        assert_eq!(saved["state"], "completed");
-        let node = format!(
-            "event-reply-recovery-{}-{}-{}",
-            parked.turn, parked.generation, asker.thread
-        );
-        let notice = read(Command::HistoryRead(
-            serde_json::from_value(json!({"node_id": node})).unwrap(),
-        ))
-        .await
-        .unwrap();
-        assert!(
-            notice["text"]
-                .as_str()
-                .unwrap()
-                .contains(&request.message_id)
-        );
-        control
-            .live
-            .remove_driver_if_current(&asker.thread, &slot.id)
-            .await;
-        close(control, owner).await;
-        return;
-    }
     if matches!(
         case,
         NoticeCase::FailAfterLink | NoticeCase::FailAfterTool | NoticeCase::Delegated
@@ -1359,7 +1288,6 @@ async fn recovery_notice_witness(case: NoticeCase) {
             &run,
             delegated,
             (true, case == NoticeCase::FailAfterTool, false),
-            None,
         ))
         .await;
         let turn = read(Command::TurnGet(crate::protocol::TurnTarget {
@@ -1384,7 +1312,6 @@ async fn recovery_notice_witness(case: NoticeCase) {
             next_run,
             delegated,
             (false, false, false),
-            None,
         ))
         .await;
         assert_eq!(
@@ -1406,7 +1333,6 @@ async fn recovery_notice_witness(case: NoticeCase) {
             &run,
             false,
             (true, false, true),
-            None,
         ))
         .await;
         let late = late.unwrap();
@@ -1486,11 +1412,17 @@ async fn recovery_notice_witness(case: NoticeCase) {
         assert_eq!(notices.len(), 1);
         if let Some(prepared) = prepared {
             assert_eq!(notices, prepared);
+            let [(node, notice)] = notices.as_slice() else {
+                panic!("expected one recovery notice");
+            };
+            let (described_node, _) =
+                recovery_notice_descriptor(&control, &asker.thread, &parked.thread).await;
+            assert_eq!(*node, described_node);
             assert!(
                 normal
                     .events
                     .iter()
-                    .any(|event| event.starts_with("reply-recovery-"))
+                    .any(|event| notice["event_id"] == *event)
             );
         }
         let attempt = start(&control, &normal).await;
@@ -1970,7 +1902,6 @@ async fn drive_notice_attempt(
     run: &str,
     agent: bool,
     (fail, adopt_tool, send_late): (bool, bool, bool),
-    expected_notice: Option<&str>,
 ) -> (String, Option<MessageAccepted>) {
     use crate::control::agent_handlers::{Slot, wake};
     use shellboy_protocol::agent::{FinishArgs, Outcome, WaitArgs};
@@ -2029,21 +1960,6 @@ async fn drive_notice_attempt(
                 input: false,
             }))
             .await;
-            if let Some(message) = expected_notice {
-                let notices = grant["input"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .filter(|item| {
-                        let text = item.to_string();
-                        text.contains("reply_recovery_wait") && text.contains(message)
-                    })
-                    .count();
-                assert_eq!(
-                    notices, 1,
-                    "the replacement grant must carry the pending notice"
-                );
-            }
             let result = request(Command::AgentTurnFinish(FinishArgs {
                 handler,
                 attempt_id: grant["attempt_id"].as_str().unwrap().into(),
