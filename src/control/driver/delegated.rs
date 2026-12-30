@@ -933,7 +933,7 @@ pub(super) async fn drive(
     let loaded = {
         let thread = snapshot.thread.clone();
         let turn = snapshot.turn.clone();
-        let run = snapshot.run.clone();
+        let mut bytes = snapshot.selected_input.bytes;
         crate::control::db::read_only(&control.store.database, "AgentTurnGrant", move |db| {
             let session = db.query_row("SELECT backend_session FROM thread WHERE id=?1", [&thread], |r| r.get::<_, Option<String>>(0))?;
             // The delegated adoption receipt also predates persisted session bindings.
@@ -941,18 +941,6 @@ pub(super) async fn drive(
                 "SELECT EXISTS(SELECT 1 FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND (n.turn_id<>?2 OR n.kind='summary'))",
                 params![thread, turn], |row| row.get(0),
             )?;
-            // Which saved nodes are this Turn's input; their model items come
-            // from the same replay projection the native request sends (#725).
-            let mut nodes = Vec::new();
-            let mut bytes = 0usize;
-            for item in crate::control::message_delivery::turn_input(db, &thread, &run, &turn)?.filter(|item| item.selected) {
-                let id = item.node;
-                bytes = bytes.saturating_add(id.len() + std::mem::size_of::<String>());
-                if bytes > crate::protocol::MAX_FRAME_BYTES {
-                    return Err(ApiError::new(ErrorCode::InputLimit, "Agent Turn input exceeds the assembly limit").into());
-                }
-                nodes.push(id);
-            }
             let mut steps = db.prepare("SELECT n.id FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND n.turn_id=?2 AND json_extract(n.payload_json,'$.delegated_step')=1 ORDER BY p.ordinal")?;
             let mut rows = steps.query(params![thread, turn])?;
             let mut settled = Vec::new();
@@ -964,15 +952,15 @@ pub(super) async fn drive(
                 }
                 settled.push(id);
             }
-            Ok((session, history, nodes, settled))
+            Ok((session, history, settled))
         }).await
     };
     let (session, history, mut input, settled) =
-        match loaded.and_then(|(session, history, nodes, settled)| {
+        match loaded.and_then(|(session, history, settled)| {
             let input = snapshot
                 .input
                 .as_ref()
-                .and_then(|replay| replay.node_items(&nodes))
+                .and_then(|replay| replay.node_items(&snapshot.selected_input.nodes))
                 .ok_or_else(|| invalid("Agent Turn input is not in the prepared replay"))?;
             Ok((session, history, input, settled))
         }) {

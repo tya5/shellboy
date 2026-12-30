@@ -1335,6 +1335,7 @@ async fn direct_boundary_case(
                 turn: fixture.turn_id.into(),
                 cancel: tokio_util::sync::CancellationToken::new(),
                 start_gate: Arc::new(tokio::sync::Mutex::new(false)),
+                prepared_events: Arc::default(),
             });
     }
     let mut snapshot = direct_snapshot_for_fixture(&control, &fixture).await;
@@ -2041,6 +2042,7 @@ async fn direct_active_candidate_mutation(mutation: CandidateMutation) {
             turn: fixture.turn_id.into(),
             cancel: tokio_util::sync::CancellationToken::new(),
             start_gate: Arc::new(tokio::sync::Mutex::new(false)),
+            prepared_events: Arc::default(),
         });
     let mut snapshot = direct_snapshot_for_fixture(&control, &fixture).await;
     let plan = preflight(&control, &snapshot)
@@ -2231,6 +2233,7 @@ async fn proactive_growing_active_range_permits_one_summary_per_new_report() {
             turn: fixture.turn_id.into(),
             cancel: tokio_util::sync::CancellationToken::new(),
             start_gate: Arc::new(tokio::sync::Mutex::new(false)),
+        prepared_events: Arc::default(),
         });
         let lock = control.boundary(fixture.thread_id).await;
         let mut tokens_and_failures = Vec::new();
@@ -2376,6 +2379,7 @@ async fn stale_report_after_finish_reset_runs_a_no_target_attempt() {
             turn: fixture.turn_id.into(),
             cancel: tokio_util::sync::CancellationToken::new(),
             start_gate: Arc::new(tokio::sync::Mutex::new(false)),
+        prepared_events: Arc::default(),
         });
         const STALE: &str = "00000000-0000-4000-8000-000000009999";
         let (thread, turn) = (fixture.thread_id, fixture.turn_id);

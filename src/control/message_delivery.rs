@@ -9,72 +9,160 @@ use crate::{
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 mod hold;
 pub(crate) use hold::MessageHolds;
 
-/// The saved inputs attributable to this Turn, in selected path order. A
-/// fresh accepted receipt protects its Turn even before it can join the path.
-pub(super) struct TurnInput {
-    pub node: String,
-    pub selected: bool,
-    pub protected: bool,
-    pub event: Option<String>,
-    pub pending: bool,
-    pub recovery_notice: bool,
-    pub driving_event: bool,
+// `e` is the event being considered for driving the Run.
+macro_rules! recovery_notice_sql {
+    () => { "(e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind') IS 'reply_recovery_wait')" };
+}
+macro_rules! driving_notice_sql {
+    () => {
+        concat!(
+            "(e.kind<>'context_changed' OR ",
+            recovery_notice_sql!(),
+            ")"
+        )
+    };
 }
 
-pub(super) fn turn_input(
+pub(super) use {driving_notice_sql, recovery_notice_sql};
+
+#[derive(Clone)]
+pub(super) struct InputEvent {
+    pub id: String,
+    pub recovery: bool,
+    pub driving: bool,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct PreparedTurnInput {
+    pub nodes: Arc<Vec<String>>,
+    pub events: Arc<Vec<InputEvent>>,
+    pub bytes: usize,
+}
+
+/// Snapshot the ordered membership in the same transaction as the replay.
+pub(super) fn select_turn_input(
     db: &Connection,
     thread: &str,
     run: &str,
     turn: &str,
-) -> rusqlite::Result<impl Iterator<Item = TurnInput>> {
-    let mut stmt = db.prepare(
+    offered: &std::collections::HashSet<&str>,
+    agent: bool,
+) -> Result<(PreparedTurnInput, Arc<Vec<String>>), StorageError> {
+    let mut stmt = db.prepare(concat!(
         "WITH inputs(id) AS (
            SELECT id FROM node WHERE turn_id=?3 AND kind IN ('user','event','attachment')
            UNION
-           SELECT message_node_id FROM receipt WHERE target_thread_id=?1 AND run_id=?2 AND state='applied'
-             AND hold_reason='carried_after_turn_interruption'
-             AND json_extract(result_json,'$.delivery_context.run_id')=?2
-             AND json_extract(result_json,'$.delivery_context.turn_id')=?3
+           SELECT message_node_id FROM receipt INDEXED BY status_message_run_activity
+            WHERE run_id=?2 AND state='applied' AND target_thread_id=?1
+              AND hold_reason='carried_after_turn_interruption'
+              AND json_extract(result_json,'$.delivery_context.turn_id')=?3
            UNION
            SELECT n.id FROM delivery d JOIN event e ON e.id=d.event_id
              JOIN node n ON n.notification_event_id=e.id
-             WHERE d.recipient_id=?2 AND d.state='pending' AND e.target_thread_id=?1
-               AND e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait'
+            WHERE d.recipient_id=?2 AND d.state='pending' AND e.target_thread_id=?1 AND ",
+        recovery_notice_sql!(),
+        "
          )
-         SELECT n.id,p.node_id IS NOT NULL,
-           EXISTS(SELECT 1 FROM receipt r WHERE r.message_node_id=n.id AND r.target_thread_id=?1
-                  AND r.run_id=?2 AND r.state IN ('accepted','applied')),
-           e.id, COALESCE(d.state='pending',0),
-           COALESCE(e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait',0),
-           COALESCE(e.kind<>'context_changed',0)
+         SELECT n.id,e.id,COALESCE(",
+        recovery_notice_sql!(),
+        ",0),COALESCE(",
+        driving_notice_sql!(),
+        ",0)
          FROM inputs m JOIN node n ON n.id=m.id
-         LEFT JOIN thread_path p ON p.thread_id=?1 AND p.node_id=n.id
+         JOIN thread_path p ON p.thread_id=?1 AND p.node_id=n.id
          LEFT JOIN event e ON e.id=n.notification_event_id AND e.target_thread_id=?1
-         LEFT JOIN delivery d ON d.event_id=e.id AND d.recipient_id=?2
-         WHERE (p.node_id IS NOT NULL OR EXISTS(SELECT 1 FROM receipt r WHERE r.message_node_id=n.id
-                 AND r.target_thread_id=?1 AND r.run_id=?2 AND r.turn_id=?3 AND r.state='accepted'))
-           AND (COALESCE(e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind')='reply_recovery_wait',0)=0
-                OR d.state='pending')
-         ORDER BY p.ordinal,n.id",
-    )?;
-    let rows = stmt
-        .query_map(params![thread, run, turn], |row| {
-            Ok(TurnInput {
-                node: row.get(0)?,
-                selected: row.get(1)?,
-                protected: row.get(2)?,
-                event: row.get(3)?,
-                pending: row.get(4)?,
-                recovery_notice: row.get(5)?,
-                driving_event: row.get(6)?,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(rows.into_iter())
+         ORDER BY p.ordinal"
+    ))?;
+    let mut rows = stmt.query(params![thread, run, turn])?;
+    let (mut nodes, mut events, mut offers, mut bytes) =
+        (Vec::new(), Vec::new(), Vec::new(), 0usize);
+    while let Some(row) = rows.next()? {
+        if let Some(event) = row.get::<_, Option<String>>(1)? {
+            if !offered.contains(event.as_str()) {
+                continue;
+            }
+            offers.push(event.clone());
+            events.push(InputEvent {
+                id: event,
+                recovery: row.get(2)?,
+                driving: row.get(3)?,
+            });
+        }
+        let node: String = row.get(0)?;
+        if agent {
+            bytes = bytes.saturating_add(node.len() + std::mem::size_of::<String>());
+            if bytes > crate::protocol::MAX_FRAME_BYTES {
+                return Err(ApiError::new(
+                    ErrorCode::InputLimit,
+                    "Agent Turn input exceeds the assembly limit",
+                )
+                .into());
+            }
+            nodes.push(node);
+        }
+    }
+    Ok((
+        PreparedTurnInput {
+            nodes: Arc::new(nodes),
+            events: Arc::new(events),
+            bytes,
+        },
+        Arc::new(offers),
+    ))
+}
+
+pub(super) fn protected_turn_input(
+    db: &Connection,
+    thread: &str,
+    run: &str,
+    turn: &str,
+) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM receipt WHERE run_id=?2 AND state IN ('accepted','applied')
+           AND target_thread_id=?1 AND (turn_id=?3 OR (state='applied'
+             AND hold_reason='carried_after_turn_interruption'
+             AND json_extract(result_json,'$.delivery_context.turn_id')=?3
+             AND EXISTS(SELECT 1 FROM thread_path p WHERE p.thread_id=?1 AND p.node_id=receipt.message_node_id))))",
+        params![thread,run,turn], |row| row.get(0),
+    )
+}
+
+pub(super) fn attempt_events(
+    db: &Connection,
+    run: &str,
+    turn: &str,
+) -> rusqlite::Result<Vec<InputEvent>> {
+    let mut stmt = db.prepare(concat!(
+        "SELECT d.event_id,", recovery_notice_sql!(), ",", driving_notice_sql!(), "
+         FROM delivery d JOIN event e ON e.id=d.event_id
+         JOIN node n ON n.notification_event_id=e.id
+         WHERE d.recipient_id=?1 AND (d.included_attempt_id IN (SELECT id FROM model_attempt WHERE turn_id=?2)
+           OR d.processed_attempt_id IN (SELECT id FROM model_attempt WHERE turn_id=?2))"
+    ))?;
+    stmt.query_map(params![run, turn], |row| {
+        Ok(InputEvent {
+            id: row.get(0)?,
+            recovery: row.get(1)?,
+            driving: row.get(2)?,
+        })
+    })?
+    .collect()
+}
+
+pub(super) fn settle_pending_notification_tx(
+    db: &Connection,
+    event: &str,
+    run: &str,
+) -> rusqlite::Result<()> {
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM delivery WHERE event_id=?1 AND recipient_id=?2 AND state='pending')", params![event,run], |row| row.get::<_,bool>(0))? {
+        settle_notification_tx(db, event, run, None)?;
+    }
+    Ok(())
 }
 
 pub(super) fn plan_turn_input(
