@@ -93,12 +93,12 @@ impl SetupReport {
         }
         let next = match language {
             UiLanguage::En => crate::text_width::glyphs::select(
-                "Use the same --config: run shellboy config init → edit the selected file (set the variable named by api_key_env if the endpoint needs a key; otherwise remove api_key_env) → run shellboy config check → restart Core.\n",
-                "Use the same --config: run shellboy config init > edit the selected file (set the variable named by api_key_env if the endpoint needs a key; otherwise remove api_key_env) > run shellboy config check > restart Core.\n",
+                "Use the same --config: run shellboy config init → uncomment and fill in one connection block (if it uses api_key_env, set that variable) → run shellboy config check → restart Core.\n",
+                "Use the same --config: run shellboy config init > uncomment and fill in one connection block (if it uses api_key_env, set that variable) > run shellboy config check > restart Core.\n",
             ),
             UiLanguage::Ja => crate::text_width::glyphs::select(
-                "同じ --config を指定して config init → 設定ファイルを編集（キーが必要なら api_key_env で指定した環境変数に設定、不要なら api_key_env を削除） → config check → Core を再起動してください。\n",
-                "同じ --config を指定して config init > 設定ファイルを編集（キーが必要なら api_key_env で指定した環境変数に設定、不要なら api_key_env を削除） > config check > Core を再起動してください。\n",
+                "同じ --config を指定して config init → 設定ファイルで接続ブロックを1つ選び、コメントを外して値を入力（api_key_env があれば指定された環境変数を設定） → config check → Core を再起動してください。\n",
+                "同じ --config を指定して config init > 設定ファイルで接続ブロックを1つ選び、コメントを外して値を入力（api_key_env があれば指定された環境変数を設定） > config check > Core を再起動してください。\n",
             ),
         };
         text.push_str(next);

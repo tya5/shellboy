@@ -121,17 +121,18 @@ First-time setup, before starting a conversation:
 
 ```sh
 shellboy config init
-# Edit the reported config_path: API root, model and api_key_env variable name.
-# Set that environment variable's value in this terminal; never put keys in TOML.
+# Open the reported config_path, uncomment one connection block, and fill in its placeholders.
+# If the block uses api_key_env, set the named variable; never put keys in TOML.
 shellboy config check
 shellboy
 ```
 
 Instead of exporting the variable, a running Core process can keep the key for you:
-`printf %s "$KEY" | shellboy credentials set --connection proxy` stores it as plain text in `credentials.toml` next to the
-configuration file (a variable that is set still takes priority), and `shellboy connection test --connection proxy`
+`printf %s "$KEY" | shellboy credentials set --connection NAME` stores it as plain text in `credentials.toml` next to the
+configuration file (a variable that is set still takes priority), and `shellboy connection test --connection NAME`
 asks the endpoint for its model list so you can see whether it answers. See
 [store a key and check a connection](configuration.md#store-a-key-and-check-a-connection).
+`NAME` is the name of the connection you uncommented.
 
 This works in PowerShell too. Existing config files are never overwritten. Use
 the same `--config PATH` for `config init`, `config check`, and starting Core when using a custom file. For commands that need Core to be running, such as `connection test` or `credentials set`, omit `--config` and pass Core's `--data-dir` if custom. For a model default connection, check uses only the model catalog, not a conversation request. For an agent default connection, it checks configuration locally without starting the handler. Core does not need to be running.

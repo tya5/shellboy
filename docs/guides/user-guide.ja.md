@@ -115,17 +115,18 @@ TUI には保存された理由と使える操作が表示されます。`/model
 
 ```sh
 shellboy config init
-# 表示されたconfig_pathを編集: API root、モデル、api_key_envの変数名を指定。
-# keyの値はこの端末の環境変数に設定し、TOMLには書かない。
+# 表示された config_path を開き、接続ブロックを1つ選んでコメントを外し、値を入力。
+# api_key_env があれば指定された環境変数を設定し、キーは TOML に書かない。
 shellboy config check
 shellboy
 ```
 
 環境変数を設定する代わりに、起動中の Core にkeyを保存させることもできます。
-`printf %s "$KEY" | shellboy credentials set --connection proxy`で、設定ファイルと同じ
+`printf %s "$KEY" | shellboy credentials set --connection NAME`で、設定ファイルと同じ
 フォルダーの`credentials.toml`に平文で保存します（値のある環境変数が優先されます）。
-`shellboy connection test --connection proxy`は接続先にモデル一覧を問い合わせ、応答の
+`shellboy connection test --connection NAME`は接続先にモデル一覧を問い合わせ、応答の
 有無を示します。[keyの保存と接続確認](configuration.md#store-a-key-and-check-a-connection)を参照してください。
+`NAME` にはコメントを外した接続の名前を指定します。
 
 既存の設定ファイルは上書きしません。独自の設定ファイルを使う場合は、`config init`、
 `config check`、Core の起動に同じ`--config PATH`を指定してください。`connection test`や
