@@ -26,6 +26,7 @@ pub(crate) use request::{
 use request::{Instructions, model_client, prepare_attempt, stream_observer};
 use tools::run_tool_group;
 
+use super::message_delivery::{PreparedTurnInput, driving_notice_sql, recovery_notice_sql};
 use super::state::{now, recover_turn_with_outputs, save_received_failure};
 use super::*;
 use crate::{
@@ -61,7 +62,8 @@ struct Snapshot {
     agents: PathBuf,
     input: Option<super::replay::ReplayLease>,
     receipts: Vec<String>,
-    events: Vec<String>,
+    events: Arc<Vec<String>>,
+    selected_input: PreparedTurnInput,
 }
 #[derive(Clone)]
 struct RecoveryTarget {
@@ -73,7 +75,7 @@ struct RecoveryTarget {
     model: String,
     wake: bool,
     agent: bool,
-    prepared_events: Vec<String>,
+    selected_input: PreparedTurnInput,
 }
 
 impl From<&Snapshot> for RecoveryTarget {
@@ -87,7 +89,7 @@ impl From<&Snapshot> for RecoveryTarget {
             model: snapshot.model.clone(),
             wake: snapshot.agent_wake.is_some(),
             agent: snapshot.clients.agent(&snapshot.profile).is_some(),
-            prepared_events: snapshot.events.clone(),
+            selected_input: snapshot.selected_input.clone(),
         }
     }
 }
@@ -1148,20 +1150,6 @@ async fn refuse_wake(
     Ok(())
 }
 
-// `e` is the event being considered for driving the Run.
-macro_rules! recovery_notice_sql {
-    () => { "(e.kind='context_changed' AND json_extract(e.payload_ref_json,'$.kind') IS 'reply_recovery_wait')" };
-}
-macro_rules! driving_notice_sql {
-    () => {
-        concat!(
-            "(e.kind<>'context_changed' OR ",
-            recovery_notice_sql!(),
-            ")"
-        )
-    };
-}
-
 async fn next_with_clients(
     control: &Arc<Control>,
     thread: &str,
@@ -1360,7 +1348,7 @@ async fn next_with_clients(
         tx.execute("INSERT OR IGNORE INTO delivery(event_id,recipient_id,state) SELECT e.id,?2,'pending' FROM event e WHERE e.target_thread_id=?1 AND e.kind='context_changed' AND e.id NOT GLOB 'reply-admission-?*' AND e.target_run_id IS NULL AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_row' AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_header' AND (json_extract(e.payload_ref_json,'$.kind') IS NOT 'agents_reference' OR json_extract(e.payload_ref_json,'$.change.excluded_turn_id') IS NOT ?3) AND NOT EXISTS(SELECT 1 FROM delivery d WHERE d.event_id=e.id AND d.state='processed')",params![thread,run,turn])?;
         super::reply::offer_unadmitted_outcomes_tx(&tx,&thread,&run)?;
         let events:Vec<(String,String)>=tx.prepare("SELECT e.id,json_object('event_id',e.id,'kind',e.kind,'payload',json(e.payload_ref_json)) FROM event e JOIN delivery d ON d.event_id=e.id WHERE d.recipient_id=?1 AND d.state='pending' AND NOT (e.kind='context_changed' AND e.id GLOB 'reply-admission-?*') AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_row' AND json_extract(e.payload_ref_json,'$.kind') IS NOT 'interruption_capture_header' AND (json_extract(e.payload_ref_json,'$.kind') IS NOT 'agents_reference' OR json_extract(e.payload_ref_json,'$.change.excluded_turn_id') IS NOT ?2) AND (e.kind<>'context_changed' OR NOT EXISTS(SELECT 1 FROM delivery done WHERE done.event_id=e.id AND done.state='processed')) ORDER BY e.created_at,e.id")?.query_map(params![run,turn],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
-        let mut snapshot=tx.query_row("SELECT u.generation,t.selection_revision,t.profile_revision,t.profile_id,t.model_id,t.effort,t.reasoning_epoch,t.cwd,COALESCE((SELECT s.source_path FROM instruction_snapshot s WHERE s.id=u.instruction_snapshot_id),t.agents_path),t.max_tokens,u.recovery_reason_json FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=?1",[&turn],|r|Ok(Snapshot{clients:clients.clone(),thread:thread.clone(),run:run.clone(),turn:turn.clone(),generation:r.get(0)?,human_retry:super::usage_limit_retry::is_human_retry(r.get::<_, Option<String>>(10)?.as_deref(), r.get(0)?),selection:r.get(1)?,profile_revision:r.get(2)?,agent_wake:None,profile:r.get(3)?,model:r.get(4)?,effort:r.get(5)?,max_tokens:r.get::<_,Option<i64>>(9)?.map(|v|v as u64),epoch:r.get(6)?,cwd:PathBuf::from(r.get::<_,String>(7)?),agents:PathBuf::from(r.get::<_,String>(8)?),cache_comparison_response_id:None,cache_diagnostics_enabled:false,input_bytes:None,input:None,receipts:vec![],events:events.iter().map(|v|v.0.clone()).collect()}))?;
+        let mut snapshot=tx.query_row("SELECT u.generation,t.selection_revision,t.profile_revision,t.profile_id,t.model_id,t.effort,t.reasoning_epoch,t.cwd,COALESCE((SELECT s.source_path FROM instruction_snapshot s WHERE s.id=u.instruction_snapshot_id),t.agents_path),t.max_tokens,u.recovery_reason_json FROM turn u JOIN thread t ON t.id=u.thread_id WHERE u.id=?1",[&turn],|r|Ok(Snapshot{clients:clients.clone(),thread:thread.clone(),run:run.clone(),turn:turn.clone(),generation:r.get(0)?,human_retry:super::usage_limit_retry::is_human_retry(r.get::<_, Option<String>>(10)?.as_deref(), r.get(0)?),selection:r.get(1)?,profile_revision:r.get(2)?,agent_wake:None,profile:r.get(3)?,model:r.get(4)?,effort:r.get(5)?,max_tokens:r.get::<_,Option<i64>>(9)?.map(|v|v as u64),epoch:r.get(6)?,cwd:PathBuf::from(r.get::<_,String>(7)?),agents:PathBuf::from(r.get::<_,String>(8)?),cache_comparison_response_id:None,cache_diagnostics_enabled:false,input_bytes:None,input:None,receipts:vec![],events:Arc::default(),selected_input:PreparedTurnInput::default()}))?;
         if let Some((token, settings)) = wake_settings {
             snapshot.agent_wake = Some(token);
             snapshot.cwd = settings.cwd;
@@ -1379,9 +1367,10 @@ async fn next_with_clients(
                 super::reply::admit_tx(&tx, &thread, Some(super::message_delivery::AdmittingRun { run: &run, turn: Some(&turn) }), super::reply::AdmissionEvidence::LinkedNotification(event), &now())?;
             }
         }
-        let linked: std::collections::HashSet<_> = super::message_delivery::turn_input(&tx, &thread, &run, &turn)?
-            .filter(|item| item.selected).filter_map(|item| item.event).collect();
-        snapshot.events.retain(|event| linked.contains(event));
+        let offered = events.iter().map(|(id, _)| id.as_str()).collect();
+        (snapshot.selected_input, snapshot.events) = super::message_delivery::select_turn_input(
+            &tx, &thread, &run, &turn, &offered, snapshot.clients.agent(&snapshot.profile).is_some(),
+        )?;
         #[cfg(test)]
         if fail_replacement_input {
             return Err(invalid("Injected replacement input failure").into());
@@ -1404,6 +1393,13 @@ async fn next_with_clients(
             .map(|()| Next::Recheck),
         Ok((Next::UnconfirmedAgentCleanup, _)) => Err(super::agent_handlers::unconfirmed_cleanup()),
         Ok((next, choice)) => {
+            if let Next::Ready(snapshot) = &next {
+                if let Some(slot) = control.live.driver_for_run(&thread_id, &run_target).await {
+                    let binding = slot.bind_turn(control, &snapshot.turn).await?;
+                    *binding.prepared_events.lock().await =
+                        Some((snapshot.generation, snapshot.events.clone()));
+                }
+            }
             if let (Next::Ready(_), Choice::Fresh(decision)) = (&next, choice) {
                 control
                     .acknowledge_ended_agent_work(decision.ended_work)
@@ -1491,7 +1487,7 @@ async fn recover_preparation(
 fn fail_recovery_notice_tx(
     tx: &rusqlite::Transaction<'_>,
     target: &RecoveryTarget,
-    notices: &[String],
+    notices: &std::collections::BTreeSet<String>,
     error: &ApiError,
 ) -> Result<bool, crate::storage::StorageError> {
     let eligible: bool = tx.query_row(
@@ -1507,7 +1503,7 @@ fn fail_recovery_notice_tx(
         return Ok(false);
     }
     for event in notices {
-        super::message_delivery::settle_notification_tx(tx, event, &target.run, None)?;
+        super::message_delivery::settle_pending_notification_tx(tx, event, &target.run)?;
     }
     Ok(true)
 }
@@ -1660,14 +1656,16 @@ async fn recover_target(
         .database
         .call(move |db| {
             let tx = db.transaction()?;
-            let mut protected = false;
+            let protected = super::message_delivery::protected_turn_input(&tx, &snapshot.thread, &snapshot.run, &snapshot.turn)?;
+            let mut recovery_events = std::collections::BTreeSet::new();
             let mut other_driving = false;
-            let mut recovery_events = Vec::new();
-            for input in super::message_delivery::turn_input(&tx, &snapshot.thread, &snapshot.run, &snapshot.turn)? {
-                protected |= input.protected;
-                other_driving |= input.driving_event;
-                if input.recovery_notice && let Some(event) = input.event && snapshot.prepared_events.contains(&event) {
-                    recovery_events.push(event);
+            for event in snapshot.selected_input.events.iter().cloned().chain(
+                super::message_delivery::attempt_events(&tx, &snapshot.run, &snapshot.turn)?
+            ) {
+                if event.recovery {
+                    recovery_events.insert(event.id);
+                } else {
+                    other_driving |= event.driving;
                 }
             }
             let wake = snapshot.wake && !protected;

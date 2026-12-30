@@ -571,7 +571,7 @@ impl Snapshot {
         attempt_id: &str,
         attempt_attachments: &crate::attachments::PreparedAttachments,
     ) -> Result<(), crate::storage::StorageError> {
-        for event in &self.events {
+        for event in self.events.iter() {
             tx.execute("UPDATE delivery SET included_attempt_id=?3 WHERE event_id=?1 AND recipient_id=?2 AND state='pending'",params![event,self.run,attempt_id])?;
         }
         crate::attachments::record_prepared_tx(tx, attempt_attachments, attempt_id)

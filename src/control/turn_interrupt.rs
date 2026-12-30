@@ -2,11 +2,14 @@
 use super::*;
 use rusqlite::{OptionalExtension, params};
 
+type PreparedEvents = Arc<Mutex<Option<(i64, Arc<Vec<String>>)>>>;
+
 #[derive(Clone)]
 pub(super) struct TurnBinding {
     pub(super) turn: String,
     pub(super) cancel: CancellationToken,
     pub(super) start_gate: Arc<Mutex<bool>>,
+    pub(super) prepared_events: PreparedEvents,
 }
 impl DriverSlot {
     pub(super) async fn bind_turn(
@@ -23,6 +26,7 @@ impl DriverSlot {
                     turn: turn.into(),
                     cancel: self.stop.child_token(),
                     start_gate: Arc::new(Mutex::new(false)),
+                    prepared_events: Arc::default(),
                 };
                 *current = Some(binding.clone());
                 binding
@@ -190,6 +194,7 @@ async fn reserve_binding(
         turn: turn.into(),
         cancel: slot.stop.child_token(),
         start_gate: Arc::new(Mutex::new(false)),
+        prepared_events: Arc::default(),
     };
     *current = Some(binding.clone());
     Ok(Some(binding))
@@ -227,6 +232,18 @@ pub(super) async fn acknowledge_with_report(
     run: &str,
     report: Option<state::CancelledAgentAttempt>,
 ) -> Result<CancellationSettlement, ApiError> {
+    let mut prepared = None;
+    if let Some(slot) = control.live.driver_for_run(thread, run).await {
+        let binding = slot.turn.lock().await.clone();
+        if let Some(binding) = binding {
+            prepared = binding
+                .prepared_events
+                .lock()
+                .await
+                .clone()
+                .map(|(generation, events)| (binding.turn, generation, events));
+        }
+    }
     let target_thread = thread.to_owned();
     let thread = thread.to_owned();
     let run = run.to_owned();
@@ -237,24 +254,20 @@ pub(super) async fn acknowledge_with_report(
         if report.is_some() && tx.query_row("SELECT EXISTS(SELECT 1 FROM run WHERE id=?1 AND thread_id=?2 AND state='stopping')", params![run,thread], |row| row.get::<_,bool>(0))? {
             return Ok(CancellationSettlement::RunStopping);
         }
-        let interrupted:Option<(String,String)>=tx.query_row("SELECT u.id,u.interrupt_requested_at FROM turn u JOIN run r ON r.id=u.run_id WHERE u.thread_id=?1 AND u.run_id=?2 AND r.state='live' AND u.state IN ('preparing','running','waiting','recovery_wait') AND u.interrupt_requested_at IS NOT NULL",params![thread,run],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        let Some((turn,requested_at))=interrupted else{return Ok(CancellationSettlement::NotOwned);};
+        let interrupted:Option<(String,String,i64)>=tx.query_row("SELECT u.id,u.interrupt_requested_at,u.generation FROM turn u JOIN run r ON r.id=u.run_id WHERE u.thread_id=?1 AND u.run_id=?2 AND r.state='live' AND u.state IN ('preparing','running','waiting','recovery_wait') AND u.interrupt_requested_at IS NOT NULL",params![thread,run],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        let Some((turn,requested_at,generation))=interrupted else{return Ok(CancellationSettlement::NotOwned);};
         let group_running:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tool_group WHERE turn_id=?1 AND state<>'completed')",[&turn],|r|r.get(0))?;
         if group_running{return Ok(CancellationSettlement::NotOwned);}
         let at=state::now();
-        // Settle only notifications that were already in this Turn's input.
-        // Selecting the Turn's own start observation is part of the input
-        // transaction, even if the first attempt has not been admitted yet.
-        let prepared: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM node n JOIN thread_path p ON p.node_id=n.id
-                           WHERE p.thread_id=?1 AND n.turn_id=?2 AND n.notification_event_id=?2)",
-            params![thread,turn], |row| row.get(0),
-        )?;
-        let mut admitted: std::collections::BTreeSet<String> = tx.prepare("SELECT event_id FROM delivery WHERE recipient_id=?1 AND state='pending' AND included_attempt_id IN (SELECT id FROM model_attempt WHERE turn_id=?2)")?.query_map(params![run,turn],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        if prepared {
-            admitted.extend(message_delivery::turn_input(&tx, &thread, &run, &turn)?.filter(|item| item.selected && item.pending).filter_map(|item| item.event));
+        // Attempt evidence survives restart; only this live binding proves a
+        // preparation that did not yet reach an attempt.
+        let mut admitted: std::collections::BTreeSet<String> = message_delivery::attempt_events(&tx, &run, &turn)?
+            .into_iter().map(|event| event.id).collect();
+        if let Some((prepared_turn, prepared_generation, events)) = prepared
+            && prepared_turn == turn && prepared_generation == generation - 1 {
+            admitted.extend(events.iter().cloned());
         }
-        for event in &admitted { message_delivery::settle_notification_tx(&tx,event,&run,None)?; }
+        for event in &admitted { message_delivery::settle_pending_notification_tx(&tx,event,&run)?; }
         tx.execute("UPDATE turn SET state='stopped',ended_at=?2 WHERE id=?1",params![turn,at])?;
         message_delivery::repair_terminal_tx(&tx,&at)?;
         let mut effects = super::db::MutationResult::default();

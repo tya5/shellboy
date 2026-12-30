@@ -174,6 +174,15 @@ impl LiveRegistry {
         }
     }
 
+    pub(super) async fn driver_for_run(&self, thread: &str, run: &str) -> Option<DriverSlot> {
+        self.drivers
+            .lock()
+            .await
+            .get(thread)
+            .filter(|slot| slot.run_id == run)
+            .cloned()
+    }
+
     /// Keep absent/replacement driver publication fenced through the short DB commit.
     pub(super) async fn admit_turn_interrupt(
         &self,
