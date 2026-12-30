@@ -813,13 +813,13 @@ impl super::db::Store {
     }
 }
 
-/// Pending applied duties owned by one Run (see `duty_run!`).
+/// Pending duties owned by one Run. Only recovery includes accepted input.
 const RUN_DUTIES: &str = concat!(
     "SELECT message_node_id,sender_json,result_json FROM receipt INDEXED BY receipt_reply_pending WHERE target_thread_id=?2 AND ",
     open_reply!(""),
     " AND ",
     duty_run!(),
-    "=?1 AND state='applied' AND json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.to_human') IS NOT 1 ORDER BY rowid"
+    "=?1 AND (state='applied' OR (?3 AND state='accepted')) AND json_extract(result_json,'$.reply.state')='pending' AND json_extract(result_json,'$.to_human') IS NOT 1 ORDER BY rowid"
 );
 
 #[derive(Default)]
@@ -847,7 +847,7 @@ impl RecoveryNotices {
         }
         let mut askers = std::collections::BTreeMap::<String, Vec<String>>::new();
         let mut stmt = tx.prepare(RUN_DUTIES)?;
-        let mut rows = stmt.query(params![run, thread])?;
+        let mut rows = stmt.query(params![run, thread, true])?;
         while let Some(row) = rows.next()? {
             let sender = crate::protocol::sender::from_saved(Some(&row.get::<_, String>(1)?));
             if sender.kind == shellboy_protocol::sender::SenderKind::Model
@@ -892,7 +892,7 @@ pub(crate) fn complete_tx(
 ) -> rusqlite::Result<Option<String>> {
     let rows = db
         .prepare(RUN_DUTIES)?
-        .query_map(params![run, thread], |r| {
+        .query_map(params![run, thread, false], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -966,7 +966,7 @@ pub(crate) fn terminal_tx(
     };
     let rows = db
         .prepare(RUN_DUTIES)?
-        .query_map(params![run, thread], |r| {
+        .query_map(params![run, thread, false], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
