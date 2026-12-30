@@ -1321,11 +1321,20 @@ async fn recovery_notice_witness(case: NoticeCase) {
         .await
         .unwrap();
         assert_eq!(saved["state"], "completed");
-        assert_eq!(
-            recovery_notices(&control, &asker.thread, &parked.run)
-                .await
-                .len(),
-            1
+        let node = format!(
+            "event-reply-recovery-{}-{}-{}",
+            parked.turn, parked.generation, asker.thread
+        );
+        let notice = read(Command::HistoryRead(
+            serde_json::from_value(json!({"node_id": node})).unwrap(),
+        ))
+        .await
+        .unwrap();
+        assert!(
+            notice["text"]
+                .as_str()
+                .unwrap()
+                .contains(&request.message_id)
         );
         control
             .live
