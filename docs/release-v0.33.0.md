@@ -6,13 +6,13 @@ Changes since the v0.32.0 tag. This release makes replies and agent recovery eas
 
 ### 気づく変更
 
-- 依頼先のスレッドで作業を手動で再試行する必要があると、返信を待つエージェントに通知が届きます。再試行するのは依頼先の作業で、待っているエージェントは依頼を送り直しません。中断時に引き継いだメッセージも再試行に含まれます。履歴には通知時点の状態が残ります。現在の状態はスレッドや依頼で確認してください。
+- 依頼先のスレッドで作業を手動で再試行する必要があると、返信を待つエージェントに通知が届きます。依頼先の作業を再試行してください。返信を待つエージェントは依頼を送り直さないでください。中断時に引き継いだメッセージも再試行に含まれます。履歴には通知時点の状態が残ります。現在の状態はスレッドや依頼で確認してください。
 - 依頼を実際に受け取ったランから返信できます。返信せずにランが終了すると、通常は未回答として依頼が閉じます。ただし、エージェントが自分の追加質問への回答を待っている間は、元の依頼は開いたままです。
 - 受け付けられた回答は取り消せません。訂正は別のメッセージで送ってください。依頼の取り消しで返信の必要はなくなりますが、処理中のターンに割り当て済みの入力は消えません。
 - 停止処理中にもう一度停止を要求すると、その要求より前に予約した履歴の圧縮や編集は取り消されます。その要求より後に予約したものは取り消されません。
 - 長い会話で新しいターンを始めるときに、以前の設定を探すためにほかのスレッドまで待たされる問題を修正しました。
 - 外部エージェントにプロンプトを渡す前に起動に失敗した場合、対応するエージェントから報告があれば、どの段階で何が起きたかを確認できます。
-- 外部エージェントのバックグラウンド作業が残っているときにモデルを変更しても、その作業の続きが再試行待ちに取り残されなくなりました。接続先や作業ディレクトリの変更で作業が終了した場合は、次のメッセージとともに履歴に通知が表示されます。
+- 外部エージェントのバックグラウンド作業が残っているときにモデルを変更しても、その作業の続きが再試行待ちに取り残されなくなりました。接続先や作業ディレクトリの変更で作業が終了した場合は、そのスレッドで次のターンを処理するときに履歴に通知が表示されます。
 - `config check` が成功すると、使っている設定で起動する方法を案内します。インストーラーはキーが不要な接続先の設定と更新を案内します。保存済みの会話の開き方とアンインストールの手順はガイドにあります。
 
 ### 変わる契約
@@ -36,7 +36,7 @@ TUI は `/quit` で閉じます。`serve` で起動した Core は、旧版の `
 - If you Stop a Run again while it is still stopping, that Stop cancels conversation compaction or edits queued before it, not work queued after it.
 - Starting a Turn in a long conversation no longer makes other Threads wait while Core looks up earlier settings.
 - If an external agent reports a startup failure before it received the prompt, Core shows the reported step and reason.
-- Changing the model while an external agent has background work no longer strands its follow-up waiting for a retry. If changing the connection or working directory ends that work, a notice appears in History with the next message.
+- Changing the model while an external agent has background work no longer strands its follow-up waiting for a retry. If changing the connection or working directory ends that work, a notice appears in History when Core processes the next Turn in that Thread.
 - A successful `config check` shows how to start Core with the settings you checked. The installers explain keyless setup and upgrades. The guides explain how to reopen saved conversations and uninstall.
 
 ### Contracts that change

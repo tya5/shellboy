@@ -241,7 +241,9 @@ async fn live_run_receives_complete_messages_in_send_order_when_it_would_complet
         assert_eq!(accepted.deliver, Deliver::Complete);
         assert_eq!(
             accepted.hint.as_deref(),
-            Some("Wait for the target Run to finish; the message is already saved.")
+            Some(
+                "Message saved. When the target Run would otherwise finish, it continues with this message in a new Turn."
+            )
         );
         assert_eq!(accepted.delivery_status, DeliveryStatus::Held);
         assert_eq!(accepted.assignment, Assignment::Pending);

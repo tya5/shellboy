@@ -1615,7 +1615,7 @@ async fn model_request_ceiling_refuses_live_and_stopping_runs_without_assigning_
 #[tokio::test]
 async fn held_message_actions_agree_on_send_and_readback() {
     let (_directory, store) = store().await;
-    let wait = "Wait for the target Run to finish; the message is already saved.";
+    let wait = "Message saved. When the target Run would otherwise finish, it continues with this message in a new Turn.";
     let recover =
         "Inspect the parked Turn with shellboy turn get --turn ID before deciding how to resume.";
     let inspect =
