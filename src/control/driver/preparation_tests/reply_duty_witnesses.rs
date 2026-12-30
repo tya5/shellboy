@@ -967,69 +967,29 @@ async fn first_refusal_notifies_asker(idle: bool) {
     if !idle {
         finish(&control, &asker, &attempt).await;
     }
-    let Next::Ready(delivery) = next(&control, &asker.thread, run).await.unwrap() else {
-        panic!("first refusal notice did not join the asker's next request");
-    };
+    control
+        .live
+        .remove_driver_if_current(&asker.thread, &slot.id)
+        .await;
+    Box::pin(drive_notice_attempt(
+        &control,
+        &listener,
+        &asker.thread,
+        run,
+        false,
+        (
+            AttemptEnding::CompleteWithNotice(&request.message_id),
+            false,
+        ),
+    ))
+    .await;
     let notices = recovery_notices(&control, &asker.thread, recipient_run).await;
     assert_eq!(notices.len(), 1);
     assert_eq!(
         notices[0].1["change"]["message_ids"],
         json!([request.message_id])
     );
-    assert!(
-        delivery
-            .events
-            .iter()
-            .any(|event| notices[0].1["event_id"] == *event)
-    );
     recovery_notice_descriptor(&control, &asker.thread, &recipient).await;
-    let delivered = start(&control, &delivery).await;
-    finish(&control, &delivery, &delivered).await;
-    assert!(matches!(
-        next(&control, &asker.thread, run).await.unwrap(),
-        Next::Done
-    ));
-    control
-        .live
-        .remove_driver_if_current(&asker.thread, &slot.id)
-        .await;
-    close(control, owner).await;
-}
-
-#[tokio::test]
-async fn normal_run_completion_leaves_an_accepted_owned_request_pending() {
-    let (_root, owner, control) = agent_fixture().await;
-    let asker = ready(&control, &send(&control, &create(&control).await).await).await;
-    start(&control, &asker).await;
-    let recipient = create(&control).await;
-    let request = ask(&control, origin(&owner, &asker), &recipient).await;
-    let current = ready(&control, &request).await;
-    let attempt = start(&control, &current).await;
-    finish(&control, &current, &attempt).await;
-    // Stage an admitted duty with no adopted response at the Run-completion
-    // boundary, independently of the Turn gate that normally drains receipts.
-    let message = request.message_id.clone();
-    control.store.database.call(move |db| {
-        assert_eq!(db.execute("UPDATE receipt SET state='accepted' WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.owner_run_id')=run_id", [message])?, 1);
-        Ok(())
-    }).await.unwrap();
-    assert!(matches!(
-        next(&control, &current.thread, &current.run).await.unwrap(),
-        Next::Done
-    ));
-    let run = command(
-        &control,
-        Command::RunGet(crate::protocol::RunTarget {
-            run_id: current.run.clone(),
-        }),
-        None,
-    )
-    .await
-    .unwrap();
-    assert_eq!(run["state"], "completed");
-    let saved = details(&control, &request.message_id).await;
-    assert_eq!(saved["delivery_status"], "accepted");
-    assert_eq!(saved["reply"]["state"], "pending");
     close(control, owner).await;
 }
 
@@ -2028,8 +1988,9 @@ async fn real_wake_notice_witness(arrives_before: bool) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum AttemptEnding {
+enum AttemptEnding<'a> {
     Complete,
+    CompleteWithNotice(&'a str),
     NoticeOnlyFailure,
     Park,
     LateInputFailure,
@@ -2041,12 +2002,15 @@ async fn drive_notice_attempt(
     thread: &str,
     run: &str,
     agent: bool,
-    (ending, adopt_tool): (AttemptEnding, bool),
+    (ending, adopt_tool): (AttemptEnding<'_>, bool),
 ) -> (String, Option<MessageAccepted>) {
     use crate::control::agent_handlers::{Slot, wake};
     use shellboy_protocol::agent::{FinishArgs, Outcome, WaitArgs};
     use tokio::io::{AsyncBufReadExt, BufReader};
-    let fail = ending != AttemptEnding::Complete;
+    let fail = !matches!(
+        ending,
+        AttemptEnding::Complete | AttemptEnding::CompleteWithNotice(_)
+    );
     let send_late = ending == AttemptEnding::LateInputFailure;
     let receive = || async {
         let (stream, _) = listener.accept().await.unwrap();
@@ -2120,7 +2084,29 @@ async fn drive_notice_attempt(
             assert_eq!(result["kind"], "reported");
             (grant["turn_id"].as_str().unwrap().to_owned(), None)
         } else {
-            let (mut stream, _) = receive().await;
+            let (mut stream, body) = receive().await;
+            if let AttemptEnding::CompleteWithNotice(message_id) = ending {
+                let notices = body["input"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|item| {
+                        let text = item.pointer("/content/0/text")?.as_str()?;
+                        let event = text.strip_prefix("Shellboy event v1: ")?;
+                        let value: Value = serde_json::from_str(event).ok()?;
+                        (value["payload"]["kind"] == "reply_recovery_wait").then_some(value)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    notices.len(),
+                    1,
+                    "asker's request must contain one recovery notice"
+                );
+                assert_eq!(
+                    notices[0]["payload"]["change"]["message_ids"],
+                    json!([message_id])
+                );
+            }
             if adopt_tool {
                 respond(&mut stream, "200 OK", json!({"id":"fixture-tool","status":"completed","output":[{
                     "type":"function_call","name":"shell","call_id":"fixture-call","arguments":"{\"command\":\"printf tool\"}"

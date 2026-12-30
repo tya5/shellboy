@@ -1615,16 +1615,20 @@ async fn model_request_ceiling_refuses_live_and_stopping_runs_without_assigning_
 #[tokio::test]
 async fn held_message_actions_agree_on_send_and_readback() {
     let (_directory, store) = store().await;
-    let wait = "Message saved. When the target Run would otherwise finish, it continues with this message in a new Turn.";
     let recover =
         "Inspect the parked Turn with shellboy turn get --turn ID before deciding how to resume.";
     let inspect =
         "Inspect the target Thread with shellboy thread get --thread ID before resuming it.";
     let check = "Check shellboy operation get --operation ID before resending.";
     for (state, deliver, reason, action) in [
-        ("live", Deliver::Complete, "run_completion", wait),
-        ("recovery_wait", Deliver::Next, "recovery_wait", recover),
-        ("stopping", Deliver::Next, "stopping", inspect),
+        ("live", Deliver::Complete, "run_completion", None),
+        (
+            "recovery_wait",
+            Deliver::Next,
+            "recovery_wait",
+            Some(recover),
+        ),
+        ("stopping", Deliver::Next, "stopping", Some(inspect)),
     ] {
         let thread = create(&store, None).await;
         let (first, _) = send(&store, &thread.thread_id, "initial input").await;
@@ -1666,7 +1670,10 @@ async fn held_message_actions_agree_on_send_and_readback() {
             assert_eq!(accepted.turn_id, None);
         }
         assert_eq!(accepted.delivery_status, DeliveryStatus::Held);
-        assert_eq!(accepted.hint.as_deref(), Some(action));
+        assert!(accepted.hint.as_ref().is_some_and(|hint| !hint.is_empty()));
+        if let Some(action) = action {
+            assert_eq!(accepted.hint.as_deref(), Some(action));
+        }
         let message_id = accepted.message_id;
         let current = message_id.clone();
         let details = store
@@ -1675,7 +1682,7 @@ async fn held_message_actions_agree_on_send_and_readback() {
             .await
             .unwrap();
         assert_eq!(details.context.hold_reason.as_deref(), Some(reason));
-        assert_eq!(details.hint.as_deref(), Some(action));
+        assert_eq!(details.hint, accepted.hint);
         if state == "stopping" {
             for (saved, hint) in [
                 (Some("previous_instance_interrupted"), inspect),

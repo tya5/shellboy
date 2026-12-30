@@ -728,8 +728,10 @@ recovery never resets the count or starts a Run merely because it had a ceiling.
 ### Request recovery notices
 
 The recovery-wait write stages one `reply_recovery_wait` context notice per
-live model asker of an applied request owned by the parking Run, unless Core
-can resume this wait itself. If consuming a usage-limit reset leaves held
+live model asker of a pending request admitted to the parking Run, whether its
+delivery is accepted or applied, unless Core can resume the wait itself. Normal
+completion and terminal settlement still consider only applied requests. If
+consuming a usage-limit reset leaves held
 input beyond the one-batch admission limit, the same transition stages the
 notice for the new, manual-wait generation. It saves idle asker activation in
 the transaction, wakes after commit, and never resumes parked or stopping askers. A Turn's selected input is its own input nodes, messages carried forward after
