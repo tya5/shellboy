@@ -1162,10 +1162,10 @@ shellboy message send --deliver complete --text 'Before finishing, inspect the o
 Inside your shell, omitting `--thread` targets your own Thread. The result has
 `delivery_status: held` and `deliver: complete` while it waits; keep its
 `message_id`. Inspect it with `message get` and remove it with
-`message cancel --message MESSAGE_ID`. Several such messages may wait; at
-completion they arrive together, in send order, as a new Turn of the same Run,
-and your Run continues. Messages you or others send later with the default
-timing are delivered at their own boundaries first; a waiting
+`message cancel --message MESSAGE_ID`. When the Run would otherwise finish, it
+continues in a new Turn with the waiting messages together in send order.
+Messages you or others send later with the default timing are delivered at their
+own boundaries first; a waiting
 complete-delivery message never delays them. To continue again, send another
 one during that Turn.
 

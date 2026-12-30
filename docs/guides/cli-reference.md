@@ -647,9 +647,9 @@ count even if it never reached the provider. This is not a limit on charges.
 For an admitted Thread-to-Thread reply duty, the receipt-derived developer preamble immediately before the body includes the exact `shellboy message reply --message ID` command. A reply preamble gives the original `Reply to` ID. No separate admission notice is stored. The Run-end reminder lists pending IDs. A model sender receives a `reply_outcome` notice if the recipient ignores the request or its Thread is deleted; if the sender Thread is idle, it starts a Run there unless that Thread is stopping.
 
 
-`--deliver complete` waits while the recipient Run is live. At normal completion,
-waiting messages are delivered together in send order as one new Turn. If that Run
-stops, is shut down, or enters recovery wait instead, each waiting message is
+`--deliver complete` waits until the recipient Run would otherwise finish normally.
+The same Run continues with the waiting messages in send order in one new Turn.
+If that Run stops, is shut down, or enters recovery wait instead, each waiting message is
 released as ordinary held input and follows the usual resume/retry rules. Later
 default messages overtake waiting `complete` messages.
 
@@ -1962,8 +1962,9 @@ its result `thread_id` identifies the asking Thread, not the recipient.
 
 Only Send and Thread Ask take `--deliver`: `next` (default) applies at a safe
 boundary, `now` can release foreground shell waiting but does not interrupt
-response generation. `complete` holds delivery until an active, non-recovering
-Run ends. With no live Run there is no Run-completion hold; in `recovery_wait`,
+response generation. `complete` holds delivery until the active Run would otherwise
+finish normally; that same Run continues with the message in a new Turn. With no
+live Run there is no Run-completion hold; in `recovery_wait`,
 normal recovery admission rules apply instead. Named Ask and Reply take no
 timing override; Reply routes through the original request.
 

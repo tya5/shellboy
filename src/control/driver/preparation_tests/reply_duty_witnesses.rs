@@ -905,6 +905,135 @@ async fn a_second_dutys_reminder_keeps_the_first_open_until_run_end() {
 }
 
 #[tokio::test]
+async fn first_refused_request_wakes_the_idle_asker_once() {
+    first_refusal_notifies_asker(true).await;
+}
+
+#[tokio::test]
+async fn first_refused_request_joins_the_live_askers_next_request() {
+    first_refusal_notifies_asker(false).await;
+}
+
+async fn first_refusal_notifies_asker(idle: bool) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (_root, owner, control, initial) =
+        fixture_with_config(&url, "response_max_retries=0\n").await;
+    let asker = ready(&control, &initial).await;
+    let attempt = start(&control, &asker).await;
+    let recipient = create(&control).await;
+    let request = ask(&control, origin(&owner, &asker), &recipient).await;
+    let recipient_run = request.run_id.as_deref().unwrap();
+    let slot = control
+        .live
+        .register_or_nudge_driver(&asker.thread, asker.run.clone(), &control.stop)
+        .await
+        .unwrap();
+    if idle {
+        finish(&control, &asker, &attempt).await;
+        assert!(matches!(
+            next(&control, &asker.thread, &asker.run).await.unwrap(),
+            Next::Done
+        ));
+    }
+    Box::pin(drive_notice_attempt(
+        &control,
+        &listener,
+        &recipient,
+        recipient_run,
+        false,
+        (AttemptEnding::Park, false),
+    ))
+    .await;
+    assert_notice_parked(&control, recipient_run).await;
+    let receipt = details(&control, &request.message_id).await;
+    assert_eq!(receipt["delivery_status"], "accepted");
+    assert_eq!(receipt["reply"]["state"], "pending");
+    let status = command(
+        &control,
+        Command::ThreadGet(crate::protocol::ThreadGetArgs {
+            thread_id: Some(asker.thread.clone()),
+            display: false,
+            include_execution: false,
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    let run = status["run_id"]
+        .as_str()
+        .expect("first refusal must notify the asker");
+    assert_eq!(run != asker.run, idle);
+    if !idle {
+        finish(&control, &asker, &attempt).await;
+    }
+    let Next::Ready(delivery) = next(&control, &asker.thread, run).await.unwrap() else {
+        panic!("first refusal notice did not join the asker's next request");
+    };
+    let notices = recovery_notices(&control, &asker.thread, recipient_run).await;
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        notices[0].1["change"]["message_ids"],
+        json!([request.message_id])
+    );
+    assert!(
+        delivery
+            .events
+            .iter()
+            .any(|event| notices[0].1["event_id"] == *event)
+    );
+    recovery_notice_descriptor(&control, &asker.thread, &recipient).await;
+    let delivered = start(&control, &delivery).await;
+    finish(&control, &delivery, &delivered).await;
+    assert!(matches!(
+        next(&control, &asker.thread, run).await.unwrap(),
+        Next::Done
+    ));
+    control
+        .live
+        .remove_driver_if_current(&asker.thread, &slot.id)
+        .await;
+    close(control, owner).await;
+}
+
+#[tokio::test]
+async fn normal_run_completion_leaves_an_accepted_owned_request_pending() {
+    let (_root, owner, control) = agent_fixture().await;
+    let asker = ready(&control, &send(&control, &create(&control).await).await).await;
+    start(&control, &asker).await;
+    let recipient = create(&control).await;
+    let request = ask(&control, origin(&owner, &asker), &recipient).await;
+    let current = ready(&control, &request).await;
+    let attempt = start(&control, &current).await;
+    finish(&control, &current, &attempt).await;
+    // Stage an admitted duty with no adopted response at the Run-completion
+    // boundary, independently of the Turn gate that normally drains receipts.
+    let message = request.message_id.clone();
+    control.store.database.call(move |db| {
+        assert_eq!(db.execute("UPDATE receipt SET state='accepted' WHERE message_node_id=?1 AND json_extract(result_json,'$.reply.owner_run_id')=run_id", [message])?, 1);
+        Ok(())
+    }).await.unwrap();
+    assert!(matches!(
+        next(&control, &current.thread, &current.run).await.unwrap(),
+        Next::Done
+    ));
+    let run = command(
+        &control,
+        Command::RunGet(crate::protocol::RunTarget {
+            run_id: current.run.clone(),
+        }),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(run["state"], "completed");
+    let saved = details(&control, &request.message_id).await;
+    assert_eq!(saved["delivery_status"], "accepted");
+    assert_eq!(saved["reply"]["state"], "pending");
+    close(control, owner).await;
+}
+
+#[tokio::test]
 async fn manual_recovery_wakes_idle_asker_and_retry_delivers_reply() {
     recovery_notice_witness(NoticeCase::Reply).await;
 }
@@ -1287,7 +1416,10 @@ async fn recovery_notice_witness(case: NoticeCase) {
             &asker.thread,
             &run,
             delegated,
-            (true, case == NoticeCase::FailAfterTool, false),
+            (
+                AttemptEnding::NoticeOnlyFailure,
+                case == NoticeCase::FailAfterTool,
+            ),
         ))
         .await;
         let turn = read(Command::TurnGet(crate::protocol::TurnTarget {
@@ -1311,7 +1443,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
             &asker.thread,
             next_run,
             delegated,
-            (false, false, false),
+            (AttemptEnding::Complete, false),
         ))
         .await;
         assert_eq!(
@@ -1332,7 +1464,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
             &asker.thread,
             &run,
             false,
-            (true, false, true),
+            (AttemptEnding::LateInputFailure, false),
         ))
         .await;
         let late = late.unwrap();
@@ -1895,17 +2027,27 @@ async fn real_wake_notice_witness(arrives_before: bool) {
     close(control, owner).await;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttemptEnding {
+    Complete,
+    NoticeOnlyFailure,
+    Park,
+    LateInputFailure,
+}
+
 async fn drive_notice_attempt(
     control: &Arc<Control>,
     listener: &TcpListener,
     thread: &str,
     run: &str,
     agent: bool,
-    (fail, adopt_tool, send_late): (bool, bool, bool),
+    (ending, adopt_tool): (AttemptEnding, bool),
 ) -> (String, Option<MessageAccepted>) {
     use crate::control::agent_handlers::{Slot, wake};
     use shellboy_protocol::agent::{FinishArgs, Outcome, WaitArgs};
     use tokio::io::{AsyncBufReadExt, BufReader};
+    let fail = ending != AttemptEnding::Complete;
+    let send_late = ending == AttemptEnding::LateInputFailure;
     let receive = || async {
         let (stream, _) = listener.accept().await.unwrap();
         let mut stream = BufReader::new(stream);
@@ -2066,7 +2208,11 @@ async fn drive_notice_attempt(
         })
         .await
         .unwrap();
-    if send_late {
+    let parks = matches!(
+        ending,
+        AttemptEnding::Park | AttemptEnding::LateInputFailure
+    );
+    if parks {
         assert_eq!(result.unwrap().unwrap_err().code, ErrorCode::ModelAuth);
     } else {
         result.unwrap().unwrap();
@@ -2078,7 +2224,7 @@ async fn drive_notice_attempt(
     )
     .await
     .unwrap();
-    if !send_late {
+    if !parks {
         assert_eq!(saved["state"], "completed");
         assert_eq!(saved["turn_id"], turn);
     }
