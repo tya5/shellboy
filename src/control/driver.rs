@@ -1393,12 +1393,12 @@ async fn next_with_clients(
             .map(|()| Next::Recheck),
         Ok((Next::UnconfirmedAgentCleanup, _)) => Err(super::agent_handlers::unconfirmed_cleanup()),
         Ok((next, choice)) => {
-            if let Next::Ready(snapshot) = &next {
-                if let Some(slot) = control.live.driver_for_run(&thread_id, &run_target).await {
-                    let binding = slot.bind_turn(control, &snapshot.turn).await?;
-                    *binding.prepared_events.lock().await =
-                        Some((snapshot.generation, snapshot.events.clone()));
-                }
+            if let Next::Ready(snapshot) = &next
+                && let Some(slot) = control.live.driver_for_run(&thread_id, &run_target).await
+            {
+                let binding = slot.bind_turn(control, &snapshot.turn).await?;
+                *binding.prepared_events.lock().await =
+                    Some((snapshot.generation, snapshot.events.clone()));
             }
             if let (Next::Ready(_), Choice::Fresh(decision)) = (&next, choice) {
                 control
