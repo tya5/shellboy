@@ -957,6 +957,7 @@ async fn refused_wake_notice_reaches_next_delegated_grant() {
     recovery_notice_witness(NoticeCase::NoticeAfterRefusal).await;
     recovery_notice_witness(NoticeCase::RestartAfterRefusal).await;
     recovery_notice_witness(NoticeCase::ReplacementFails).await;
+    recovery_notice_witness(NoticeCase::ReplacementPreparationFails).await;
 }
 
 #[tokio::test]
@@ -981,6 +982,7 @@ enum NoticeCase {
     NoticeAfterRefusal,
     RestartAfterRefusal,
     ReplacementFails,
+    ReplacementPreparationFails,
     AutoResumeRemaining,
 }
 
@@ -991,6 +993,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
             | NoticeCase::NoticeAfterRefusal
             | NoticeCase::RestartAfterRefusal
             | NoticeCase::ReplacementFails
+            | NoticeCase::ReplacementPreparationFails
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -1329,6 +1332,36 @@ async fn recovery_notice_witness(case: NoticeCase) {
         } else {
             (control, owner, run)
         };
+        let parked_recipient_run = parked.run.clone();
+        let unprepared = if case == NoticeCase::ReplacementPreparationFails {
+            let run_get = Command::RunGet(crate::protocol::RunTarget {
+                run_id: run.clone(),
+            });
+            recover_preparation(&control, asker.thread.clone(), run.clone(), failure.clone())
+                .await
+                .unwrap();
+            assert_notice_parked(&control, &run).await;
+            let parked = command(&control, run_get.clone(), None).await.unwrap();
+            assert!(matches!(
+                next(&control, &asker.thread, &run).await.unwrap(),
+                Next::Done
+            ));
+            assert_eq!(command(&control, run_get, None).await.unwrap(), parked);
+            assert_eq!(
+                recovery_notices(&control, &asker.thread, &parked_recipient_run).await,
+                original
+            );
+            command(
+                &control,
+                Command::RunRetry(RunRetryArgs::exact(run.clone())),
+                None,
+            )
+            .await
+            .unwrap();
+            Some(parked["turn_id"].as_str().unwrap().to_owned())
+        } else {
+            None
+        };
         let replacement = if case == NoticeCase::ReplacementFails {
             let Next::Ready(replacement) = next(&control, &asker.thread, &run).await.unwrap()
             else {
@@ -1358,6 +1391,12 @@ async fn recovery_notice_witness(case: NoticeCase) {
             .await
         };
         assert_ne!(replacement, wake);
+        if let Some(unprepared) = unprepared {
+            assert_eq!(
+                replacement, unprepared,
+                "Retry must deliver on the same parked Turn"
+            );
+        }
         let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
         assert_eq!(notices.len(), 1);
         if !original.is_empty() {
