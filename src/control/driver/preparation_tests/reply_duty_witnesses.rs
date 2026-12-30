@@ -2551,6 +2551,7 @@ async fn reply_outcome_across_wake(case: OutcomeWake) {
                 .remove_driver_if_current(thread, &driver_slot.id)
                 .await;
             let later = send(&control, thread).await;
+            assert_eq!(later.assignment, crate::protocol::Assignment::NewRun);
             let run = later.run_id.unwrap();
             assert_ne!(run, wake_run);
             (driver_slot, task) = start_driver(&run).await;
