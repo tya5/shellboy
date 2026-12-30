@@ -2094,7 +2094,7 @@ async fn drive_notice_attempt(
                         let text = item.pointer("/content/0/text")?.as_str()?;
                         let event = text.strip_prefix("Shellboy event v1: ")?;
                         let value: Value = serde_json::from_str(event).ok()?;
-                        (value["payload"]["kind"] == "reply_recovery_wait").then_some(value)
+                        (value["kind"] == "reply_recovery_wait").then_some(value)
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(
@@ -2102,10 +2102,7 @@ async fn drive_notice_attempt(
                     1,
                     "asker's request must contain one recovery notice"
                 );
-                assert_eq!(
-                    notices[0]["payload"]["change"]["message_ids"],
-                    json!([message_id])
-                );
+                assert_eq!(notices[0]["change"]["message_ids"], json!([message_id]));
             }
             if adopt_tool {
                 respond(&mut stream, "200 OK", json!({"id":"fixture-tool","status":"completed","output":[{
