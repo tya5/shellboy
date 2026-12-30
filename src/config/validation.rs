@@ -145,6 +145,7 @@ impl Connection {
                 "must be a positive integer",
             ));
         }
+        nonempty(&format!("connections.{name}.base_url"), &self.base_url)?;
         api_root(&self.base_url).map_err(|_| invalid(format!("connections.{name}.base_url"), "provide an HTTP(S) API root, e.g. https://proxy.example/v1, not https://proxy.example/v1/responses; omit credentials/query/fragment and /responses, /embeddings, /models or /chat/completions suffix"))?;
         if self.response_header_timeout_ms == 0 {
             return Err(invalid(

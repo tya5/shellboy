@@ -107,13 +107,16 @@ pub fn enrich(
             )
         })
     {
-        let setup = report(config, connection, model, credential_set);
+        let mut setup = report(config, connection, model, credential_set);
+        if let Some(advice) = owner_credential_advice(&error, &setup, UiLanguage::En) {
+            setup.next = advice;
+        }
+        error.hint = Some(setup.next.clone());
         let details = error.details.get_or_insert_with(|| json!({}));
         *details = with_setup_ui_language(config, std::mem::take(details));
         if let Some(details) = details.as_object_mut() {
             details.insert("setup".into(), json!(setup));
         }
-        error.hint = Some(NEXT.into());
     }
     error
 }
@@ -129,6 +132,26 @@ fn with_setup_ui_language(config: &Config, mut details: Value) -> Value {
         );
     }
     details
+}
+
+fn owner_credential_advice(
+    error: &ApiError,
+    setup: &SetupReport,
+    language: UiLanguage,
+) -> Option<String> {
+    if error.code != ErrorCode::ModelAuth || setup.credential_set != Some(false) {
+        return None;
+    }
+    let name = setup.credential_env.as_deref()?;
+    let shutdown = shutdown_command(setup.data_dir.as_deref()?);
+    Some(match language {
+        UiLanguage::En => format!(
+            "{name} was missing or empty in the environment the owner started with. To use an environment key, run {shutdown}, then start Shellboy from the terminal that has the key. To continue without a restart, use shellboy credentials set for this connection."
+        ),
+        UiLanguage::Ja => format!(
+            "オーナー起動時の環境では {name} が未設定または空でした。環境変数を使う場合は {shutdown} を実行し、キーを設定した端末から Shellboy を起動してください。再起動せずに続けるには、この接続に shellboy credentials set を使ってください。"
+        ),
+    })
 }
 
 pub fn tui_error(error: &ApiError) -> String {
@@ -149,7 +172,10 @@ pub fn tui_error(error: &ApiError) -> String {
         .and_then(|value| serde_json::from_value::<SetupReport>(value.clone()).ok())
         .map_or_else(
             || error.message.clone(),
-            |report| report.render(language, None),
+            |report| {
+                owner_credential_advice(error, &report, language)
+                    .unwrap_or_else(|| report.render(language, None))
+            },
         )
 }
 
@@ -157,7 +183,9 @@ pub(crate) fn tui_error_details(error: &ApiError) -> String {
     let message = tui_error(error);
     let separator = "\n";
     let mut shown = format!("{message}{separator}{:?}", error.code);
-    if let Some(hint) = &error.hint {
+    if let Some(hint) = &error.hint
+        && hint != &message
+    {
         shown.push_str(separator);
         shown.push_str(hint);
     }
@@ -220,6 +248,22 @@ pub async fn execute(
             .hint(format!("{ROOT_HINT} {NEXT}"))
             .details(json!({"config_path":error_path,"precedence":PRECEDENCE}))
     })?;
+    let data_dir = loaded.data_dir;
+    let running = tokio::task::spawn_blocking(move || {
+        matches!(crate::serve::profile_is_unowned(&data_dir), Ok(false))
+            .then(|| shutdown_command(&data_dir.to_string_lossy()))
+    })
+    .await
+    .ok()
+    .flatten();
+    let advise_running = |setup: &mut SetupReport| {
+        if let Some(shutdown) = &running {
+            setup.next = format!(
+                "This data directory is in use. This check uses the current command's environment, not the running owner's. If the owner needs a changed environment key, run {shutdown}, then start Shellboy again. Next: {}",
+                setup.next
+            );
+        }
+    };
     let config = loaded.config;
     let mut setup = report(
         &config,
@@ -228,11 +272,12 @@ pub async fn execute(
         credential_set,
     );
     if !setup.missing.is_empty() || !setup.config_file_present {
+        advise_running(&mut setup);
         return Err(ApiError::new(
             ErrorCode::ConfigInvalid,
             "Configuration is incomplete; inspect details.setup.missing",
         )
-        .hint(NEXT)
+        .hint(setup.next.clone())
         .details(with_setup_ui_language(
             &config,
             json!({"auto_history":config.indexing.auto_history,"auto_kinds":config.indexing.auto_kinds,"setup":setup}),
@@ -247,6 +292,7 @@ pub async fn execute(
         setup.next = format!(
             "Start Core with this configuration, then run shellboy connection test --connection {name} for a prompt-free handshake check."
         );
+        advise_running(&mut setup);
         return Ok(json!({
             "setup":setup,"auto_history":config.indexing.auto_history,"auto_kinds":config.indexing.auto_kinds,
             "connection":name,"api":"agent","model":null,"request":null,
@@ -265,6 +311,8 @@ pub async fn execute(
             ))
         })?;
     let models = client.models(CancellationToken::new()).await.map_err(|error| {
+        let mut setup = setup.clone();
+        advise_running(&mut setup);
         let message = match error.status { Some(status) => format!("Model catalog request failed: HTTP {status}"), None => format!("Model catalog request failed ({})", error.kind) };
         ApiError::new(ErrorCode::IoFailed, message)
             .hint(if error.status == Some(404) { ROOT_HINT } else { "Check the configured endpoint, credential environment variable and network; no conversation request was sent" })
@@ -288,11 +336,7 @@ pub async fn execute(
             ),
         ] {
             if let Some(value) = value {
-                let quoted = if cfg!(windows) {
-                    quote_powershell_path(value)
-                } else {
-                    format!("'{}'", value.replace('\'', "'\\''"))
-                };
+                let quoted = quote_path(value);
                 setup.next.push_str(&format!(" {flag} {quoted}"));
             }
         }
@@ -302,9 +346,22 @@ pub async fn execute(
             "Configured model is not advertised by the catalog; this does not prove it is unusable. A proxy wildcard or alias may accept it.",
         ]
     };
+    advise_running(&mut setup);
     Ok(
         json!({"setup":setup,"auto_history":config.indexing.auto_history,"auto_kinds":config.indexing.auto_kinds,"connection":name,"api":config.connections[name].api.as_str(),"unavailable_features":crate::model::dialect::unavailable_features(config.connections[name].api),"model":model,"model_advertised":advertised,"warnings":warnings,"model_count":models.len(),"request":"GET model catalog only","message":"Configuration and model catalog checked; no conversation request sent"}),
     )
+}
+
+fn shutdown_command(data: &str) -> String {
+    format!("shellboy --data-dir {} shutdown", quote_path(data))
+}
+
+fn quote_path(value: &str) -> String {
+    if cfg!(windows) {
+        quote_powershell_path(value)
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
 }
 
 fn quote_powershell_path(value: &str) -> String {

@@ -39,6 +39,7 @@
         $dir = $env:SHELLBOY_INSTALL_DIR
         if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs/shellboy' }
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($dir)
         $destination = Join-Path $dir 'shellboy.exe'
         $staged = Join-Path $dir ".shellboy-install-pid-$PID.$([IO.Path]::GetRandomFileName())"
         Copy-Item -LiteralPath $binary -Destination $staged
@@ -61,16 +62,19 @@
             throw $installError
         }
         Write-Output "Installed $installedVersion to $destination"
+        $setupCommand = 'shellboy'
         if (($env:PATH -split ';') -notcontains $dir) {
+            $quoted = [regex]::Replace($destination, "['\u2018-\u201B]", '$0$0')
+            $setupCommand = "& '$quoted'"
             Write-Output "Add '$dir' to your user PATH in Environment Variables, then reopen your terminal. No profile or PATH settings were changed."
         }
         Write-Output 'Upgrading an existing installation?'
         Write-Output '  Before starting the new version, stop the running owner and back up its data directory.'
         Write-Output '  Start Shellboy again to use the new binary. Startup may upgrade databases; older versions cannot open them.'
         Write-Output "Read upgrade details: https://github.com/tya5/shellboy/releases/tag/$version"
-        Write-Output 'First setup: shellboy config init -> edit the reported config file and set the variable named by api_key_env if your endpoint needs a key; otherwise remove api_key_env -> shellboy config check -> shellboy'
+        Write-Output "First setup: $setupCommand config init -> uncomment and fill in one connection block -> $setupCommand config check -> $setupCommand"
         Write-Output 'Keep API key values in the environment, not the config file. Use the same --config path for every step.'
-        Write-Output 'Guide: shellboy docs get --id shellboy/configuration'
+        Write-Output "Guide: $setupCommand docs get --id shellboy/configuration"
         Write-Output 'For older releases without config init/check, follow the bundled configuration guide manually.'
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force

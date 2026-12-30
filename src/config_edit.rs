@@ -1169,7 +1169,7 @@ fn stage_live(owner: &Config, edits: &[ParsedEdit<'_>], path: &Path) -> Result<C
     }
     for edit in edits {
         if is_live(applies_at(&edit.path, false)) {
-            edit.apply(&mut doc, true)?;
+            edit.apply(&mut doc)?;
         }
     }
     parse_candidate(doc.to_string().as_bytes(), path)
@@ -1728,7 +1728,7 @@ fn parse_edits(changes: &[ConfigChange]) -> Result<Vec<ParsedEdit<'_>>, ApiError
 }
 
 impl ParsedEdit<'_> {
-    fn apply(&self, doc: &mut DocumentMut, staging: bool) -> Result<(), ApiError> {
+    fn apply(&self, doc: &mut DocumentMut) -> Result<(), ApiError> {
         let path = &self.path;
         let index = self.index;
         if path.first().is_some_and(|part| part == "data_dir") {
@@ -1747,23 +1747,6 @@ impl ParsedEdit<'_> {
                 .details(json!({"reason":"redacted_placeholder_refused","change_index":index,"written":false})));
         }
         check_names(path, value, index)?;
-        if staging
-            && path.len() > 2
-            && path[0] == "connections"
-            && doc
-                .get("connections")
-                .and_then(Item::as_table_like)
-                .and_then(|table| table.get(&path[1]))
-                .is_none()
-        {
-            return Err(
-                ApiError::new(ErrorCode::ConfigInvalid, "The connection is not in effect")
-                    .hint(
-                        "Use config adopt first or explicitly set the whole connection definition",
-                    )
-                    .details(json!({"written": false})),
-            );
-        }
         set_field(doc, path, value, index, self.whole_connection)
     }
 }
@@ -1782,6 +1765,29 @@ fn edit_saved(
             "The configuration file has a TOML syntax error, so it cannot be edited; fix it by hand first")
             .details(json!({"written":false}))
     })?;
+    if let Some(owner) = owner {
+        let saved = doc.get("connections").and_then(Item::as_table_like);
+        let mut replaced = BTreeSet::new();
+        for edit in edits.iter() {
+            let path = &edit.path;
+            if is_connection(path) && edit.value.is_some_and(Value::is_object) {
+                replaced.insert(&path[1]);
+            }
+            if path.len() > 2
+                && path[0] == "connections"
+                && !owner.connections.contains_key(&path[1])
+                && !replaced.contains(&path[1])
+                && saved.is_some_and(|table| table.contains_key(&path[1]))
+            {
+                return Err(ApiError::new(
+                    ErrorCode::ConfigInvalid,
+                    "The connection is not in effect",
+                )
+                .hint("Use config adopt first or explicitly set the whole connection definition")
+                .details(json!({"written": false})));
+            }
+        }
+    }
     for edit in edits {
         if is_connection(&edit.path) && edit.value.is_some_and(Value::is_object) {
             let name = &edit.path[1];
@@ -1799,7 +1805,7 @@ fn edit_saved(
             }
             edit.whole_connection = true;
         }
-        edit.apply(&mut doc, false)?;
+        edit.apply(&mut doc)?;
     }
     let edited = doc.to_string();
     // The parser normalizes line endings; a consistently CRLF file stays CRLF.
