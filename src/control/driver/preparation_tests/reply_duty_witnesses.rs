@@ -1102,7 +1102,14 @@ async fn recovery_notice_witness(case: NoticeCase) {
             })
             .await
             .unwrap();
-        Some(refuse_prepared_notice_wake(&control, &asker.thread, &asker.run).await)
+        Some(
+            Box::pin(refuse_prepared_notice_wake(
+                &control,
+                &asker.thread,
+                &asker.run,
+            ))
+            .await,
+        )
     } else {
         None
     };
@@ -1321,7 +1328,7 @@ async fn recovery_notice_witness(case: NoticeCase) {
     if refused_wake {
         let wake = match refused_before_notice {
             Some(wake) => wake,
-            None => refuse_prepared_notice_wake(&control, &asker.thread, &run).await,
+            None => Box::pin(refuse_prepared_notice_wake(&control, &asker.thread, &run)).await,
         };
         let original = recovery_notices(&control, &asker.thread, &parked.run).await;
         assert_eq!(
@@ -1398,15 +1405,15 @@ async fn recovery_notice_witness(case: NoticeCase) {
         } else {
             None
         };
-        let replacement = drive_notice_attempt(
+        let (replacement, _) = Box::pin(drive_notice_attempt(
             &control,
             &listener,
             &asker.thread,
             &run,
             true,
-            (case == NoticeCase::ReplacementFails, false),
+            (case == NoticeCase::ReplacementFails, false, false),
             Some(&request.message_id),
-        )
+        ))
         .await;
         assert_ne!(replacement, wake);
         if let Some(unprepared) = unprepared {
@@ -1432,15 +1439,15 @@ async fn recovery_notice_witness(case: NoticeCase) {
             .remove_driver_if_current(&asker.thread, &retiring.id)
             .await;
         let delegated = case == NoticeCase::Delegated;
-        let failed = drive_notice_attempt(
+        let (failed, _) = Box::pin(drive_notice_attempt(
             &control,
             &listener,
             &asker.thread,
             &run,
             delegated,
-            (true, case == NoticeCase::FailAfterTool),
+            (true, case == NoticeCase::FailAfterTool, false),
             None,
-        )
+        ))
         .await;
         let turn = read(Command::TurnGet(crate::protocol::TurnTarget {
             turn_id: failed,
@@ -1457,20 +1464,66 @@ async fn recovery_notice_witness(case: NoticeCase) {
         let normal = send(&control, &asker.thread).await;
         let next_run = normal.run_id.as_deref().unwrap();
         assert_ne!(next_run, run);
-        drive_notice_attempt(
+        Box::pin(drive_notice_attempt(
             &control,
             &listener,
             &asker.thread,
             next_run,
             delegated,
-            (false, false),
+            (false, false, false),
             None,
-        )
+        ))
         .await;
         assert_eq!(
             recovery_notices(&control, &asker.thread, &parked.run).await,
             notices
         );
+        close(control, owner).await;
+        return;
+    }
+    if case == NoticeCase::LateMessage {
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
+        let (turn, late) = Box::pin(drive_notice_attempt(
+            &control,
+            &listener,
+            &asker.thread,
+            &run,
+            false,
+            (true, false, true),
+            None,
+        ))
+        .await;
+        let late = late.unwrap();
+        assert_notice_parked(&control, &run).await;
+        let retry_slot = control
+            .live
+            .register_or_nudge_driver(&asker.thread, run.clone(), &control.stop)
+            .await
+            .unwrap();
+        read(Command::RunRetry(RunRetryArgs::exact(run.clone())))
+            .await
+            .unwrap();
+        let Next::Ready(retried) = next(&control, &asker.thread, &run).await.unwrap() else {
+            panic!("Retry must prepare the late message");
+        };
+        assert_eq!(retried.turn, turn);
+        let items = retried
+            .input
+            .as_ref()
+            .and_then(|input| input.node_items(&[late.message_id]))
+            .unwrap();
+        assert!(
+            items.iter().any(
+                |item| item["role"] == "user" && item.to_string().contains("continue the work")
+            )
+        );
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retry_slot.id)
+            .await;
         close(control, owner).await;
         return;
     }
@@ -1566,42 +1619,6 @@ async fn recovery_notice_witness(case: NoticeCase) {
     let Next::Ready(snapshot) = next(&control, &asker.thread, &run).await.unwrap() else {
         panic!("notice did not join a Turn");
     };
-    if case == NoticeCase::LateMessage {
-        let attempt = start(&control, &snapshot).await;
-        let late = send(&control, &asker.thread).await;
-        assert_eq!(late.turn_id.as_deref(), Some(snapshot.turn.as_str()));
-        assert_eq!(
-            details(&control, &late.message_id).await["delivery_status"],
-            "accepted"
-        );
-        assert_eq!(
-            recover(&control, &snapshot, failure, Some(attempt))
-                .await
-                .unwrap(),
-            RecoveryDisposition::Parked
-        );
-        assert_notice_parked(&control, &run).await;
-        read(Command::RunRetry(RunRetryArgs::exact(run.clone())))
-            .await
-            .unwrap();
-        let Next::Ready(retried) = next(&control, &asker.thread, &run).await.unwrap() else {
-            panic!("Retry must prepare the late message");
-        };
-        assert_eq!(retried.turn, snapshot.turn);
-        assert!(
-            retried
-                .input
-                .as_ref()
-                .and_then(|input| input.node_items(&[late.message_id]))
-                .is_some()
-        );
-        control
-            .live
-            .remove_driver_if_current(&asker.thread, &retiring.id)
-            .await;
-        close(control, owner).await;
-        return;
-    }
     let notices = recovery_notices(&control, &asker.thread, &parked.run).await;
     assert_eq!(notices.len(), 1);
     let ids = notices[0].1["change"]["message_ids"].as_array().unwrap();
@@ -1870,9 +1887,9 @@ async fn drive_notice_attempt(
     thread: &str,
     run: &str,
     agent: bool,
-    (fail, adopt_tool): (bool, bool),
+    (fail, adopt_tool, send_late): (bool, bool, bool),
     expected_notice: Option<&str>,
-) -> String {
+) -> (String, Option<MessageAccepted>) {
     use crate::control::agent_handlers::{Slot, wake};
     use shellboy_protocol::agent::{FinishArgs, Outcome, WaitArgs};
     use tokio::io::{AsyncBufReadExt, BufReader};
@@ -1968,7 +1985,7 @@ async fn drive_notice_attempt(
             }))
             .await;
             assert_eq!(result["kind"], "reported");
-            (grant["turn_id"].as_str().unwrap().to_owned(), None)
+            (grant["turn_id"].as_str().unwrap().to_owned(), None, None)
         } else {
             let (mut stream, _) = receive().await;
             let mut adopted = None;
@@ -2018,6 +2035,17 @@ async fn drive_notice_attempt(
             .await
             .unwrap();
             let turn = run["turn_id"].as_str().unwrap().to_owned();
+            let late = if send_late {
+                let late = send(control, thread).await;
+                assert_eq!(late.turn_id.as_deref(), Some(turn.as_str()));
+                assert_eq!(
+                    details(control, &late.message_id).await["delivery_status"],
+                    "accepted"
+                );
+                Some(late)
+            } else {
+                None
+            };
             let (status, payload) = if fail {
                 (
                     "401 Unauthorized",
@@ -2030,10 +2058,10 @@ async fn drive_notice_attempt(
                 )
             };
             respond(&mut stream, status, payload).await;
-            (turn, adopted)
+            (turn, adopted, late)
         }
     };
-    let (result, (turn, adopted)) =
+    let (result, (turn, adopted, late)) =
         crate::test_watchdog::watchdog("real recovery notice driver and provider", async {
             tokio::join!(
                 tokio::spawn(Box::pin(drive(
@@ -2054,8 +2082,10 @@ async fn drive_notice_attempt(
     )
     .await
     .unwrap();
-    assert_eq!(saved["state"], "completed");
-    assert_eq!(saved["turn_id"], turn);
+    if !send_late {
+        assert_eq!(saved["state"], "completed");
+        assert_eq!(saved["turn_id"], turn);
+    }
     if let Some(adopted) = adopted {
         assert_eq!(
             adopted_notice(run.to_owned()).await,
@@ -2067,5 +2097,5 @@ async fn drive_notice_attempt(
         .live
         .remove_driver_if_current(thread, &slot.id)
         .await;
-    turn
+    (turn, late)
 }
