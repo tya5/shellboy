@@ -1326,6 +1326,10 @@ async fn recovery_notice_witness(case: NoticeCase) {
         "pending"
     );
     if refused_wake {
+        control
+            .live
+            .remove_driver_if_current(&asker.thread, &retiring.id)
+            .await;
         let wake = match refused_before_notice {
             Some(wake) => wake,
             None => Box::pin(refuse_prepared_notice_wake(&control, &asker.thread, &run)).await,
@@ -1335,10 +1339,6 @@ async fn recovery_notice_witness(case: NoticeCase) {
             original.len(),
             usize::from(case != NoticeCase::NoticeAfterRefusal)
         );
-        control
-            .live
-            .remove_driver_if_current(&asker.thread, &retiring.id)
-            .await;
         let (control, owner, run) = if case == NoticeCase::RestartAfterRefusal {
             close(control, owner).await;
             let owner = DataOwner::start(
@@ -2074,7 +2074,11 @@ async fn drive_notice_attempt(
         })
         .await
         .unwrap();
-    result.unwrap().unwrap();
+    if send_late {
+        assert_eq!(result.unwrap().unwrap_err().code, ErrorCode::ModelAuth);
+    } else {
+        result.unwrap().unwrap();
+    }
     let saved = command(
         control,
         Command::RunGet(crate::protocol::RunTarget { run_id: run.into() }),
