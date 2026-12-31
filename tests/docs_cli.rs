@@ -116,9 +116,17 @@ async fn registered_docs_search_finds_late_guides_and_explains_work_limit_pages(
     for n in 0..1200 {
         std::fs::File::create(wide.join(format!("{n:04}.txt"))).unwrap();
     }
-    for folder in [&ordinary, &wide] {
-        std::fs::write(folder.join("last.md"), "# Voice\n\nlate-guide-witness\n").unwrap();
-    }
+    std::fs::write(ordinary.join("last.md"), "# Guide\n\nlate-guide-witness\n").unwrap();
+    std::fs::write(
+        wide.join("0000.md"),
+        "# Early guide\n\nwide-guide-witness\n",
+    )
+    .unwrap();
+    std::fs::write(
+        wide.join("last.md"),
+        "# Late guide\n\nlate-guide-witness wide-guide-witness\n",
+    )
+    .unwrap();
     with_docs_owner(root, &data, async {
         register_guides(root, &data).await;
         let (ok, page) = docs(
@@ -138,52 +146,44 @@ async fn registered_docs_search_finds_late_guides_and_explains_work_limit_pages(
         assert_eq!(page["items"][0]["id"], "local/ordinary/last.md");
         assert!(page["next_cursor"].is_null() && page["hint"].is_null());
 
-        let search = [
-            "search",
-            "--parent",
-            "local/wide",
-            "--query",
-            "late-guide-witness",
-        ];
-        let (ok, page) = docs(root, &data, &search).await;
-        assert!(ok, "{page}");
-        let page = &page["result"];
-        assert_eq!(page["items"], serde_json::json!([]));
-        assert!(
-            page["hint"]
-                .as_str()
-                .is_some_and(|hint| hint.contains("--cursor") && hint.contains("next_cursor"))
-        );
-        let cursor = page["next_cursor"]
-            .as_str()
-            .expect("unfinished search cursor");
-        let (ok, page) = docs(
-            root,
-            &data,
-            &[search.as_slice(), &["--cursor", cursor]].concat(),
-        )
-        .await;
-        assert!(ok, "{page}");
-        let page = &page["result"];
-        assert_eq!(page["items"][0]["id"], "local/wide/last.md");
-        assert!(page["next_cursor"].is_null() && page["hint"].is_null());
-
-        let (ok, page) = docs(root, &data, &["search", "--query", "voice"]).await;
-        assert!(ok, "{page}");
-        let page = &page["result"];
-        assert!(
-            page["items"]
+        for (query, first_ids) in [
+            ("late-guide-witness", serde_json::json!([])),
+            (
+                "wide-guide-witness",
+                serde_json::json!(["local/wide/0000.md"]),
+            ),
+        ] {
+            let search = ["search", "--parent", "local/wide", "--query", query];
+            let (ok, page) = docs(root, &data, &search).await;
+            assert!(ok, "{page}");
+            let page = &page["result"];
+            let ids: Vec<_> = page["items"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|hit| hit["id"].as_str().unwrap().starts_with("shellboy/"))
-        );
-        assert!(page["next_cursor"].is_string());
-        assert!(
-            page["hint"]
+                .map(|hit| &hit["id"])
+                .collect();
+            assert_eq!(serde_json::json!(ids), first_ids);
+            assert!(
+                page["hint"]
+                    .as_str()
+                    .is_some_and(|hint| hint.contains("--cursor") && hint.contains("next_cursor"))
+            );
+            let cursor = page["next_cursor"]
                 .as_str()
-                .is_some_and(|hint| hint.contains("--cursor"))
-        );
+                .expect("unfinished search cursor");
+            let (ok, page) = docs(
+                root,
+                &data,
+                &[search.as_slice(), &["--cursor", cursor]].concat(),
+            )
+            .await;
+            assert!(ok, "{page}");
+            let page = &page["result"];
+            assert_eq!(page["items"].as_array().unwrap().len(), 1);
+            assert_eq!(page["items"][0]["id"], "local/wide/last.md");
+            assert!(page["next_cursor"].is_null() && page["hint"].is_null());
+        }
 
         let (ok, page) = docs(
             root,
