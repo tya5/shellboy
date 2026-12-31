@@ -128,6 +128,12 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
             .unwrap(),
         )
     };
+    let question_node = store
+        .execute(history(&named_acceptance.message_id), None)
+        .await
+        .unwrap()
+        .result;
+    assert!(question_node["provenance"].get("message").is_none());
     let answer_node = store
         .execute(history(answer["message_id"].as_str().unwrap()), None)
         .await
@@ -137,6 +143,7 @@ async fn named_ask_leaves_only_its_recipient_list_after_reply() {
         answer_node["provenance"]["sender"],
         serde_json::json!({"kind":"external_cli","label":"claude"})
     );
+    assert!(answer_node["provenance"].get("message").is_none());
     let exact = format!("clau\nde\u{2028}{}", "x".repeat(80));
     let special_ask = store
         .execute(request(ask(Some(&exact))), Some(origin.clone()))

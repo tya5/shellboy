@@ -98,7 +98,7 @@ In an external agent Thread, your process keeps the Shellboy identity it was lau
 
 A command that outlasts your own tool's time limit is not background work of your process: run it as a one-shot schedule that ends with `shellboy message send` to the Thread; see [A long one-shot command from an external agent](#a-long-one-shot-command-from-an-external-agent).
 
-For a received ask, History's `provenance.message.expect_reply: true` identifies the ask, and its `node_id` is the message ID even after a reply. Read current reply state with `shellboy message get --message MESSAGE_ID`; History does not report reply state or the reply node for the ask.
+For a received ask, History's `provenance.message.expect_reply: true` identifies the ask, and its `node_id` is the message ID even after a reply. Read current reply state with `shellboy message get --message MESSAGE_ID`; History does not report reply state or the reply node for the ask. A question to `human` also carries `expect_reply: true` and may carry `answer_schema`. Its answer carries `expect_reply: false`, `reply_to` (the question's `node_id`), and, when recorded for a typed question, `reply_action: accept` or `decline`. Optional metadata may be omitted.
 
 History provenance may include `client_operation_id` on a user node when its original receipt uniquely proves the ID. A client uses it only to reconcile its own plain-send pending row; it is not a general command-kind marker and is absent when evidence is ambiguous or unavailable.
 

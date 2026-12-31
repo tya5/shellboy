@@ -235,9 +235,12 @@ record!(#[derive(Default)] HistoryWindowActivity {
     #[serde(skip_serializing_if = "Option::is_none")] waiting_reason: Option<RunWaitReason>
 });
 
+states!(MessageReplyAction { Accept => "accept", Decline => "decline" });
+
 record!(MessageProvenance {
     expect_reply: bool,
     #[serde(default, skip_serializing_if="Option::is_none")] reply_to: Option<String>,
+    #[serde(default, skip_serializing_if="Option::is_none")] reply_action: Option<MessageReplyAction>,
     #[serde(default, skip_serializing_if="Option::is_none")] answer_schema: Option<serde_json::Map<String, Value>>
 });
 record!(NodeProvenance {

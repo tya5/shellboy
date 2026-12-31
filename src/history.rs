@@ -56,7 +56,7 @@ pub mod rewind;
 pub fn reachability_for_tests(db: &Connection, id: &str) -> rusqlite::Result<bool> {
     reachability::searchable(db, id)
 }
-mod message_budget;
+pub(crate) mod message_budget;
 mod message_provenance;
 pub(crate) mod notification;
 pub(crate) mod recall;
@@ -866,6 +866,26 @@ pub(crate) fn original_fingerprint(node_id: &str, revision: i64) -> String {
 }
 
 /// `read_node_body`, plus the per-part facts when `args.parts` selects a summary's parts.
+// Same retained-body gate used by History read; the relation also needs a live
+// assistant body, not the tombstone metadata that an explicit read may return.
+fn human_question_readable(connection: &Connection, id: &str) -> rusqlite::Result<bool> {
+    let retained = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM node WHERE id=?1 AND kind='assistant' AND deleted_reason IS NULL AND typeof(payload_json)='text')",
+        [id], |row| row.get::<_, bool>(0),
+    )?;
+    Ok(retained && !pruned_for_read(connection, id, None, true)?)
+}
+
+fn pruned_for_read(
+    connection: &Connection,
+    id: &str,
+    deleted_reason: Option<&str>,
+    has_payload: bool,
+) -> rusqlite::Result<bool> {
+    Ok(deleted_reason == Some(prune::PRUNED_REASON)
+        || has_payload && reachability::released_by_prune(connection, id)?)
+}
+
 fn read_node(
     connection: &Connection,
     args: &HistoryReadArgs,
@@ -883,9 +903,13 @@ fn read_node(
         .ok_or_else(|| ApiError::new(ErrorCode::TargetUnavailable, "history node not found"))?;
     // Released by `thread prune` and not held elsewhere: not retained, even
     // before the history GC has removed the body (#235).
-    if deleted_reason.as_deref() == Some(prune::PRUNED_REASON)
-        || has_payload
-            && reachability::released_by_prune(connection, &args.node_id).map_err(sql_error)?
+    if pruned_for_read(
+        connection,
+        &args.node_id,
+        deleted_reason.as_deref(),
+        has_payload,
+    )
+    .map_err(sql_error)?
     {
         return Err(ApiError::new(
             ErrorCode::TargetUnavailable,

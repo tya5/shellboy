@@ -2,7 +2,7 @@
 use crate::protocol::MessageAccepted;
 use serde::Deserialize;
 use serde_json::Value;
-use shellboy_protocol::history_reply::MessageProvenance;
+use shellboy_protocol::history_reply::{MessageProvenance, MessageReplyAction};
 
 // Match the existing saved outcome ceiling, before allocating/parsing receipt JSON.
 const MAX_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
@@ -46,6 +46,7 @@ fn saved_relation(raw: &str, body: &str, thread: &str) -> Option<MessageProvenan
     Some(MessageProvenance {
         expect_reply: accepted.expect_reply,
         reply_to,
+        reply_action: None,
         answer_schema: if accepted.expect_reply {
             value
                 .get("answer_schema")
@@ -104,11 +105,55 @@ pub(super) fn unique_reverse(
     Ok(bounded_receipt(db, &receipt)?.map(|raw| (body, raw)))
 }
 
+fn is_human_question(accepted: &MessageAccepted, saved: &Value) -> bool {
+    accepted.to_human
+        && accepted.expect_reply
+        && saved["ask_name"] == "human"
+        && saved.get("reply_to").is_none()
+}
+
+pub(super) fn human_question(
+    db: &rusqlite::Connection,
+    receipt: &str,
+    node: &str,
+    thread: &str,
+) -> rusqlite::Result<Option<MessageProvenance>> {
+    let result = bounded_receipt(db, receipt)?.and_then(|raw| {
+        let (accepted, saved) = saved_acceptance(&raw, node, thread)?;
+        is_human_question(&accepted, &saved).then(|| {
+            let mut message = MessageProvenance {
+                expect_reply: true,
+                reply_to: None,
+                reply_action: None,
+                answer_schema: saved
+                    .get("answer_schema")
+                    .and_then(Value::as_object)
+                    .cloned(),
+            };
+            super::message_budget::limit_schema(&mut message);
+            message
+        })
+    });
+    if result.is_some() && !super::human_question_readable(db, node)? {
+        return Ok(None);
+    }
+    Ok(result)
+}
+
+fn unique_direct(db: &rusqlite::Connection, node: &str) -> rusqlite::Result<bool> {
+    db.query_row("SELECT count(*)=1 FROM (SELECT 1 FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2)", [node], |r| r.get(0))
+}
+
+fn turn_in_thread(db: &rusqlite::Connection, node: &str, thread: &str) -> rusqlite::Result<bool> {
+    db.query_row("SELECT EXISTS(SELECT 1 FROM node n JOIN turn t ON t.id=n.turn_id WHERE n.id=?1 AND t.thread_id=?2)", [node, thread], |r| r.get(0))
+}
+
 /// Relate only receipts proved by durable node identity and its creation Thread.
 pub(super) fn project(
     db: &rusqlite::Connection,
     node: &str,
     thread: &str,
+    include_human: bool,
 ) -> rusqlite::Result<Option<MessageProvenance>> {
     use rusqlite::OptionalExtension;
     let own_row: Option<Option<String>> = db
@@ -124,14 +169,6 @@ pub(super) fn project(
     } else {
         None
     };
-    if let Some(relation) = own_relation.as_ref()
-        && let Some(target) = relation.reply_to.as_deref()
-    {
-        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM node n JOIN turn t ON t.id=n.turn_id WHERE n.id=?1 AND t.thread_id=?2)",[target,thread],|r|r.get(0))?;
-        if !exists {
-            return Ok(None);
-        }
-    }
     // Count two candidates before reading their JSON; corrupt/oversized rows remain ambiguous.
     let mut statement = db.prepare(REVERSE_LOOKUP)?;
     let mut rows = statement.query([thread, node])?;
@@ -143,7 +180,10 @@ pub(super) fn project(
         return Ok(None);
     }
     let Some((request, raw)) = unique_reverse(db, thread, node)? else {
-        return Ok(if !first { own_relation } else { None });
+        if first || !forward_in_context(db, own_relation.as_ref(), thread)? {
+            return Ok(None);
+        }
+        return Ok(own_relation);
     };
     if !id(&request, node) {
         return Ok(None);
@@ -168,14 +208,32 @@ pub(super) fn project(
     if !valid_sender {
         return Ok(None);
     }
-    let request_in_context:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM node n JOIN turn t ON t.id=n.turn_id WHERE n.id=?1 AND t.thread_id=?2)",[request.as_str(),thread],|r|r.get(0))?;
-    if !request_in_context {
-        return Ok(None);
-    }
-    if let Some(own) = own_relation {
+    let human = include_human && is_human_question(&original, &value);
+    let reply_action = if human {
+        if !unique_direct(db, &request)?
+            || (own_present && !unique_direct(db, node)?)
+            || !super::human_question_readable(db, &request)?
+        {
+            return Ok(None);
+        }
+        value
+            .get("answer_schema")
+            .filter(|schema| schema.is_object())
+            .and_then(|_| value.pointer("/reply/action").and_then(Value::as_str))
+            .and_then(MessageReplyAction::parse)
+    } else {
+        if !turn_in_thread(db, &request, thread)?
+            || !forward_in_context(db, own_relation.as_ref(), thread)?
+        {
+            return Ok(None);
+        }
+        None
+    };
+    if let Some(mut own) = own_relation {
         if own.expect_reply || own.reply_to.as_deref() != Some(request.as_str()) {
             return Ok(None);
         }
+        own.reply_action = reply_action;
         return Ok(Some(own));
     }
     // A malformed own saved acceptance is not repaired from reverse evidence.
@@ -185,8 +243,20 @@ pub(super) fn project(
     Ok(Some(MessageProvenance {
         expect_reply: false,
         reply_to: Some(request),
+        reply_action,
         answer_schema: None,
     }))
+}
+
+fn forward_in_context(
+    db: &rusqlite::Connection,
+    relation: Option<&MessageProvenance>,
+    thread: &str,
+) -> rusqlite::Result<bool> {
+    match relation.and_then(|relation| relation.reply_to.as_deref()) {
+        Some(question) => turn_in_thread(db, question, thread),
+        None => Ok(true),
+    }
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

@@ -2627,3 +2627,117 @@ async fn reply_outcome_across_wake(case: OutcomeWake) {
     finish(&control, &d, &d_attempt).await;
     close(control, owner).await;
 }
+
+#[tokio::test]
+async fn human_question_relation_is_saved_readable_and_live() {
+    crate::test_watchdog::watchdog("human question and answer in History", async {
+        let (root, owner, control) = agent_fixture().await;
+        let thread = create(&control).await;
+        let first = send(&control, &thread).await;
+        let snapshot = ready(&control, &first).await;
+        let attempt = start(&control, &snapshot).await;
+        let schema = json!({"type":"object","title":"Choice","properties":{"choice":{"type":"string","oneOf":[{"const":"review","title":"Review"}]}},"required":["choice"]});
+        let wire = |name: &str, args: Value| serde_json::from_value::<Command>(json!({"command":name,"args":args})).unwrap();
+        let read = async |control: &Control, node: &str| {
+            command(control, wire("history.read", json!({"node_id":node})), None).await.unwrap()
+        };
+        let relation = |row: &Value| row["provenance"].get("message").cloned();
+        let mut questions = Vec::new();
+        for action in [Some("accept"), Some("decline"), None] {
+            let mut args = json!({"to":"human","text":"Choose what to review"});
+            let mut expected = json!({"expect_reply":true});
+            if action.is_some() {
+                args["answer_schema"] = schema.clone();
+                expected["answer_schema"] = schema.clone();
+            }
+            let saved = command(&control, wire("message.ask", args), Some(origin(&owner, &snapshot))).await.unwrap();
+            let id = saved["message_id"].as_str().unwrap().to_owned();
+            let body = read(&control, &id).await;
+            assert_eq!(body["provenance"]["origin_thread_id"], thread);
+            assert!(body["provenance"].get("turn_id").is_none_or(Value::is_null));
+            assert_eq!(relation(&body), Some(expected.clone()));
+            questions.push((id, action, expected));
+        }
+        step(&control, &snapshot, &attempt).await;
+        finish(&control, &snapshot, &attempt).await;
+        assert!(matches!(next(&control, &snapshot.thread, &snapshot.run).await.unwrap(), Next::Done));
+
+        // Admit the questions before the answer arrives, so each answer is
+        // eligible for the ordinary single-row live append.
+        let prompt = send(&control, &thread).await;
+        let snapshot = ready(&control, &prompt).await;
+        let attempt = start(&control, &snapshot).await;
+        let window = async |control: &Control, id: &str| {
+            let value = command(control, wire("history.window", json!({"thread_id":thread,"node_id":id,"before":0,"after":0})), None).await.unwrap();
+            assert_eq!(value["items"][0]["node_id"], id);
+            value["items"][0].clone()
+        };
+        let mut expected_rows = Vec::new();
+        for (question, action, expected) in questions {
+            assert_eq!(relation(&window(&control, &question).await), Some(expected.clone()));
+            let args = match action {
+                Some("accept") => json!({"message_id":question,"action":"accept","answer":{"choice":"review"}}),
+                Some("decline") => json!({"message_id":question,"action":"decline"}),
+                None => json!({"message_id":question,"text":"Review the notes"}),
+                _ => unreachable!(),
+            };
+            let answer = command(&control, wire("message.reply", args), None).await.unwrap();
+            let node = answer["message_id"].as_str().unwrap().to_owned();
+            let mut expected_answer = json!({"expect_reply":false,"reply_to":question});
+            if let Some(action) = action {
+                expected_answer["reply_action"] = json!(action);
+            }
+            let assigned = adoption::assign_mid_turn_input(&control, &snapshot, vec![node.clone()]).await.unwrap().unwrap();
+            let (receipt, assigned_node) = &assigned[0];
+            assert_eq!(assigned_node, &node);
+            let observe = |cursor: Option<Value>| -> crate::protocol::EventsWaitArgs {
+                serde_json::from_value(json!({"thread_ids":[thread],"history_thread_ids":[thread],"change_cursor":cursor,
+                    "timeout_ms":if cursor.is_some() { crate::protocol::DEFAULT_WAIT_TIMEOUT_MS } else { 0 }})).unwrap()
+            };
+            let events = async |control: &Arc<Control>, args| control.request(Request::new(id(), Command::EventsWait(args))).await.result.unwrap();
+            let cursor = events(&control, observe(None)).await["change_cursor"].clone();
+            let args = observe(Some(cursor));
+            let admitted = control.observe_events_wait_admission(args.clone());
+            let observer = tokio::spawn({
+                let control = control.clone();
+                async move { events(&control, args).await }
+            });
+            admitted.await.unwrap();
+            assert_eq!(adoption::admit_mid_turn_input(&control, &snapshot, receipt, &node).await.unwrap(), Some(true));
+            let event = observer.await.unwrap();
+            let live = event["changes"].as_array().unwrap().iter().find_map(|change| {
+                let row = &change["history"]["row"];
+                (row["node_id"] == node).then_some(row)
+            }).unwrap_or_else(|| panic!("exact live answer {node} missing: {event}"));
+            assert_eq!(relation(live), Some(expected_answer.clone()));
+            expected_rows.extend([(question, expected), (node, expected_answer)]);
+        }
+        step(&control, &snapshot, &attempt).await;
+        finish(&control, &snapshot, &attempt).await;
+        assert!(matches!(next(&control, &snapshot.thread, &snapshot.run).await.unwrap(), Next::Done));
+        let history = async |control: &Control| {
+            let list = command(control, wire("history.list", json!({"thread_id":thread})), None).await.unwrap();
+            for (node, expected) in &expected_rows {
+                let row = list["items"].as_array().unwrap().iter().find(|row| row["node_id"] == *node).unwrap();
+                assert_eq!(relation(row).as_ref(), Some(expected));
+                assert_eq!(relation(&read(control, node).await).as_ref(), Some(expected));
+                assert_eq!(relation(&window(control, node).await).as_ref(), Some(expected));
+            }
+        };
+        let export = async |control: &Control| {
+            let page = command(control, wire("history.export", json!({"thread_id":thread})), None).await.unwrap();
+            let node = &expected_rows[1].0;
+            let record = page["items"].as_array().unwrap().iter().find(|row| row["node"]["id"] == *node).unwrap();
+            assert_eq!(relation(&record["node"]), None, "pre-#813 export omitted this relation");
+            serde_json::to_vec(record).unwrap()
+        };
+        history(&control).await;
+        let before_restart = export(&control).await;
+        close(control, owner).await;
+        let owner = DataOwner::start(Some(root.path().join("config.toml")), Some(root.path().join("data")), root.path().into()).await.unwrap();
+        let control = Control::new(&owner, root.path().into());
+        history(&control).await;
+        assert_eq!(export(&control).await, before_restart);
+        close(control, owner).await;
+    }).await.unwrap();
+}
