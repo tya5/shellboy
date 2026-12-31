@@ -193,26 +193,6 @@ pub(super) fn limit_schema(relation: &mut MessageProvenance) {
     }
 }
 
-pub(crate) fn fit_append(
-    image: &mut shellboy_protocol::history_reply::SelectedHistoryImage,
-    limit: usize,
-) -> bool {
-    let fits = |image: &shellboy_protocol::history_reply::SelectedHistoryImage| {
-        crate::model::wire_bytes::json_len(image).is_ok_and(|len| len <= limit as u64)
-    };
-    if fits(image) {
-        return true;
-    }
-    image
-        .row
-        .provenance
-        .message
-        .as_mut()
-        .and_then(|message| message.answer_schema.take())
-        .is_some()
-        && fits(image)
-}
-
 fn valid(value: &Value, relation: &MessageProvenance) -> bool {
     let Some(object) = value.as_object() else {
         return false;

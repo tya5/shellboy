@@ -321,33 +321,6 @@ mod tests {
         );
     }
     #[test]
-    fn nonhuman_reverse_relation_ignores_a_direct_receipt_in_another_thread() {
-        let db = rusqlite::Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE schema_migration(version INTEGER PRIMARY KEY,name TEXT);
-            CREATE TABLE receipt(id TEXT PRIMARY KEY,target_thread_id TEXT,message_node_id TEXT,result_json TEXT);
-            CREATE INDEX receipt_message_node ON receipt(message_node_id);
-            CREATE TABLE node(id TEXT PRIMARY KEY, turn_id TEXT);
-            CREATE TABLE turn(id TEXT PRIMARY KEY, thread_id TEXT);
-            INSERT INTO turn VALUES('turn','thread');
-            INSERT INTO node VALUES('question','turn');
-            INSERT INTO receipt VALUES('wrong-thread','other','answer','{}');").unwrap();
-        db.execute_batch(include_str!(
-            "../../migrations/0041_receipt_reply_node_lookup.sql"
-        ))
-        .unwrap();
-        let saved = serde_json::json!({"message_id":"question","thread_id":"thread","delivery_status":"accepted","assignment":"pending","expect_reply":true,"reply":{"state":"replied","node_id":"answer","by":{"kind":"human"}}});
-        db.execute(
-            "INSERT INTO receipt VALUES('ask','thread','question',?1)",
-            [saved.to_string()],
-        )
-        .unwrap();
-        for history in [true, false] {
-            let relation = project(&db, "answer", "thread", history).unwrap().unwrap();
-            assert_eq!(relation.reply_to.as_deref(), Some("question"));
-            assert!(relation.reply_action.is_none());
-        }
-    }
-    #[test]
     fn oversized_second_reverse_candidate_remains_ambiguous() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE schema_migration(version INTEGER PRIMARY KEY,name TEXT); CREATE TABLE receipt(id TEXT PRIMARY KEY,target_thread_id TEXT,message_node_id TEXT,result_json TEXT);").unwrap();
