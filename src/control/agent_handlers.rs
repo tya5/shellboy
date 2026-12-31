@@ -3776,6 +3776,13 @@ mod tests {
             // The agent is told where the imported History is.
             assert_eq!(grant["session"], json!({"mode":"handoff"}));
             assert!(grant["instructions"].as_str().unwrap().contains(&format!("--thread {thread}")));
+            // Beside Core's own event lines, the agent is given this Send and nothing else.
+            let is_event = |item: &&Value| {
+                item["role"] == "developer"
+                    && item["content"][0]["text"].as_str().is_some_and(|text| text.starts_with("Shellboy event v1: "))
+            };
+            let given = grant["input"].as_array().unwrap().iter().filter(|item| !is_event(item)).collect::<Vec<_>>();
+            assert_eq!(given, [&json!({"role":"user","content":[{"type":"input_text","text":"inspect: after a long history"}]})]);
             assert_eq!(shown["ok"], true, "{shown}");
             assert_eq!(shown["result"]["form"], "agent_input");
             assert_eq!(shown["result"]["body"], json!({"input":grant["input"]}));
