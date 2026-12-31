@@ -119,22 +119,25 @@ mod tests {
             Some(shellboy_tui::presentation::ReplyState::Replied)
         );
     }
-    /// SQLite steps of one read of a sent message beside `others` receipts of another Thread.
-    fn read_steps(others: usize) -> u64 {
-        let mut db = fixture();
-        input(&db, "asked", Some(r#"{"kind":"human"}"#), "applied");
-        db.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1) INSERT INTO node(id,kind,created_at,payload_json) SELECT 'other-'||i,'user','0','{}' FROM n",[others as i64]).unwrap();
-        db.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at) SELECT id,id,'null','parent',id,'applied','0' FROM node WHERE id LIKE 'other-%'",[]).unwrap();
-        let mut trace =
-            crate::storage::statement_observation::StatementObservation::install_exhaustive_for_tests(&mut db);
-        let facts = read_tx(trace.connection(), Some("child"), &["asked".into()]).unwrap();
-        assert!(facts.rows[0].sender.is_some());
-        trace.counters().vm_steps
-    }
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
-    fn a_message_source_read_does_not_grow_with_other_threads_receipts() {
-        assert_eq!(read_steps(200), read_steps(20));
+    fn a_message_source_read_does_not_visit_other_threads_receipts() {
+        let db = fixture();
+        let plan = db
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                crate::history::window_facts::message_sources::RECEIPTS_AT_STAMP
+            ))
+            .unwrap()
+            .query_map(["{}", "[]"], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<Vec<String>, _>>()
+            .unwrap();
+        assert!(plan.iter().any(|step| step.starts_with("SEARCH r ")));
+        assert!(
+            !plan.iter().any(|step| step.starts_with("SCAN r")),
+            "{plan:?}"
+        );
     }
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]

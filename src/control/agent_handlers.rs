@@ -2906,6 +2906,10 @@ mod tests {
                         // A Turn that carries interrupted input may grant no user text.
                         .unwrap_or_default()
                         .to_owned();
+                    if text.starts_with("inspect:") {
+                        std::fs::write(data.join("inspected-grant.json"), grant.to_string())
+                            .unwrap();
+                    }
                     let append = |update| {
                         invoke(Command::AgentTurnAppend(AppendArgs {
                             handler: key.clone(),
@@ -2920,6 +2924,12 @@ mod tests {
                         mode if mode == "fresh" => SessionUpdate::Fresh {
                             id: "settle-session".into(),
                         },
+                        mode if mode == "handoff" && text.starts_with("inspect:") => {
+                            SessionUpdate::Handoff {
+                                id: "settle-session".into(),
+                                cause: None,
+                            }
+                        }
                         mode => panic!("unexpected session mode {mode}"),
                     };
                     let report = || async {
@@ -3716,10 +3726,30 @@ mod tests {
         .unwrap();
     }
 
-    /// #810: the History around an agent Turn is above the model resend limit, and the
-    /// Turn runs; its attempt shows what the agent was granted.
+    /// What `thread request --attempt` shows for the attempt the handler was granted.
+    async fn inspect_grant(root: &std::path::Path, data: &std::path::Path) -> (Value, Value) {
+        let grant: Value =
+            serde_json::from_slice(&std::fs::read(data.join("inspected-grant.json")).unwrap())
+                .unwrap();
+        let shown = crate::request_inspect::execute(
+            crate::request_inspect::RequestOptions {
+                thread_id: grant["thread_id"].as_str().unwrap().into(),
+                attempt_id: Some(grant["attempt_id"].as_str().unwrap().into()),
+                compare_attempt_id: None,
+                body: true,
+            },
+            Some(root.join("config.toml")),
+            Some(data.into()),
+            root,
+        )
+        .await;
+        (grant, shown)
+    }
+
+    /// #810: imported History above the model resend limit neither stops an agent
+    /// Turn nor reaches it, and the attempt shows exactly what the handler received.
     #[tokio::test]
-    async fn an_agent_turn_runs_on_a_path_above_the_resend_limit() {
+    async fn an_agent_turn_runs_beside_history_above_the_resend_limit() {
         crate::test_watchdog::watchdog("agent Turn on a long path", async {
             let root = tempfile::tempdir().unwrap();
             let (owner, control, server, dispatch, data, thread) =
@@ -3733,35 +3763,89 @@ mod tests {
                     for node in 0..9 {
                         crate::history::append_node(&tx, &seeded, &format!("earlier-{node}"), None, "assistant_response", &json!({"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}],"reasoning_epoch":0}), "now")?;
                     }
+                    tx.execute("UPDATE node SET import_origin_json='[]' WHERE id GLOB 'earlier-*'", [])?;
                     tx.commit()?;
                     Ok(())
                 })
                 .await
                 .unwrap();
-            let sent = grant_settle_send(&data, &thread, "after a long history").await;
+            let sent = grant_settle_send(&data, &thread, "inspect: after a long history").await;
             let run = sent["run_id"].as_str().unwrap().to_owned();
             assert_eq!(grant_settle_run_end(&data, &run).await["status"], "satisfied");
-            let attempt: String = owner
+            let (grant, shown) = inspect_grant(root.path(), &data).await;
+            // The agent is told where the imported History is.
+            assert_eq!(grant["session"], json!({"mode":"handoff"}));
+            assert!(grant["instructions"].as_str().unwrap().contains(&format!("--thread {thread}")));
+            assert_eq!(shown["ok"], true, "{shown}");
+            assert_eq!(shown["result"]["form"], "agent_input");
+            assert_eq!(shown["result"]["body"], json!({"input":grant["input"]}));
+
+            let message = sent["message_id"].as_str().unwrap().to_owned();
+            owner
                 .db
-                .call(|db| Ok(db.query_row("SELECT id FROM model_attempt", [], |row| row.get(0))?))
+                .call(move |db| {
+                    db.execute("UPDATE node SET payload_revision=payload_revision+1 WHERE id=?1", [message])?;
+                    Ok(())
+                })
                 .await
                 .unwrap();
-            let shown = crate::request_inspect::execute(
-                crate::request_inspect::RequestOptions {
-                    thread_id: thread,
-                    attempt_id: Some(attempt),
-                    compare_attempt_id: None,
-                    body: true,
-                },
-                Some(root.path().join("config.toml")),
-                Some(data),
-                root.path(),
+            let (_, changed) = inspect_grant(root.path(), &data).await;
+            assert_eq!(changed["error"]["details"]["reason"], "agent_input_mismatch");
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    /// #810: the attachment status in a grant is not saved, so the attempt lists it
+    /// as unknown and shows no body instead of an input that lacks it.
+    #[tokio::test]
+    async fn an_agent_attempt_reports_the_attachment_status_it_cannot_show() {
+        crate::test_watchdog::watchdog("agent grant with an attachment", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let file = root.path().join("idle.txt");
+            std::fs::write(&file, b"synthetic attachment").unwrap();
+            let added = crate::ipc::call(
+                &data,
+                Command::AttachmentAdd(crate::protocol::AttachmentAddArgs {
+                    thread_id: Some(thread.clone()),
+                    paths: vec![file.to_str().unwrap().into()],
+                    kind: crate::protocol::AttachmentKind::File,
+                }),
+                None,
+                None,
             )
-            .await;
+            .await
+            .unwrap();
+            assert!(added.result.is_some(), "{:?}", added.error);
+            let sent = grant_settle_send(&data, &thread, "inspect: read the file").await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            let (grant, shown) = inspect_grant(root.path(), &data).await;
+            // A file attached to an idle Thread is not earlier History.
+            assert_eq!(grant["session"], json!({"mode":"fresh"}));
             assert_eq!(shown["ok"], true, "{shown}");
-            let input = shown["result"]["body"]["input"].as_array().unwrap();
-            assert!(input.iter().any(|item| item["content"][0]["text"] == "after a long history"));
-            assert!(!input.iter().any(|item| item["role"] == "assistant"));
+            let (granted, items) = (
+                grant["input"].as_array().unwrap(),
+                shown["result"]["items"].as_array().unwrap(),
+            );
+            let status = granted.len() - 1;
+            assert!(
+                items[..status]
+                    .iter()
+                    .all(|item| item.get("unknown").is_none()),
+                "{shown}"
+            );
+            assert!(items[status]["unknown"].is_string(), "{shown}");
+            assert!(shown["result"].get("body").is_none());
             server.shutdown().await.unwrap();
             dispatch.await.unwrap();
             control.shutdown().await.unwrap();

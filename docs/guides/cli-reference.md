@@ -1870,6 +1870,9 @@ and its totals unknown; inspection never resolves the environment.
 For a Turn run by an external agent, `--attempt` shows the input that Turn gave
 to the agent, not the Thread's history: `form` is `agent_input`, and `--body`
 prints it as `body.input`. Messages that joined the Turn later are not included.
+When the Turn had attachments, their content and status were read at send time
+and are not saved: `items` shows the saved input, `unknown` names the missing
+parts, `form` is `canonical`, and `--body` prints no body.
 Attempts saved before this was recorded return `cannot_reconstruct_exactly`.
 
 ### Inspect One Attempt's Usage And Cache Diagnostics

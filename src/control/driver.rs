@@ -72,6 +72,23 @@ struct AgentTurnInput {
     granted: super::replay::AgentInput,
     selected_tail: Option<String>,
 }
+impl AgentTurnInput {
+    /// The `input` of the grant: the Turn's own input, then what this attempt
+    /// tells the agent about its attachments.
+    fn published(&self, attachments: &crate::attachments::PreparedAttachments) -> Vec<Value> {
+        let mut input = self.granted.items.clone();
+        let status = attachments.status_parts();
+        if !status.is_empty() {
+            input.push(json!({"role":"developer","content":status}));
+        }
+        input
+    }
+    /// What the attempt's manifest says about `published`. The attachment status
+    /// is read at send time and not saved, so only its presence is recorded.
+    fn manifest(&self, attachments: &crate::attachments::PreparedAttachments) -> Value {
+        json!({"nodes":self.granted.witness(),"attachment_status":!attachments.status_parts().is_empty()})
+    }
+}
 #[derive(Clone)]
 struct RecoveryTarget {
     thread: String,

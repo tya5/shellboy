@@ -100,7 +100,7 @@ Handler policy is stored in the TOML argv and is adopted at the existing connect
 
 ### Session continuation and handoff
 
-At `agent.turn.wait`, a saved ID with the current connection name and argv identity gives `session: {mode: continue, id}`. An unusable identity, or no saved ID with prior selected History, gives `session: {mode: handoff}`. Otherwise the grant is `session: {mode: fresh}`. The ordinary `thread.set` field `agent_session_reset: true` (`shellboy thread set --thread THREAD_ID --agent-session-reset`) clears the ID without deleting History or touching native transcripts. Changing connections also clears the ID. Editing argv makes the old identity unusable without rewriting it.
+At `agent.turn.wait`, a saved ID with the current connection name and argv identity gives `session: {mode: continue, id}`. An unusable identity, or no saved ID with prior selected History, gives `session: {mode: handoff}`. Prior History is a selected node of another Turn, a summary, or an imported node; the check stops at the first one, so it does not grow with the Thread ([#810](https://github.com/tya5/shellboy/issues/810)). Otherwise the grant is `session: {mode: fresh}`. The ordinary `thread.set` field `agent_session_reset: true` (`shellboy thread set --thread THREAD_ID --agent-session-reset`) clears the ID without deleting History or touching native transcripts. Changing connections also clears the ID. Editing argv makes the old identity unusable without rewriting it.
 
 A follow-up grant belongs to the handler that opened it. Its context, grant and
 attempt use the directory and selection of that session. If the opener is already
