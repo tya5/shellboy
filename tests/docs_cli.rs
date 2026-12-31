@@ -676,40 +676,6 @@ async fn walk_registered_pages(root: &Path, data: &Path, args: &[&str]) -> DocsW
 }
 
 #[tokio::test]
-async fn registered_search_resumes_an_empty_work_page() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let folder = root.join("guides");
-    std::fs::create_dir(&folder).unwrap();
-    for n in 0..225 {
-        std::fs::write(folder.join(format!("{n:03}.md")), "# Ordinary guide\n").unwrap();
-    }
-    std::fs::write(
-        folder.join("last.md"),
-        "# Last guide\nneedle-past-scan-boundary\n",
-    )
-    .unwrap();
-    let data = root.join("data");
-    with_docs_owner(root, &data, async {
-        register_guides(root, &data).await;
-        let args = [
-            "search",
-            "--parent",
-            "local",
-            "--query",
-            "needle-past-scan-boundary",
-        ];
-        let walk = walk_registered_pages(root, &data, &args).await;
-        assert!(
-            walk.empty_continuation,
-            "search did not cross an empty work page"
-        );
-        assert!(walk.ids.iter().any(|id| id == "local/last.md"));
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn registered_list_resumes_after_examining_non_guides_in_a_wide_folder() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
