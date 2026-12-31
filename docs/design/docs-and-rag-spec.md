@@ -65,9 +65,11 @@ Results are not globally ranked across pages. Continue using `next_cursor` with
 the same query, parent, and selected sources; page size may change. A page may be
 empty and still have a continuation, and the cursor is omitted at the end.
 
-Work is bounded independently of the number of hits: folder listing examines
-up to 200 candidates per page and search uses up to 100 work units, including
-skipped entries and text chunks. Over-limit or unavailable branches are reported
+Folder listing examines up to 200 candidates per page. Search returns at most
+100 hits; registered search work is bounded separately at 1,024 walk steps and
+512 file-read attempts (up to 64 KiB plus one lookahead byte per read). When a
+work limit stops the search, the reply has a hint to pass `next_cursor` as
+`--cursor`, even on pages with hits. Over-limit or unavailable branches are reported
 without abandoning the other sources. Continuations bind the catalogue version
 and request conditions and check the relevant folder and file revisions; they
 are not a snapshot of every source. If a cursor expires, start again. Search
