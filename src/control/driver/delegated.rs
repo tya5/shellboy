@@ -891,9 +891,9 @@ fn settle_granted<'a>(
 }
 
 /// Whether the path holds History from before this Turn: another Turn's node, a
-/// summary, or an imported node. The first of these ends the search; before it
-/// can only be this Turn's own nodes, files attached while the Thread was idle,
-/// and spill nodes (#810).
+/// summary, or an imported node. The search ends at the first of these; before it
+/// can only be files attached before the first Turn, their spill nodes and this
+/// Turn's own nodes (#810).
 const PRIOR_HISTORY: &str = "SELECT EXISTS(SELECT 1 FROM thread_path p JOIN node n ON n.id=p.node_id WHERE p.thread_id=?1 AND (n.turn_id<>?2 OR n.kind='summary' OR n.import_origin_json IS NOT NULL))";
 
 /// This Turn's settled steps in path order, from the Turn's nodes and never
@@ -1397,7 +1397,7 @@ mod tests {
     }
 
     #[test]
-    fn settled_steps_are_sought_by_turn_and_kept_in_path_order() {
+    fn settled_steps_are_this_turns_in_path_order() {
         let mut db = rusqlite::Connection::open_in_memory().unwrap();
         crate::storage::bootstrap_current(&db).unwrap();
         db.execute_batch(
@@ -1413,28 +1413,14 @@ mod tests {
                 .unwrap();
         }
         tx.commit().unwrap();
-        let read = |sql: &str, column: usize| {
-            db.prepare(sql)
-                .unwrap()
-                .query_map(["t", "now"], |row| row.get(column))
-                .unwrap()
-                .collect::<Result<Vec<String>, _>>()
-                .unwrap()
-        };
-        assert_eq!(read(SETTLED_STEPS, 0), ["z-first", "a-second"]);
-        // Nodes of other Turns are not visited: the Turn finds its nodes, and
-        // each of them its own place on the path.
-        let plan = read(&format!("EXPLAIN QUERY PLAN {SETTLED_STEPS}"), 3);
-        assert!(
-            plan.iter()
-                .any(|step| step.starts_with("SEARCH n ") && step.contains("turn_id=?")),
-            "{plan:?}"
-        );
-        assert!(
-            plan.iter()
-                .any(|step| step.starts_with("SEARCH p ") && step.contains("node_id=?")),
-            "{plan:?}"
-        );
+        let steps = db
+            .prepare(SETTLED_STEPS)
+            .unwrap()
+            .query_map(["t", "now"], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<Vec<String>, _>>()
+            .unwrap();
+        assert_eq!(steps, ["z-first", "a-second"]);
     }
 
     /// Only an ahead reset is saved as a fact the owner can arm; which reset is

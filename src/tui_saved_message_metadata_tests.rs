@@ -121,23 +121,24 @@ mod tests {
     }
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
-    fn a_message_source_read_does_not_visit_other_threads_receipts() {
+    fn message_facts_are_the_same_beside_other_threads_receipts() {
         let db = fixture();
-        let plan = db
-            .prepare(&format!(
-                "EXPLAIN QUERY PLAN {}",
-                crate::history::window_facts::message_sources::RECEIPTS_AT_STAMP
-            ))
-            .unwrap()
-            .query_map(["{}", "[]"], |row| row.get(3))
-            .unwrap()
-            .collect::<Result<Vec<String>, _>>()
-            .unwrap();
-        assert!(plan.iter().any(|step| step.starts_with("SEARCH r ")));
-        assert!(
-            !plan.iter().any(|step| step.starts_with("SCAN r")),
-            "{plan:?}"
-        );
+        input(&db, "asked", Some(r#"{"kind":"human"}"#), "applied");
+        let facts = || {
+            let facts = read_tx(&db, Some("child"), &["asked".into()]).unwrap();
+            let row = &facts.rows[0];
+            (
+                row.node_id.clone(),
+                row.created_at.clone(),
+                row.revisit,
+                row.sender.clone(),
+            )
+        };
+        let alone = facts();
+        assert!(alone.3.is_some());
+        // The same stamp as the message, in another Thread.
+        db.execute_batch(r#"INSERT INTO node(id,kind,created_at,payload_json)VALUES('other','user','asked','{}'); INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at)VALUES('other','other','{"kind":"external_cli"}','parent','other','applied','asked');"#).unwrap();
+        assert_eq!(facts(), alone);
     }
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
     #[test]
