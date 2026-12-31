@@ -49,7 +49,7 @@ if SPILL_OVERRIDE_SCHEMA_VERSION not in REGISTERED_MIGRATION_VERSIONS:
     raise ValueError('spill override schema version is not registered')
 # The standalone RAG store's schema comes from its owner, the same checkout as the migrations.
 RAG_SCHEMA_VERSION = int(re.search(r'^const SCHEMA_VERSION: i64 = ([0-9]+);', (ROOT / 'src/rag/store.rs').read_text(encoding='utf-8'), re.M)[1])
-PUBLIC_SCHEMA = {'0.5.0': 17, '0.6.0': 19, '0.6.1': 19, '0.7.0': 24, '0.7.1': 25, '0.7.2': 27, '0.8.0': 27, '0.8.1': 28, '0.8.2': 28, '0.8.3': 29, '0.9.0': 31, '0.10.0': 32, '0.11.0': 39, '0.30.1': 105, '0.31.0': 105, '0.32.0': 106}
+PUBLIC_SCHEMA = {'0.5.0': 17, '0.6.0': 19, '0.6.1': 19, '0.7.0': 24, '0.7.1': 25, '0.7.2': 27, '0.8.0': 27, '0.8.1': 28, '0.8.2': 28, '0.8.3': 29, '0.9.0': 31, '0.10.0': 32, '0.11.0': 39, '0.30.1': 105, '0.31.0': 105, '0.32.0': 106, '0.33.0': 108}
 
 
 def read_only_uri(path, stopped=False):
