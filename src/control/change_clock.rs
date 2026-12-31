@@ -872,17 +872,15 @@ impl ChangeClock {
                 if !audience.wants(display) {
                     return None;
                 }
-                let mut image = if let Some((db, kept)) = kept_image {
+                let image = if let Some((db, kept)) = kept_image {
                     kept.append
                         .as_ref()?
                         .image(db, thread, &kept.settlement.node, display)?
                 } else {
                     project_history(display)?
                 };
-                crate::history::message_budget::fit_append(
-                    &mut image,
-                    MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES),
-                )
+                (serde_json::to_vec(&image).ok()?.len()
+                    <= MAX_EVENT_HISTORY_BYTES.min(crate::history::items::NODE_SOURCE_BYTES))
                 .then(|| Arc::new(image))
             });
             (thread, audience, images)

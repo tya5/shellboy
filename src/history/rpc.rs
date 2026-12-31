@@ -231,11 +231,12 @@ fn fit_display_rows(
     reply.display = Some(Vec::new());
     let mut prefix = vec![0];
     for (row, display) in &mut rows {
-        let message = row.provenance.message.take();
-        let notification = row.provenance.notification.take();
+        let message = row.provenance.message.as_mut();
+        let schema = message.and_then(|message| message.answer_schema.take());
         let row_len = message_budget::encoded_len(row)?;
-        row.provenance.message = message;
-        row.provenance.notification = notification;
+        if let Some(message) = row.provenance.message.as_mut() {
+            message.answer_schema = schema;
+        }
         // A new row adds one element to each of the two arrays.
         prefix.push(prefix.last().unwrap() + row_len + message_budget::encoded_len(display)? + 2);
     }
@@ -375,6 +376,47 @@ mod tests {
         observed.window.items.insert(0, rows[start - 1].clone());
         observed.display.as_mut().unwrap().insert(0, display);
         assert!(size(&observed) > crate::protocol::MAX_FRAME_BYTES);
+
+        // Fit the same tail plus two short predecessors exactly before charging
+        // the existing reply relation. That relation, not the form, cuts a row.
+        let mut short = observed.display.as_ref().unwrap()[0].clone();
+        short.text.clear();
+        observed.display.as_mut().unwrap()[0] = short.clone();
+        observed.display.as_mut().unwrap().insert(0, short);
+        observed.window.items.insert(0, rows[start - 2].clone());
+        observed.window.items.last_mut().unwrap().provenance.message =
+            Some(serde_json::from_value(json!({"expect_reply":true})).unwrap());
+        observed.display_coverage = Some(SelectedDisplayCoverage::Complete);
+        let padding = crate::protocol::MAX_FRAME_BYTES - size(&observed);
+        observed.display.as_mut().unwrap()[1].text =
+            "\u{1}".repeat(padding / 6) + &"x".repeat(padding % 6);
+        let legacy = json!({"expect_reply":false,"reply_to":"existing-question"});
+        observed.window.items[1].provenance.message =
+            Some(serde_json::from_value(legacy.clone()).unwrap());
+        let last = observed.window.items.last_mut().unwrap();
+        last.provenance.message.as_mut().unwrap().answer_schema = Some(
+            json!({"type":"object","description":"x".repeat(3000)})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let paired = std::mem::take(&mut observed.window.items)
+            .into_iter()
+            .zip(observed.display.take().unwrap())
+            .collect();
+        fit_conversation_display("frame-test", &mut observed, paired, None).unwrap();
+        assert_eq!(
+            observed.display_coverage,
+            Some(SelectedDisplayCoverage::FrameLimited)
+        );
+        assert_eq!(observed.window.items[0].node_id, rows[start - 1].node_id);
+        let result = finish("conversation.observe", "frame-test", json!(observed)).unwrap();
+        let items = result["window"]["items"].as_array().unwrap();
+        assert_eq!(items[0]["provenance"]["message"], legacy);
+        assert_eq!(
+            items.last().unwrap()["provenance"]["message"],
+            json!({"expect_reply":true})
+        );
     }
 
     #[test]
