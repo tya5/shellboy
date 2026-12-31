@@ -111,45 +111,42 @@ fn provenance_with_sender_evidence(
         let raw = sender_raw;
         result.sender = Some(crate::protocol::sender::from_saved(raw.as_deref()));
     } else if result.kind == "assistant" {
-        // Named Asks use assistant nodes, but their identity belongs to the direct receipt.
-        let mut statement = connection
-            .prepare(
-                "SELECT CASE WHEN length(CAST(sender_json AS BLOB)) <= 8192 AND
+        use super::message_provenance::{MAX_RECEIPT_BYTES, human_question};
+        // Materialize only identities, and certify uniqueness before visiting JSON.
+        let evidence = connection.query_row(
+            "WITH candidates AS MATERIALIZED (
+                 SELECT rowid FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2
+             )
+             SELECT CASE WHEN length(CAST(sender_json AS BLOB)) <= 8192 AND
                  CASE WHEN json_valid(result_json) THEN json_type(result_json,'$.to_human')='true'
                      AND json_type(result_json,'$.ask_name')='text' END
                  THEN sender_json END,
-                 CASE WHEN ?2 AND length(CAST(id AS BLOB))<=256
-                   AND length(CAST(target_thread_id AS BLOB))<=256
-                   AND CASE WHEN json_valid(result_json) THEN json_extract(result_json,'$.ask_name')='human' END
-                 THEN id END, target_thread_id
-             FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2",
-            )
-            .map_err(sql_error)?;
-        let mut rows = statement
-            .query(params![node_id, projection == Projection::History])
-            .map_err(sql_error)?;
-        if let Some(row) = rows.next().map_err(sql_error)? {
-            let raw: Option<String> = row.get(0).map_err(sql_error)?;
-            let human_receipt = row
-                .get::<_, Option<String>>(1)
-                .map_err(sql_error)?
-                .map(|id| row.get::<_, String>(2).map(|thread| (id, thread)))
-                .transpose()
-                .map_err(sql_error)?;
-            if rows.next().map_err(sql_error)?.is_none() {
-                if let Some((receipt, thread)) = human_receipt
-                    && let Some(message) = super::message_provenance::human_question(
-                        connection, &receipt, node_id, &thread,
-                    )
-                    .map_err(sql_error)?
-                {
-                    result.origin_thread_id = Some(thread);
-                    result.message = Some(message);
-                }
-                result.sender = raw
-                    .as_deref()
-                    .map(|raw| crate::protocol::sender::from_saved(Some(raw)));
+                 CASE WHEN ?2 AND length(CAST(target_thread_id AS BLOB))<=256
+                   AND length(CAST(result_json AS BLOB))<=?3 THEN
+                     CASE WHEN json_valid(result_json) THEN
+                       CASE WHEN json_extract(result_json,'$.ask_name')='human' THEN result_json END
+                     END
+                 END, target_thread_id
+             FROM receipt WHERE rowid=(SELECT rowid FROM candidates WHERE (SELECT count(*) FROM candidates)=1)",
+            params![node_id, projection == Projection::History, MAX_RECEIPT_BYTES as i64],
+            |row| {
+                let raw = row.get::<_, Option<String>>(0)?;
+                let receipt = row.get::<_, Option<String>>(1)?
+                    .map(|json| row.get::<_, String>(2).map(|thread| (json, thread))).transpose()?;
+                Ok((raw, receipt))
+            },
+        ).optional().map_err(sql_error)?;
+        if let Some((raw, receipt)) = evidence {
+            if let Some((json, thread)) = receipt
+                && let Some(message) =
+                    human_question(connection, &json, node_id, &thread).map_err(sql_error)?
+            {
+                result.origin_thread_id = Some(thread);
+                result.message = Some(message);
             }
+            result.sender = raw
+                .as_deref()
+                .map(|raw| crate::protocol::sender::from_saved(Some(raw)));
         }
     }
     Ok((result, operation_id))

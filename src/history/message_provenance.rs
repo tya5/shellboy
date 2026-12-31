@@ -5,7 +5,7 @@ use serde_json::Value;
 use shellboy_protocol::history_reply::{MessageProvenance, MessageReplyAction};
 
 // Match the existing saved outcome ceiling, before allocating/parsing receipt JSON.
-const MAX_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const MAX_RECEIPT_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) const REVERSE_LOOKUP: &str = "SELECT id,message_node_id FROM receipt INDEXED BY receipt_reply_node_lookup WHERE target_thread_id=?1 AND (CASE WHEN json_valid(result_json) THEN CASE WHEN json_type(result_json,'$.reply.node_id')='text' THEN json_extract(result_json,'$.reply.node_id') END END)=?2 LIMIT 2";
 
@@ -114,12 +114,12 @@ fn is_human_question(accepted: &MessageAccepted, saved: &Value) -> bool {
 
 pub(super) fn human_question(
     db: &rusqlite::Connection,
-    receipt: &str,
+    raw: &str,
     node: &str,
     thread: &str,
 ) -> rusqlite::Result<Option<MessageProvenance>> {
-    let result = bounded_receipt(db, receipt)?.and_then(|raw| {
-        let (accepted, saved) = saved_acceptance(&raw, node, thread)?;
+    let result = (|| {
+        let (accepted, saved) = saved_acceptance(raw, node, thread)?;
         is_human_question(&accepted, &saved).then(|| {
             let mut message = MessageProvenance {
                 expect_reply: true,
@@ -133,7 +133,7 @@ pub(super) fn human_question(
             super::message_budget::limit_schema(&mut message);
             message
         })
-    });
+    })();
     if result.is_some() && !super::human_question_readable(db, node)? {
         return Ok(None);
     }
@@ -148,6 +148,57 @@ fn turn_in_thread(db: &rusqlite::Connection, node: &str, thread: &str) -> rusqli
     db.query_row("SELECT EXISTS(SELECT 1 FROM node n JOIN turn t ON t.id=n.turn_id WHERE n.id=?1 AND t.thread_id=?2)", [node, thread], |r| r.get(0))
 }
 
+// A nonhuman or exported row keeps the original Thread-scoped direct proof.
+// A human answer must also count wrong-Thread evidence before reading JSON.
+fn direct_receipt(
+    db: &rusqlite::Connection,
+    node: &str,
+    thread: &str,
+    human: bool,
+) -> rusqlite::Result<Option<Option<String>>> {
+    use rusqlite::OptionalExtension;
+    if !human {
+        return db.query_row(
+            "SELECT CASE WHEN length(CAST(id AS BLOB))<=256 THEN id END FROM receipt WHERE message_node_id=?1 AND target_thread_id=?2",
+            [node, thread], |row| row.get(0),
+        ).optional();
+    }
+    let mut direct = db.prepare_cached(
+        "SELECT CASE WHEN target_thread_id=?2 AND typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN CAST(id AS BLOB) END
+         FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2",
+    )?;
+    let mut rows = direct.query([node, thread])?;
+    let Some(first) = rows.next()? else {
+        return Ok(None);
+    };
+    let receipt = match first.get_ref(0)? {
+        rusqlite::types::ValueRef::Blob(bytes) => {
+            std::str::from_utf8(bytes).ok().map(str::to_owned)
+        }
+        _ => None,
+    };
+    Ok(Some(if rows.next()?.is_some() {
+        None
+    } else {
+        receipt
+    }))
+}
+
+fn direct_relation(
+    db: &rusqlite::Connection,
+    node: &str,
+    thread: &str,
+    human: bool,
+) -> rusqlite::Result<Option<Option<MessageProvenance>>> {
+    Ok(match direct_receipt(db, node, thread, human)? {
+        Some(Some(receipt)) => {
+            Some(bounded_receipt(db, &receipt)?.and_then(|raw| saved_relation(&raw, node, thread)))
+        }
+        Some(None) => Some(None),
+        None => None,
+    })
+}
+
 /// Relate only receipts proved by durable node identity and its creation Thread.
 pub(super) fn project(
     db: &rusqlite::Connection,
@@ -155,39 +206,6 @@ pub(super) fn project(
     thread: &str,
     include_human: bool,
 ) -> rusqlite::Result<Option<MessageProvenance>> {
-    let mut direct = db.prepare_cached(
-        "SELECT CASE WHEN target_thread_id=?2 AND typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN CAST(id AS BLOB) END
-         FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2",
-    )?;
-    let mut rows = direct.query([node, thread])?;
-    let own = rows
-        .next()?
-        .map(|row| {
-            Ok::<_, rusqlite::Error>(match row.get_ref(0)? {
-                rusqlite::types::ValueRef::Blob(bytes) => {
-                    std::str::from_utf8(bytes).ok().map(str::to_owned)
-                }
-                _ => None,
-            })
-        })
-        .transpose()?;
-    if rows.next()?.is_some() {
-        return Ok(None);
-    }
-    drop(rows);
-    drop(direct);
-    let own_relation = match own {
-        None => None,
-        Some(Some(receipt)) => {
-            let Some(relation) =
-                bounded_receipt(db, &receipt)?.and_then(|raw| saved_relation(&raw, node, thread))
-            else {
-                return Ok(None);
-            };
-            Some(relation)
-        }
-        Some(None) => return Ok(None),
-    };
     // Count two candidates before reading their JSON; corrupt/oversized rows remain ambiguous.
     let mut statement = db.prepare(REVERSE_LOOKUP)?;
     let mut rows = statement.query([thread, node])?;
@@ -199,7 +217,11 @@ pub(super) fn project(
         return Ok(None);
     }
     let Some((request, raw)) = unique_reverse(db, thread, node)? else {
-        if first || !forward_in_context(db, own_relation.as_ref(), thread)? {
+        if first {
+            return Ok(None);
+        }
+        let own_relation = direct_relation(db, node, thread, false)?.flatten();
+        if !forward_in_context(db, own_relation.as_ref(), thread)? {
             return Ok(None);
         }
         return Ok(own_relation);
@@ -238,14 +260,13 @@ pub(super) fn project(
             .and_then(|_| value.pointer("/reply/action").and_then(Value::as_str))
             .and_then(MessageReplyAction::parse)
     } else {
-        if !turn_in_thread(db, &request, thread)?
-            || !forward_in_context(db, own_relation.as_ref(), thread)?
-        {
+        if !turn_in_thread(db, &request, thread)? {
             return Ok(None);
         }
         None
     };
-    if let Some(mut own) = own_relation {
+    if let Some(own) = direct_relation(db, node, thread, human)? {
+        let Some(mut own) = own else { return Ok(None) };
         if own.expect_reply || own.reply_to.as_deref() != Some(request.as_str()) {
             return Ok(None);
         }
@@ -331,6 +352,33 @@ mod tests {
             )
             .is_none()
         );
+    }
+    #[test]
+    fn nonhuman_reverse_relation_ignores_a_direct_receipt_in_another_thread() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE schema_migration(version INTEGER PRIMARY KEY,name TEXT);
+            CREATE TABLE receipt(id TEXT PRIMARY KEY,target_thread_id TEXT,message_node_id TEXT,result_json TEXT);
+            CREATE INDEX receipt_message_node ON receipt(message_node_id);
+            CREATE TABLE node(id TEXT PRIMARY KEY, turn_id TEXT);
+            CREATE TABLE turn(id TEXT PRIMARY KEY, thread_id TEXT);
+            INSERT INTO turn VALUES('turn','thread');
+            INSERT INTO node VALUES('question','turn');
+            INSERT INTO receipt VALUES('wrong-thread','other','answer','{}');").unwrap();
+        db.execute_batch(include_str!(
+            "../../migrations/0041_receipt_reply_node_lookup.sql"
+        ))
+        .unwrap();
+        let saved = serde_json::json!({"message_id":"question","thread_id":"thread","delivery_status":"accepted","assignment":"pending","expect_reply":true,"reply":{"state":"replied","node_id":"answer","by":{"kind":"human"}}});
+        db.execute(
+            "INSERT INTO receipt VALUES('ask','thread','question',?1)",
+            [saved.to_string()],
+        )
+        .unwrap();
+        for history in [true, false] {
+            let relation = project(&db, "answer", "thread", history).unwrap().unwrap();
+            assert_eq!(relation.reply_to.as_deref(), Some("question"));
+            assert!(relation.reply_action.is_none());
+        }
     }
     #[test]
     fn oversized_second_reverse_candidate_remains_ambiguous() {
