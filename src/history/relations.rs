@@ -45,13 +45,20 @@ fn saved_attempt_id(connection: &Connection, node_id: &str) -> Result<Option<Str
 
 /// Metadata describes creation, not the potentially many Threads selecting a node.
 pub fn provenance(connection: &Connection, node_id: &str) -> Result<NodeProvenance, ApiError> {
-    provenance_with_sender_evidence(connection, node_id, false).map(|(base, _)| base)
+    provenance_with_sender_evidence(connection, node_id, Projection::Bare).map(|(base, _)| base)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Projection {
+    Bare,
+    History,
+    Export,
 }
 
 fn provenance_with_sender_evidence(
     connection: &Connection,
     node_id: &str,
-    include_operation_id: bool,
+    projection: Projection,
 ) -> Result<(NodeProvenance, Option<String>), ApiError> {
     let mut result=connection.query_row(
         "SELECT n.kind,n.created_at,n.payload_revision,n.turn_id,t.run_id,COALESCE(t.thread_id,r.thread_id) FROM node n LEFT JOIN turn t ON t.id=n.turn_id LEFT JOIN run r ON r.id=t.run_id WHERE n.id=?1",[node_id],|row|Ok(NodeProvenance{ output_limit: None, notification: None,message:None,sender:None,client_operation_id:None,attempt_id:None,kind:row.get(0)?,created_at:row.get(1)?,source_revision:row.get(2)?,turn_id:row.get(3)?,run_id:row.get(4)?,origin_thread_id:row.get(5)?})
@@ -73,7 +80,7 @@ fn provenance_with_sender_evidence(
         let origin = result
             .origin_thread_id
             .as_deref()
-            .filter(|_| include_operation_id);
+            .filter(|_| projection != Projection::Bare);
         let mut rows = statement
             .query(params![node_id, origin])
             .map_err(sql_error)?;
@@ -110,14 +117,35 @@ fn provenance_with_sender_evidence(
                 "SELECT CASE WHEN length(CAST(sender_json AS BLOB)) <= 8192 AND
                  CASE WHEN json_valid(result_json) THEN json_type(result_json,'$.to_human')='true'
                      AND json_type(result_json,'$.ask_name')='text' END
-                 THEN sender_json END
+                 THEN sender_json END,
+                 CASE WHEN ?2 AND length(CAST(id AS BLOB))<=256
+                   AND length(CAST(target_thread_id AS BLOB))<=256
+                   AND CASE WHEN json_valid(result_json) THEN json_extract(result_json,'$.ask_name')='human' END
+                 THEN id END, target_thread_id
              FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2",
             )
             .map_err(sql_error)?;
-        let mut rows = statement.query([node_id]).map_err(sql_error)?;
+        let mut rows = statement
+            .query(params![node_id, projection == Projection::History])
+            .map_err(sql_error)?;
         if let Some(row) = rows.next().map_err(sql_error)? {
             let raw: Option<String> = row.get(0).map_err(sql_error)?;
+            let human_receipt = row
+                .get::<_, Option<String>>(1)
+                .map_err(sql_error)?
+                .map(|id| row.get::<_, String>(2).map(|thread| (id, thread)))
+                .transpose()
+                .map_err(sql_error)?;
             if rows.next().map_err(sql_error)?.is_none() {
+                if let Some((receipt, thread)) = human_receipt
+                    && let Some(message) = super::message_provenance::human_question(
+                        connection, &receipt, node_id, &thread,
+                    )
+                    .map_err(sql_error)?
+                {
+                    result.origin_thread_id = Some(thread);
+                    result.message = Some(message);
+                }
                 result.sender = raw
                     .as_deref()
                     .map(|raw| crate::protocol::sender::from_saved(Some(raw)));
@@ -133,12 +161,34 @@ pub(super) fn projected_provenance(
     node_id: &str,
     selected_thread: Option<&str>,
 ) -> Result<NodeProvenance, ApiError> {
-    let (mut result, operation_id) = provenance_with_sender_evidence(connection, node_id, true)?;
+    project(connection, node_id, selected_thread, Projection::History)
+}
+
+pub(super) fn export_provenance(
+    connection: &Connection,
+    node_id: &str,
+) -> Result<NodeProvenance, ApiError> {
+    project(connection, node_id, None, Projection::Export)
+}
+
+fn project(
+    connection: &Connection,
+    node_id: &str,
+    selected_thread: Option<&str>,
+    projection: Projection,
+) -> Result<NodeProvenance, ApiError> {
+    let (mut result, operation_id) =
+        provenance_with_sender_evidence(connection, node_id, projection)?;
     if result.kind == "user"
         && let Some(thread) = result.origin_thread_id.as_deref()
     {
-        result.message =
-            super::message_provenance::project(connection, node_id, thread).map_err(sql_error)?;
+        result.message = super::message_provenance::project(
+            connection,
+            node_id,
+            thread,
+            projection == Projection::History,
+        )
+        .map_err(sql_error)?;
         if selected_thread.is_none_or(|selected| selected == thread) {
             result.client_operation_id = operation_id;
         }

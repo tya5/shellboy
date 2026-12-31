@@ -137,7 +137,7 @@ fn read_node(
     if payload_json.is_none() && len.is_some() {
         return Err(oversized(id));
     }
-    let provenance = relations::projected_provenance(db, id, None)?;
+    let provenance = relations::export_provenance(db, id)?;
     let owner_thread_id = provenance.origin_thread_id.clone();
     let mut graph = GraphReader {
         db,

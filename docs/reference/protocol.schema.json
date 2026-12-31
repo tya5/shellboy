@@ -11067,6 +11067,16 @@
         "expect_reply": {
           "type": "boolean"
         },
+        "reply_action": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MessageReplyAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "reply_to": {
           "type": [
             "string",
@@ -11097,6 +11107,13 @@
         }
       },
       "type": "object"
+    },
+    "MessageReplyAction": {
+      "enum": [
+        "accept",
+        "decline"
+      ],
+      "type": "string"
     },
     "MessageReplyArgs": {
       "anyOf": [

@@ -1076,6 +1076,14 @@ sender deliveries; each committed batch dispatches its stable-ID outcomes after
 commit, and no delivery deadline is promised. Asking an archived Thread unarchives it with reason
 `question_asked`, consistent with the reply-resume unarchive behavior.
 
+For the literal recipient `human`, History read/list/window and live append
+project the question's `expect_reply` and optional `answer_schema` from its own
+receipt, without requiring a Turn. Its answer carries `reply_to` and the saved
+typed `reply_action` (`accept` or `decline`) when known. No current reply state
+is projected onto the question. If the question is unavailable to History read
+or the receipts contradict one another, the answer body is unchanged and its
+relation is absent. Export and other recipients are unchanged.
+
 Question admission has no separate persisted duty column. The existing receipt
 facts are sufficient: a current `MessageAsk` is `state='applied'`,
 `path_admission='unadmitted'`, `to_human=true`, and reply `pending`. The bounded

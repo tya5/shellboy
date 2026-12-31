@@ -220,7 +220,7 @@ pub(crate) fn fit_conversation_display(
 fn fit_display_rows(
     operation: &str,
     reply: &mut shellboy_protocol::history_reply::ConversationObservation,
-    rows: Vec<(
+    mut rows: Vec<(
         shellboy_protocol::history_reply::HistorySnippet,
         shellboy_protocol::history_reply::SelectedHistoryDisplay,
     )>,
@@ -230,14 +230,14 @@ fn fit_display_rows(
     // Charge the complete response with empty wire arrays, then add whole rows.
     reply.display = Some(Vec::new());
     let mut prefix = vec![0];
-    for (row, display) in &rows {
+    for (row, display) in &mut rows {
+        let message = row.provenance.message.take();
+        let notification = row.provenance.notification.take();
+        let row_len = message_budget::encoded_len(row)?;
+        row.provenance.message = message;
+        row.provenance.notification = notification;
         // A new row adds one element to each of the two arrays.
-        prefix.push(
-            prefix.last().unwrap()
-                + message_budget::encoded_len(row)?
-                + message_budget::encoded_len(display)?
-                + 2,
-        );
+        prefix.push(prefix.last().unwrap() + row_len + message_budget::encoded_len(display)? + 2);
     }
     let envelope = |reply: &shellboy_protocol::history_reply::ConversationObservation| {
         message_budget::encoded_len(&Response::success(operation, reply))
@@ -279,7 +279,8 @@ pub(crate) fn fit_response(
 ) -> Result<(), serde_json::Error> {
     let slots = match command {
         "history.read" => message_budget::Slots::Body,
-        "history.list" | "history.window" => message_budget::Slots::Nodes,
+        "history.list" | "history.window" => message_budget::Slots::Nodes("/items"),
+        "conversation.observe" => message_budget::Slots::Nodes("/window/items"),
         _ => return Ok(()),
     };
     message_budget::fit(response, slots)

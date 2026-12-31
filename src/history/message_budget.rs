@@ -8,34 +8,30 @@ const MAX_RELATION_BYTES: usize = 4096;
 // Only official optional message/notification slots may be omitted; text stays intact.
 pub(crate) enum Slots {
     Body,
-    Nodes,
+    Nodes(&'static str),
 }
 
 pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), serde_json::Error> {
     // These paths are supplied by the operation's typed response boundary, never payload keys.
     // Nodes inherits history list/window's existing maximum of 200, owned by this response.
-    if matches!(slots, Slots::Nodes)
-        && response
-            .result
-            .as_ref()
-            .and_then(|r| r.get("items"))
-            .and_then(Value::as_array)
-            .is_some_and(|items| items.len() > 200)
-    {
-        return Err(<serde_json::Error as serde::ser::Error>::custom(
-            "history node count exceeds response bound",
-        ));
-    }
     let paths = match slots {
         Slots::Body => vec!["/provenance".to_owned()],
-        Slots::Nodes => (0..response
-            .result
-            .as_ref()
-            .and_then(|r| r.get("items"))
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len))
-            .map(|i| format!("/items/{i}/provenance"))
-            .collect(),
+        Slots::Nodes(path) => {
+            let count = response
+                .result
+                .as_ref()
+                .and_then(|r| r.pointer(path))
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if count > 200 {
+                return Err(<serde_json::Error as serde::ser::Error>::custom(
+                    "history node count exceeds response bound",
+                ));
+            }
+            (0..count)
+                .map(|i| format!("{path}/{i}/provenance"))
+                .collect()
+        }
     };
     let mut saved = Vec::with_capacity(paths.len() * 2);
     for path in &paths {
@@ -188,15 +184,47 @@ pub(crate) fn fits_complete<T: serde::Serialize>(
     Ok(serde_json::to_vec(&Response::success(operation, body))?.len() <= MAX_FRAME_BYTES)
 }
 
+pub(super) fn limit_schema(relation: &mut MessageProvenance) {
+    if relation.answer_schema.is_some()
+        && !crate::model::wire_bytes::json_len(relation)
+            .is_ok_and(|len| len <= MAX_RELATION_BYTES as u64)
+    {
+        relation.answer_schema = None;
+    }
+}
+
+pub(crate) fn fit_append(
+    image: &mut shellboy_protocol::history_reply::SelectedHistoryImage,
+    limit: usize,
+) -> bool {
+    let fits = |image: &shellboy_protocol::history_reply::SelectedHistoryImage| {
+        crate::model::wire_bytes::json_len(image).is_ok_and(|len| len <= limit as u64)
+    };
+    if fits(image) {
+        return true;
+    }
+    image
+        .row
+        .provenance
+        .message
+        .as_mut()
+        .and_then(|message| message.answer_schema.take())
+        .is_some()
+        && fits(image)
+}
+
 fn valid(value: &Value, relation: &MessageProvenance) -> bool {
     let Some(object) = value.as_object() else {
         return false;
     };
     if object
         .keys()
-        .any(|k| !matches!(k.as_str(), "expect_reply" | "reply_to"))
+        .any(|k| !matches!(k.as_str(), "expect_reply" | "reply_to" | "reply_action"))
         || object.values().any(Value::is_null)
     {
+        return false;
+    }
+    if relation.reply_action.is_some() && relation.reply_to.is_none() {
         return false;
     }
     relation
@@ -232,7 +260,7 @@ mod tests {
             assert!(serde_json::to_vec(&response).unwrap().len() <= MAX_FRAME_BYTES);
         }
         let mut page = Response::success("page", json!({"items":[template.result.unwrap()]}));
-        fit(&mut page, Slots::Nodes).unwrap();
+        fit(&mut page, Slots::Nodes("/items")).unwrap();
         assert!(
             page.result.as_ref().unwrap()["items"][0]["provenance"]
                 .get("notification")
@@ -246,6 +274,10 @@ mod tests {
             json!({"expect_reply":true,"reply_to":"a"}),
             json!({"expect_reply":true,"reply_state":"pending","reply_node_id":"b"}),
             json!({"expect_reply":false,"reply_to":null}),
+            json!({"expect_reply":true,"reply_action":"accept"}),
+            json!({"expect_reply":false,"reply_action":"decline"}),
+            json!({"expect_reply":false,"reply_to":"a","reply_action":"other"}),
+            json!({"expect_reply":false,"reply_to":"a","reply_action":null}),
             json!({"expect_reply":false,"reply_to":"\u{e9}".repeat(129)}),
         ] {
             let mut response = Response::success(
@@ -293,7 +325,7 @@ mod tests {
             "op",
             json!({"items":[{"provenance":{"message":{"expect_reply":false,"reply_to":"x".repeat(257)}},"content":opaque}]}),
         );
-        fit(&mut page, Slots::Nodes).unwrap();
+        fit(&mut page, Slots::Nodes("/items")).unwrap();
         assert!(
             page.result.as_ref().unwrap()["items"][0]["provenance"]
                 .get("message")
