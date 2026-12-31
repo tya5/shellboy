@@ -6964,10 +6964,288 @@ mod tests {
         }).await.unwrap();
     }
 
-    #[tokio::test]
-    async fn native_agent_background_keeps_the_run_and_admits_a_wake_turn() {
-        use shellboy_protocol::agent::{BackgroundReportArgs, FinishArgs, Outcome, TurnStartArgs};
-        crate::test_watchdog::watchdog("agent-started Turns", async {
+    use shellboy_protocol::{
+        agent::{BackgroundReportArgs, FinishArgs, Outcome, TurnStartArgs},
+        notification::NotificationDescriptor,
+    };
+
+    struct WakeFixture<'a> {
+        root: &'a tempfile::TempDir,
+        config: &'a std::path::Path,
+        data: &'a std::path::Path,
+        argv: &'a [String],
+        owner: &'a DataOwner,
+        control: &'a Control,
+    }
+
+    impl WakeFixture<'_> {
+        async fn invoke(&self, command: Command, operation: Option<String>) -> (Value, String) {
+            let reply = if command.name().starts_with("agent.") {
+                let endpoint = crate::ipc::ReadEndpoint::select(self.data).await.unwrap();
+                let id = operation.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                let line = serde_json::to_vec(&crate::protocol::Request::new(id, command)).unwrap();
+                crate::ipc::relay_line(Ok(&endpoint), &line).await
+            } else {
+                crate::ipc::call(self.data, command, operation, None)
+                    .await
+                    .unwrap()
+            };
+            (
+                reply.result.unwrap_or_else(|| panic!("{:?}", reply.error)),
+                reply.operation_id,
+            )
+        }
+
+        async fn send(&self, thread: &str, text: &str) -> (HandlerKey, Value) {
+            let publication = self.subscribe(thread);
+            let (sent, _) = self
+                .invoke(
+                    Command::MessageSend(crate::protocol::MessageSendArgs {
+                        human: true,
+                        thread_id: Some(thread.into()),
+                        text: text.into(),
+                        deliver: crate::protocol::Deliver::Next,
+                        sender_label: None,
+                        max_model_requests: None,
+                        resume_recovery: false,
+                    }),
+                    None,
+                )
+                .await;
+            publication.notify.notified().await;
+            let key = self.key_of(thread).await;
+            let (grant, _) = self
+                .invoke(
+                    Command::AgentTurnWait(WaitArgs {
+                        input: false,
+                        handler: key.clone(),
+                        attempt_id: None,
+                    }),
+                    None,
+                )
+                .await;
+            assert_eq!(grant["run_id"], sent["run_id"]);
+            (key, grant)
+        }
+
+        async fn issue(&self, key: &HandlerKey, grant: &Value) -> (Origin, String) {
+            let launch = self.owner.operation_epoch.mint();
+            let (origin, _) = self
+                .invoke(
+                    Command::AgentProcessIssue(ProcessIssueArgs {
+                        handler: key.clone(),
+                        attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                        launch_id: launch.clone(),
+                    }),
+                    None,
+                )
+                .await;
+            (serde_json::from_value::<Origin>(origin).unwrap(), launch)
+        }
+
+        async fn run_ended(&self, run: &Value) {
+            let (result, _) = self
+                .invoke(
+                    Command::Wait(crate::protocol::WaitArgs {
+                        conditions: vec![crate::protocol::WaitCondition::RunEnded {
+                            run_id: run.as_str().unwrap().into(),
+                        }],
+                        timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
+                        settlement_cursor: None,
+                    }),
+                    None,
+                )
+                .await;
+            assert_eq!(result["status"], "satisfied");
+        }
+
+        async fn pause(
+            &self,
+            thread: &str,
+            at: FinishCutAt,
+        ) -> (
+            tokio::sync::oneshot::Receiver<()>,
+            tokio::sync::oneshot::Sender<()>,
+        ) {
+            self.control
+                .agent_handlers
+                .fixture_finish_cut(thread, at)
+                .await
+        }
+
+        async fn send_finish(
+            &self,
+            command: Command,
+            operation: String,
+        ) -> crate::protocol::Response<Value> {
+            let endpoint = crate::ipc::ReadEndpoint::select(self.data).await.unwrap();
+            let line =
+                serde_json::to_vec(&crate::protocol::Request::new(operation, command)).unwrap();
+            crate::ipc::relay_line(Ok(&endpoint), &line).await
+        }
+
+        async fn history_window(&self, thread: &str) -> Value {
+            let (history, _) = self
+                .invoke(
+                    Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                        thread_id: thread.into(),
+                        ordinal: Some(0),
+                        before: 0,
+                        after: 50,
+                        node_id: None,
+                        expect_node_id: None,
+                        excerpt_chars: 32,
+                        items: false,
+                        include_placement: false,
+                        include_observation: false,
+                        observe_node_ids: vec![],
+                        outstanding_operation_ids: vec![],
+                        terminal_reply_id: None,
+                    }),
+                    None,
+                )
+                .await;
+            history
+        }
+
+        async fn notice_count(&self, thread: &str) -> usize {
+            let history = self.history_window(thread).await;
+            history["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|node| {
+                    let fact = node.pointer("/provenance/notification")?;
+                    Some(serde_json::from_value::<NotificationDescriptor>(fact.clone()).unwrap())
+                })
+                .filter(|fact| {
+                    matches!(
+                        fact,
+                        NotificationDescriptor::ThreadSettingsChanged {
+                            agent_background_ended: Some(true),
+                            ..
+                        }
+                    )
+                })
+                .count()
+        }
+
+        fn grant_notice_count(grant: &Value) -> usize {
+            grant["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| {
+                    let text = item.pointer("/content/0/text")?.as_str()?;
+                    let event = text.strip_prefix("Shellboy event v1: ")?;
+                    serde_json::from_str::<Value>(event).ok()
+                })
+                .filter(|event| {
+                    event["payload"]["kind"] == "thread_settings"
+                        && event["payload"]["change"]["agent_background_ended"] == true
+                })
+                .count()
+        }
+
+        async fn create(&self) -> String {
+            self.invoke(
+                Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                    agents: None,
+                    connection: None,
+                    cwd: None,
+                    model: None,
+                    effort: None,
+                    parent_thread_id: None,
+                }),
+                None,
+            )
+            .await
+            .0["thread_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        }
+        fn subscribe(&self, thread: &str) -> crate::control::wait::wakes::Subscription {
+            self.control
+                .waits
+                .keyed
+                .subscribe([wake(&Slot::turn("fixture", thread))])
+        }
+        async fn key_of(&self, thread: &str) -> HandlerKey {
+            HandlerKey {
+                connection: "fixture".into(),
+                token: self.control.agent_handlers.entries.lock().await
+                    [&Slot::turn("fixture", thread)]
+                    .token
+                    .clone(),
+            }
+        }
+        async fn pull(&self, key: &HandlerKey) -> Value {
+            self.invoke(
+                Command::AgentTurnWait(WaitArgs {
+                    input: false,
+                    handler: key.clone(),
+                    attempt_id: None,
+                }),
+                None,
+            )
+            .await
+            .0
+        }
+        async fn finish(&self, key: &HandlerKey, grant: &Value, background_pending: bool) -> Value {
+            self.invoke(Self::finish_command(key, grant, background_pending), None)
+                .await
+                .0
+        }
+        fn start(key: &HandlerKey) -> Command {
+            Command::AgentTurnStart(TurnStartArgs {
+                handler: key.clone(),
+            })
+        }
+        fn report(key: &HandlerKey, pending: bool) -> Command {
+            Command::AgentBackgroundReport(BackgroundReportArgs {
+                handler: key.clone(),
+                pending,
+            })
+        }
+        fn finish_command(key: &HandlerKey, grant: &Value, background_pending: bool) -> Command {
+            Command::AgentTurnFinish(FinishArgs {
+                handler: key.clone(),
+                attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                outcome: Outcome::Completed,
+                failure_reason: None,
+                usage: None,
+                reported_selection: None,
+                context: None,
+                background_pending,
+            })
+        }
+        async fn run_state(&self, run: &Value) -> Value {
+            self.invoke(
+                Command::RunGet(crate::protocol::RunTarget {
+                    run_id: run.as_str().unwrap().into(),
+                }),
+                None,
+            )
+            .await
+            .0["state"]
+                .clone()
+        }
+        fn new_cwd(&self) -> String {
+            let new_cwd = self.root.path().join("new-cwd");
+            std::fs::create_dir(&new_cwd).unwrap();
+            std::fs::canonicalize(new_cwd)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        }
+    }
+
+    async fn with_wake_fixture(
+        name: &'static str,
+        scenario: impl AsyncFnOnce(&WakeFixture<'_>) -> WakeShutdown,
+    ) {
+        crate::test_watchdog::watchdog(name, async {
             let root = tempfile::tempdir().unwrap();
             let config = root.path().join("config.toml");
             let data = root.path().join("data");
@@ -6980,690 +7258,1348 @@ mod tests {
             let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
             let dispatch = tokio::spawn(control.clone().serve(receive));
             control.start().await.unwrap();
-            // A handler reaches the owner only through `handler connect`, so its commands take the relay (#744).
-            let invoke = async |command: Command, operation: Option<String>| {
-                let reply = if command.name().starts_with("agent.") {
-                    let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
-                    let id = operation.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                    let line = serde_json::to_vec(&crate::protocol::Request::new(id, command)).unwrap();
-                    crate::ipc::relay_line(Ok(&endpoint), &line).await
-                } else {
-                    crate::ipc::call(&data, command, operation, None).await.unwrap()
-                };
-                (reply.result.unwrap_or_else(|| panic!("{:?}", reply.error)), reply.operation_id)
-            };
-            let create = async || invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
-                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
-            }), None).await.0["thread_id"].as_str().unwrap().to_owned();
-            let subscribe = |thread: &str| control.waits.keyed.subscribe([wake(&Slot::turn("fixture", thread))]);
-            let key_of = async |thread: &str| HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&Slot::turn("fixture", thread)].token.clone() };
-            // Send, then pull the published Turn with that Thread's handler key.
-            let send = async |thread: &str, text: &str| {
-                let publication = subscribe(thread);
-                let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                    human: true, thread_id: Some(thread.into()), text: text.into(), deliver: crate::protocol::Deliver::Next,
-                    sender_label: None, max_model_requests: None, resume_recovery: false,
-                }), None).await;
-                publication.notify.notified().await;
-                let key = key_of(thread).await;
-                let (grant, _) = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }), None).await;
-                assert_eq!(grant["run_id"], sent["run_id"]);
-                (key, grant)
-            };
-            let pull = async |key: &HandlerKey| invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }), None).await.0;
-            let finish = async |key: &HandlerKey, grant: &Value, background_pending| invoke(Command::AgentTurnFinish(FinishArgs {
-                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
-                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending,
-            }), None).await.0;
-            let start = |key: &HandlerKey| Command::AgentTurnStart(TurnStartArgs { handler: key.clone() });
-            let report = |key: &HandlerKey, pending| Command::AgentBackgroundReport(BackgroundReportArgs { handler: key.clone(), pending });
-            let issue = async |key: &HandlerKey, grant: &Value| {
-                let launch = owner.operation_epoch.mint();
-                let (origin, _) = invoke(Command::AgentProcessIssue(ProcessIssueArgs {
-                    handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), launch_id: launch.clone(),
-                }), None).await;
-                (serde_json::from_value::<Origin>(origin).unwrap(), launch)
-            };
-            let run_ended = async |run: &Value| {
-                let (result, _) = invoke(Command::Wait(crate::protocol::WaitArgs {
-                    conditions: vec![crate::protocol::WaitCondition::RunEnded { run_id: run.as_str().unwrap().into() }],
-                    timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS, settlement_cursor: None,
-                }), None).await;
-                assert_eq!(result["status"], "satisfied");
-            };
-            let run_state = async |run: &Value| invoke(Command::RunGet(crate::protocol::RunTarget { run_id: run.as_str().unwrap().into() }), None).await.0["state"].clone();
+            let fixture = WakeFixture { root: &root, config: &config, data: &data, argv: &argv, owner: &owner, control: &control };
+            let shutdown = scenario(&fixture).await;
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            match shutdown {
+                WakeShutdown::Clean => { control.shutdown().await.unwrap(); }
+                WakeShutdown::StorageFailure => {
+                    let error = control.shutdown().await.unwrap_err();
+                    assert_eq!(error.code, ErrorCode::SaveFailed);
+                    assert_eq!(error.details.unwrap()["sqlite_primary_code"], rusqlite::ffi::SQLITE_FULL);
+                }
+            }
+            owner.shutdown().await.unwrap();
+        }).await.unwrap();
+    }
 
-            // Nothing pending at the end of a Turn: the Run completes as today, and a
-            // later cycle finds no live Run to join.
-            let plain = create().await;
-            let (key, grant) = send(&plain, "plain turn").await;
-            assert_eq!(grant["trigger"], "input");
-            assert_eq!(finish(&key, &grant, false).await["kind"], "reported");
-            run_ended(&grant["run_id"]).await;
-            assert_eq!(run_state(&grant["run_id"]).await, "completed");
-            assert_eq!(invoke(start(&key), None).await.0, json!({"kind":"refused","reason":"no_live_run"}));
+    enum WakeShutdown {
+        Clean,
+        StorageFailure,
+    }
 
-            let pause = async |thread: &str, at| {
-                control.agent_handlers.fixture_finish_cut(thread, at).await
-            };
-            let finish_command = |key: &HandlerKey, grant: &Value, background_pending| Command::AgentTurnFinish(FinishArgs {
-                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
-                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending,
-            });
-            let send_finish = async |command: Command, operation: String| {
-                let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
-                let line = serde_json::to_vec(&crate::protocol::Request::new(operation, command)).unwrap();
-                crate::ipc::relay_line(Ok(&endpoint), &line).await
-            };
+    #[tokio::test]
+    async fn agent_started_turn_without_pending_work() {
+        with_wake_fixture(
+            "agent-started Turn: without_pending_work",
+            async |fixture| {
+                // Nothing pending at the end of a Turn: the Run completes as today, and a
+                // later cycle finds no live Run to join.
+                let plain = fixture.create().await;
+                let (key, grant) = fixture.send(&plain, "plain turn").await;
+                assert_eq!(grant["trigger"], "input");
+                assert_eq!(
+                    fixture.finish(&key, &grant, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&grant["run_id"]).await;
+                assert_eq!(fixture.run_state(&grant["run_id"]).await, "completed");
+                assert_eq!(
+                    fixture.invoke(WakeFixture::start(&key), None).await.0,
+                    json!({"kind":"refused","reason":"no_live_run"})
+                );
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
+    #[tokio::test]
+    async fn agent_started_turn_finish_replay() {
+        with_wake_fixture("agent-started Turn: finish_replay", async |fixture| {
             // Replay cannot change the published decision, even while the lane is active.
-            let thread = create().await;
-            let (key, grant) = send(&thread, "replay a Finish").await;
-            let (cut, resume) = pause(&thread, FinishCutAt::Published).await;
+            let thread = fixture.create().await;
+            let (key, grant) = fixture.send(&thread, "replay a Finish").await;
+            let (cut, resume) = fixture.pause(&thread, FinishCutAt::Published).await;
             let operation = uuid::Uuid::new_v4().to_string();
-            let original = finish_command(&key, &grant, true);
-            let (answer, ()) = tokio::join!(send_finish(original.clone(), operation.clone()), async {
-                cut.await.unwrap();
-                assert!(control.agent_background_pending(&thread).await);
-                assert_eq!(send_finish(original.clone(), operation.clone()).await.result.unwrap()["kind"], "reported");
-                let changed = send_finish(finish_command(&key, &grant, false), operation.clone()).await;
-                assert_eq!(changed.error.unwrap().code, ErrorCode::OperationConflict);
-                assert!(control.agent_background_pending(&thread).await);
-                invoke(report(&key, false), None).await;
-                assert_eq!(send_finish(original.clone(), operation.clone()).await.result.unwrap()["kind"], "reported");
-                resume.send(()).unwrap();
-            });
+            let original = WakeFixture::finish_command(&key, &grant, true);
+            let (answer, ()) = tokio::join!(
+                fixture.send_finish(original.clone(), operation.clone()),
+                async {
+                    cut.await.unwrap();
+                    assert!(fixture.control.agent_background_pending(&thread).await);
+                    assert_eq!(
+                        fixture
+                            .send_finish(original.clone(), operation.clone())
+                            .await
+                            .result
+                            .unwrap()["kind"],
+                        "reported"
+                    );
+                    let changed = fixture
+                        .send_finish(
+                            WakeFixture::finish_command(&key, &grant, false),
+                            operation.clone(),
+                        )
+                        .await;
+                    assert_eq!(changed.error.unwrap().code, ErrorCode::OperationConflict);
+                    assert!(fixture.control.agent_background_pending(&thread).await);
+                    fixture.invoke(WakeFixture::report(&key, false), None).await;
+                    assert_eq!(
+                        fixture
+                            .send_finish(original.clone(), operation.clone())
+                            .await
+                            .result
+                            .unwrap()["kind"],
+                        "reported"
+                    );
+                    resume.send(()).unwrap();
+                }
+            );
             assert_eq!(answer.result.unwrap()["kind"], "reported");
-            run_ended(&grant["run_id"]).await;
-            assert_eq!(run_state(&grant["run_id"]).await, "completed");
+            fixture.run_ended(&grant["run_id"]).await;
+            assert_eq!(fixture.run_state(&grant["run_id"]).await, "completed");
+            WakeShutdown::Clean
+        })
+        .await;
+    }
 
-            // A newer fact wins even when it recorded the already-false value.
-            for late_launch in [false, true] {
-                let thread = create().await;
-                let (key, grant) = send(&thread, "newer background fact").await;
-                let (settled, release) = if late_launch {
-                    let (sampled, continue_finish) = pause(&thread, FinishCutAt::Sampled).await;
-                    let (answer, ()) = tokio::join!(finish(&key, &grant, true), async {
-                        sampled.await.unwrap();
-                        let (_, launch_id) = issue(&key, &grant).await;
-                        let (settled, release) = pause(&thread, FinishCutAt::Settled).await;
-                        continue_finish.send(()).unwrap();
-                        settled.await.unwrap();
-                        invoke(Command::AgentProcessRetire(ProcessRetireArgs { handler: key.clone(), launch_id }), None).await;
-                        release.send(()).unwrap();
-                    });
-                    assert_eq!(answer["kind"], "reported");
-                    run_ended(&grant["run_id"]).await;
-                    assert_eq!(run_state(&grant["run_id"]).await, "completed");
-                    continue;
-                } else {
-                    pause(&thread, FinishCutAt::Settled).await
-                };
-                let (answer, ()) = tokio::join!(finish(&key, &grant, true), async {
+    #[tokio::test]
+    async fn agent_started_turn_newer_false_report() {
+        with_wake_fixture("agent-started Turn: newer_false_report", async |fixture| {
+            let thread = fixture.create().await;
+            let (key, grant) = fixture.send(&thread, "newer background fact").await;
+            let (settled, release) = fixture.pause(&thread, FinishCutAt::Settled).await;
+            let (answer, ()) = tokio::join!(fixture.finish(&key, &grant, true), async {
+                settled.await.unwrap();
+                fixture.invoke(WakeFixture::report(&key, false), None).await;
+                release.send(()).unwrap();
+            });
+            assert_eq!(answer["kind"], "reported");
+            fixture.run_ended(&grant["run_id"]).await;
+            assert_eq!(fixture.run_state(&grant["run_id"]).await, "completed");
+            WakeShutdown::Clean
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn agent_started_turn_late_launch_retirement() {
+        with_wake_fixture(
+            "agent-started Turn: late_launch_retirement",
+            async |fixture| {
+                let thread = fixture.create().await;
+                let (key, grant) = fixture.send(&thread, "newer background fact").await;
+                let (sampled, continue_finish) = fixture.pause(&thread, FinishCutAt::Sampled).await;
+                let (answer, ()) = tokio::join!(fixture.finish(&key, &grant, true), async {
+                    sampled.await.unwrap();
+                    let (_, launch_id) = fixture.issue(&key, &grant).await;
+                    let (settled, release) = fixture.pause(&thread, FinishCutAt::Settled).await;
+                    continue_finish.send(()).unwrap();
                     settled.await.unwrap();
-                    invoke(report(&key, false), None).await;
+                    fixture
+                        .invoke(
+                            Command::AgentProcessRetire(ProcessRetireArgs {
+                                handler: key.clone(),
+                                launch_id,
+                            }),
+                            None,
+                        )
+                        .await;
                     release.send(()).unwrap();
                 });
                 assert_eq!(answer["kind"], "reported");
-                run_ended(&grant["run_id"]).await;
-                assert_eq!(run_state(&grant["run_id"]).await, "completed");
-            }
+                fixture.run_ended(&grant["run_id"]).await;
+                assert_eq!(fixture.run_state(&grant["run_id"]).await, "completed");
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            // A refusal can leave the lane open. Its exact repeat must not undo
-            // an independent report, even without a tracked native process.
-            let thread = create().await;
-            let (key, grant) = send(&thread, "repeat a provisional cancellation").await;
-            invoke(Command::TurnInterrupt(crate::protocol::TurnTarget { turn_id: grant["turn_id"].as_str().unwrap().into() }), None).await;
-            let operation = uuid::Uuid::new_v4().to_string();
-            let original = finish_command(&key, &grant, false);
-            assert_eq!(send_finish(original.clone(), operation.clone()).await.result.unwrap()["kind"], "cancelled");
-            invoke(report(&key, true), None).await;
-            assert_eq!(send_finish(original, operation).await.result.unwrap()["kind"], "cancelled");
-            let cancel = Command::AgentTurnFinish(FinishArgs {
-                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Cancelled,
-                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: false,
-            });
-            let (cut, resume) = pause(&thread, FinishCutAt::Sampled).await;
-            let (answer, ()) = tokio::join!(send_finish(cancel, uuid::Uuid::new_v4().to_string()), async {
-                cut.await.unwrap();
-                assert!(control.agent_background_pending(&thread).await);
-                invoke(report(&key, true), None).await;
-                resume.send(()).unwrap();
-            });
-            assert_eq!(answer.result.unwrap()["kind"], "cancelled");
-            assert_eq!(run_state(&grant["run_id"]).await, "live");
-            invoke(report(&key, false), None).await;
-            run_ended(&grant["run_id"]).await;
+    #[tokio::test]
+    async fn agent_started_turn_provisional_cancel_replay() {
+        with_wake_fixture(
+            "agent-started Turn: provisional_cancel_replay",
+            async |fixture| {
+                // A refusal can leave the lane open. Its exact repeat must not undo
+                // an independent report, even without a tracked native process.
+                let thread = fixture.create().await;
+                let (key, grant) = fixture
+                    .send(&thread, "repeat a provisional cancellation")
+                    .await;
+                fixture
+                    .invoke(
+                        Command::TurnInterrupt(crate::protocol::TurnTarget {
+                            turn_id: grant["turn_id"].as_str().unwrap().into(),
+                        }),
+                        None,
+                    )
+                    .await;
+                let operation = uuid::Uuid::new_v4().to_string();
+                let original = WakeFixture::finish_command(&key, &grant, false);
+                assert_eq!(
+                    fixture
+                        .send_finish(original.clone(), operation.clone())
+                        .await
+                        .result
+                        .unwrap()["kind"],
+                    "cancelled"
+                );
+                fixture.invoke(WakeFixture::report(&key, true), None).await;
+                assert_eq!(
+                    fixture
+                        .send_finish(original, operation)
+                        .await
+                        .result
+                        .unwrap()["kind"],
+                    "cancelled"
+                );
+                let cancel = Command::AgentTurnFinish(FinishArgs {
+                    handler: key.clone(),
+                    attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                    outcome: Outcome::Cancelled,
+                    failure_reason: None,
+                    usage: None,
+                    reported_selection: None,
+                    context: None,
+                    background_pending: false,
+                });
+                let (cut, resume) = fixture.pause(&thread, FinishCutAt::Sampled).await;
+                let (answer, ()) = tokio::join!(
+                    fixture.send_finish(cancel, uuid::Uuid::new_v4().to_string()),
+                    async {
+                        cut.await.unwrap();
+                        assert!(fixture.control.agent_background_pending(&thread).await);
+                        fixture.invoke(WakeFixture::report(&key, true), None).await;
+                        resume.send(()).unwrap();
+                    }
+                );
+                assert_eq!(answer.result.unwrap()["kind"], "cancelled");
+                assert_eq!(fixture.run_state(&grant["run_id"]).await, "live");
+                fixture.invoke(WakeFixture::report(&key, false), None).await;
+                fixture.run_ended(&grant["run_id"]).await;
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            // An open call makes Completed refuse, even though recovery settles it.
-            let thread = create().await;
-            let (key, grant) = send(&thread, "refuse a Finish with an open call").await;
-            invoke(Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
-                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(),
-                update: shellboy_protocol::agent::Update::ToolCall {
-                    call_id: "open".into(), name: "fixture".into(), arguments: "{}".into(),
-                },
-            }), None).await;
-            let refused = send_finish(finish_command(&key, &grant, true), uuid::Uuid::new_v4().to_string()).await;
-            assert!(refused.error.is_some());
-            assert!(!control.agent_background_pending(&thread).await);
+    #[tokio::test]
+    async fn agent_started_turn_finish_with_open_call() {
+        with_wake_fixture(
+            "agent-started Turn: finish_with_open_call",
+            async |fixture| {
+                // An open call makes Completed refuse, even though recovery settles it.
+                let thread = fixture.create().await;
+                let (key, grant) = fixture
+                    .send(&thread, "refuse a Finish with an open call")
+                    .await;
+                fixture
+                    .invoke(
+                        Command::AgentTurnAppend(shellboy_protocol::agent::AppendArgs {
+                            handler: key.clone(),
+                            attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                            update: shellboy_protocol::agent::Update::ToolCall {
+                                call_id: "open".into(),
+                                name: "fixture".into(),
+                                arguments: "{}".into(),
+                            },
+                        }),
+                        None,
+                    )
+                    .await;
+                let refused = fixture
+                    .send_finish(
+                        WakeFixture::finish_command(&key, &grant, true),
+                        uuid::Uuid::new_v4().to_string(),
+                    )
+                    .await;
+                assert!(refused.error.is_some());
+                assert!(!fixture.control.agent_background_pending(&thread).await);
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            // A false retained slot cannot report new work once the stop swept it.
-            let thread = create().await;
-            let (key, grant) = send(&thread, "stop a Turn with no pending report").await;
-            invoke(Command::RunStop(crate::protocol::RunStopTarget::exact(grant["run_id"].as_str().unwrap().into())), None).await;
-            let (swept, release) = pause(&thread, FinishCutAt::Swept).await;
-            let cancel = Command::AgentTurnFinish(FinishArgs {
-                handler: key.clone(), attempt_id: grant["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Cancelled,
-                failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: false,
-            });
-            let (answer, ()) = tokio::join!(send_finish(cancel, uuid::Uuid::new_v4().to_string()), async {
-                swept.await.unwrap();
-                let response = crate::ipc::call(&data, report(&key, true), None, None).await.unwrap();
-                assert_eq!(response.error.unwrap().code, ErrorCode::InvalidState);
-                release.send(()).unwrap();
-            });
-            assert_eq!(answer.result.unwrap()["kind"], "cancelled");
-            run_ended(&grant["run_id"]).await;
-            assert_eq!(run_state(&grant["run_id"]).await, "stopped");
+    #[tokio::test]
+    async fn agent_started_turn_report_after_stop_sweep() {
+        with_wake_fixture(
+            "agent-started Turn: report_after_stop_sweep",
+            async |fixture| {
+                // A false retained slot cannot report new work once the stop swept it.
+                let thread = fixture.create().await;
+                let (key, grant) = fixture
+                    .send(&thread, "stop a Turn with no pending report")
+                    .await;
+                fixture
+                    .invoke(
+                        Command::RunStop(crate::protocol::RunStopTarget::exact(
+                            grant["run_id"].as_str().unwrap().into(),
+                        )),
+                        None,
+                    )
+                    .await;
+                let (swept, release) = fixture.pause(&thread, FinishCutAt::Swept).await;
+                let cancel = Command::AgentTurnFinish(FinishArgs {
+                    handler: key.clone(),
+                    attempt_id: grant["attempt_id"].as_str().unwrap().into(),
+                    outcome: Outcome::Cancelled,
+                    failure_reason: None,
+                    usage: None,
+                    reported_selection: None,
+                    context: None,
+                    background_pending: false,
+                });
+                let (answer, ()) = tokio::join!(
+                    fixture.send_finish(cancel, uuid::Uuid::new_v4().to_string()),
+                    async {
+                        swept.await.unwrap();
+                        let response = crate::ipc::call(
+                            fixture.data,
+                            WakeFixture::report(&key, true),
+                            None,
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(response.error.unwrap().code, ErrorCode::InvalidState);
+                        release.send(()).unwrap();
+                    }
+                );
+                assert_eq!(answer.result.unwrap()["kind"], "cancelled");
+                fixture.run_ended(&grant["run_id"]).await;
+                assert_eq!(fixture.run_state(&grant["run_id"]).await, "stopped");
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            // Pending work keeps the Run live; the wake opens a Turn in the same Run,
-            // and the launch origin still replies across it.
-            let woken = create().await;
-            let (asked, _) = invoke(Command::MessageAsk(crate::protocol::MessageAskArgs {
-                human: true, sender_label: None, thread_id: Some(woken.clone()), to: None,
-                deliver: crate::protocol::Deliver::Next, answer_schema: None, text: "answer after the background job".into(),
-            }), None).await;
-            let message = asked["message_id"].as_str().unwrap().to_owned();
-            subscribe(&woken).notify.notified().await;
-            let key = key_of(&woken).await;
-            let prompted = pull(&key).await;
-            assert_eq!(prompted["run_id"], asked["run_id"]);
-            assert_eq!(prompted["trigger"], "input");
-            let (origin, _) = issue(&key, &prompted).await;
-            let (finished, _) = invoke(Command::AgentTurnFinish(FinishArgs {
-                handler: key.clone(), attempt_id: prompted["attempt_id"].as_str().unwrap().into(), outcome: Outcome::Completed,
-                failure_reason: None, usage: None, context: None, background_pending: true,
-                reported_selection: Some(shellboy_protocol::agent::ReportedSelection {
-                    model: Some("confirmed-model".into()), model_name: None, effort: Some("confirmed-effort".into()),
-                }),
-            }), None).await;
-            assert_eq!(finished["kind"], "reported");
-            invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
-                thread_id: Some(woken.clone()), model: Some("next-model".into()), effort: Some("next-effort".into()), ..Default::default()
-            })), None).await;
-            let publication = subscribe(&woken);
-            let (started, start_operation) = invoke(start(&key), None).await;
-            assert_eq!(started["kind"], "started");
-            assert_eq!(started["run_id"], asked["run_id"]);
-            assert_ne!(started["turn_id"], prompted["turn_id"]);
-            // A lost reply is recovered from the receipt; no second Turn.
-            assert_eq!(invoke(start(&key), Some(start_operation)).await.0, started);
-            publication.notify.notified().await;
-            assert!(key_of(&woken).await.token == key.token, "a settings change replaced the handler that opened the wake Turn");
-            let wake_grant = pull(&key).await;
-            assert_eq!(wake_grant["model"], "confirmed-model");
-            assert_eq!(wake_grant["effort"], "confirmed-effort");
-            assert_eq!(wake_grant["cwd"], prompted["cwd"]);
-
-            assert_eq!(wake_grant["trigger"], "agent");
-            assert_eq!(wake_grant["turn_id"], started["turn_id"]);
-            assert_eq!(wake_grant["run_id"], asked["run_id"]);
-            assert_eq!(invoke(start(&key), None).await.0, json!({"kind":"refused","reason":"turn_active"}));
-            let replied = crate::ipc::call(&data, Command::MessageReply(crate::protocol::MessageReplyArgs::Text {
-                message_id: message.clone(), text: "done after the wake".into(), sender_label: None,
-            }), None, Some(origin.clone())).await.unwrap();
-            assert!(replied.ok, "{:?}", replied.error);
-            let (duty, _) = invoke(Command::MessageGet(crate::protocol::MessageTarget { message_id: message, source_thread_id: None }), None).await;
-            assert_eq!(duty["reply"]["state"], "replied");
-            assert_eq!(finish(&key, &wake_grant, false).await["kind"], "reported");
-            run_ended(&asked["run_id"]).await;
-            assert_eq!(run_state(&asked["run_id"]).await, "completed");
-
-            let (next_key, next_grant) = send(&woken, "first prompted Turn after settings").await;
-            assert_eq!(next_key.token, key.token, "model-only change must keep the handler");
-            assert_eq!(next_grant["trigger"], "input");
-            assert_eq!(next_grant["model"], "next-model");
-            assert_eq!(next_grant["effort"], "next-effort");
-            assert_eq!(finish(&next_key, &next_grant, false).await["kind"], "reported");
-            run_ended(&next_grant["run_id"]).await;
-
-            let exited = create().await;
-            let (key, prompted) = send(&exited, "background work before exit").await;
-            assert_eq!(finish(&key, &prompted, true).await["kind"], "reported");
-            let boundary = control.boundary(&exited).await;
-            let hold = boundary.lock().await;
-            let (started, _) = invoke(start(&key), None).await;
-            assert_eq!(started["kind"], "started");
-            let mut completion = {
-                let entries = control.agent_handlers.entries.lock().await;
-                let handler = &entries[&Slot::turn("fixture", &exited)];
-                handler.handle.stop();
-                handler.completion.clone()
-            };
-            completion.wait_for(Option::is_some).await.unwrap();
-            let publication = subscribe(&exited);
-            drop(hold);
-            loop {
+    #[tokio::test]
+    async fn agent_started_turn_keeps_run_and_replies_through_wake() {
+        with_wake_fixture(
+            "agent-started Turn: keeps_run_and_replies_through_wake",
+            async |fixture| {
+                // Pending work keeps the Run live; the wake opens a Turn in the same Run,
+                // and the launch origin still replies across it.
+                let woken = fixture.create().await;
+                let (asked, _) = fixture
+                    .invoke(
+                        Command::MessageAsk(crate::protocol::MessageAskArgs {
+                            human: true,
+                            sender_label: None,
+                            thread_id: Some(woken.clone()),
+                            to: None,
+                            deliver: crate::protocol::Deliver::Next,
+                            answer_schema: None,
+                            text: "answer after the background job".into(),
+                        }),
+                        None,
+                    )
+                    .await;
+                let message = asked["message_id"].as_str().unwrap().to_owned();
+                fixture.subscribe(&woken).notify.notified().await;
+                let key = fixture.key_of(&woken).await;
+                let prompted = fixture.pull(&key).await;
+                assert_eq!(prompted["run_id"], asked["run_id"]);
+                assert_eq!(prompted["trigger"], "input");
+                let (origin, _) = fixture.issue(&key, &prompted).await;
+                let (finished, _) = fixture
+                    .invoke(
+                        Command::AgentTurnFinish(FinishArgs {
+                            handler: key.clone(),
+                            attempt_id: prompted["attempt_id"].as_str().unwrap().into(),
+                            outcome: Outcome::Completed,
+                            failure_reason: None,
+                            usage: None,
+                            context: None,
+                            background_pending: true,
+                            reported_selection: Some(shellboy_protocol::agent::ReportedSelection {
+                                model: Some("confirmed-model".into()),
+                                model_name: None,
+                                effort: Some("confirmed-effort".into()),
+                            }),
+                        }),
+                        None,
+                    )
+                    .await;
+                assert_eq!(finished["kind"], "reported");
+                fixture
+                    .invoke(
+                        Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                            thread_id: Some(woken.clone()),
+                            model: Some("next-model".into()),
+                            effort: Some("next-effort".into()),
+                            ..Default::default()
+                        })),
+                        None,
+                    )
+                    .await;
+                let publication = fixture.subscribe(&woken);
+                let (started, start_operation) =
+                    fixture.invoke(WakeFixture::start(&key), None).await;
+                assert_eq!(started["kind"], "started");
+                assert_eq!(started["run_id"], asked["run_id"]);
+                assert_ne!(started["turn_id"], prompted["turn_id"]);
+                // A lost reply is recovered from the receipt; no second Turn.
+                assert_eq!(
+                    fixture
+                        .invoke(WakeFixture::start(&key), Some(start_operation))
+                        .await
+                        .0,
+                    started
+                );
                 publication.notify.notified().await;
-                let entries = control.agent_handlers.entries.lock().await;
-                if entries.get(&Slot::turn("fixture", &exited)).is_some_and(|handler| handler.token != key.token && !handler.turns.is_empty()) { break; }
-            }
-            let replacement = key_of(&exited).await;
-            let grant = pull(&replacement).await;
-            assert_eq!(grant["trigger"], "input");
-            assert_eq!(grant["turn_id"], started["turn_id"]);
-            assert_eq!(finish(&replacement, &grant, false).await["kind"], "reported");
-            run_ended(&grant["run_id"]).await;
+                assert!(
+                    fixture.key_of(&woken).await.token == key.token,
+                    "a settings change replaced the handler that opened the wake Turn"
+                );
+                let wake_grant = fixture.pull(&key).await;
+                assert_eq!(wake_grant["model"], "confirmed-model");
+                assert_eq!(wake_grant["effort"], "confirmed-effort");
+                assert_eq!(wake_grant["cwd"], prompted["cwd"]);
 
-            Box::pin(async {
+                assert_eq!(wake_grant["trigger"], "agent");
+                assert_eq!(wake_grant["turn_id"], started["turn_id"]);
+                assert_eq!(wake_grant["run_id"], asked["run_id"]);
+                assert_eq!(
+                    fixture.invoke(WakeFixture::start(&key), None).await.0,
+                    json!({"kind":"refused","reason":"turn_active"})
+                );
+                let replied = crate::ipc::call(
+                    fixture.data,
+                    Command::MessageReply(crate::protocol::MessageReplyArgs::Text {
+                        message_id: message.clone(),
+                        text: "done after the wake".into(),
+                        sender_label: None,
+                    }),
+                    None,
+                    Some(origin.clone()),
+                )
+                .await
+                .unwrap();
+                assert!(replied.ok, "{:?}", replied.error);
+                let (duty, _) = fixture
+                    .invoke(
+                        Command::MessageGet(crate::protocol::MessageTarget {
+                            message_id: message,
+                            source_thread_id: None,
+                        }),
+                        None,
+                    )
+                    .await;
+                assert_eq!(duty["reply"]["state"], "replied");
+                assert_eq!(
+                    fixture.finish(&key, &wake_grant, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&asked["run_id"]).await;
+                assert_eq!(fixture.run_state(&asked["run_id"]).await, "completed");
+
+                let (next_key, next_grant) = fixture
+                    .send(&woken, "first prompted Turn after settings")
+                    .await;
+                assert_eq!(
+                    next_key.token, key.token,
+                    "model-only change must keep the handler"
+                );
+                assert_eq!(next_grant["trigger"], "input");
+                assert_eq!(next_grant["model"], "next-model");
+                assert_eq!(next_grant["effort"], "next-effort");
+                assert_eq!(
+                    fixture.finish(&next_key, &next_grant, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&next_grant["run_id"]).await;
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn agent_started_turn_exit_before_wake_preparation() {
+        with_wake_fixture(
+            "agent-started Turn: exit_before_wake_preparation",
+            async |fixture| {
+                let exited = fixture.create().await;
+                let (key, prompted) = fixture.send(&exited, "background work before exit").await;
+                assert_eq!(
+                    fixture.finish(&key, &prompted, true).await["kind"],
+                    "reported"
+                );
+                let boundary = fixture.control.boundary(&exited).await;
+                let hold = boundary.lock().await;
+                let (started, _) = fixture.invoke(WakeFixture::start(&key), None).await;
+                assert_eq!(started["kind"], "started");
+                let mut completion = {
+                    let entries = fixture.control.agent_handlers.entries.lock().await;
+                    let handler = &entries[&Slot::turn("fixture", &exited)];
+                    handler.handle.stop();
+                    handler.completion.clone()
+                };
+                completion.wait_for(Option::is_some).await.unwrap();
+                let publication = fixture.subscribe(&exited);
+                drop(hold);
+                loop {
+                    publication.notify.notified().await;
+                    let entries = fixture.control.agent_handlers.entries.lock().await;
+                    if entries
+                        .get(&Slot::turn("fixture", &exited))
+                        .is_some_and(|handler| {
+                            handler.token != key.token && !handler.turns.is_empty()
+                        })
+                    {
+                        break;
+                    }
+                }
+                let replacement = fixture.key_of(&exited).await;
+                let grant = fixture.pull(&replacement).await;
+                assert_eq!(grant["trigger"], "input");
+                assert_eq!(grant["turn_id"], started["turn_id"]);
+                assert_eq!(
+                    fixture.finish(&replacement, &grant, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&grant["run_id"]).await;
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn agent_started_turn_exit_after_input_cut() {
+        with_wake_fixture(
+            "agent-started Turn: exit_after_input_cut",
+            async |fixture| {
                 // An exit after the input cut does not change the wake's kind.
                 // The message held before the exit opens the next prompted Turn.
-                let lost_opener = create().await;
-                let (key, original) = send(&lost_opener, "background before late handler exit").await;
-                assert_eq!(finish(&key, &original, true).await["kind"], "reported");
+                let lost_opener = fixture.create().await;
+                let (key, original) = fixture
+                    .send(&lost_opener, "background before late handler exit")
+                    .await;
+                assert_eq!(
+                    fixture.finish(&key, &original, true).await["kind"],
+                    "reported"
+                );
                 let (reached, at_cut) = tokio::sync::oneshot::channel();
                 let (release, resume) = tokio::sync::oneshot::channel();
-                *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
-                    thread: lost_opener.clone(), at: FinishCutAt::Published, reached, resume,
+                *fixture.control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                    thread: lost_opener.clone(),
+                    at: FinishCutAt::Published,
+                    reached,
+                    resume,
                 });
-                let (started, _) = invoke(start(&key), None).await;
+                let (started, _) = fixture.invoke(WakeFixture::start(&key), None).await;
                 at_cut.await.unwrap();
-                let (held, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                    human: true, thread_id: Some(lost_opener.clone()), text: "already held at exit".into(),
-                    deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
-                    resume_recovery: false,
-                }), None).await;
+                let (held, _) = fixture
+                    .invoke(
+                        Command::MessageSend(crate::protocol::MessageSendArgs {
+                            human: true,
+                            thread_id: Some(lost_opener.clone()),
+                            text: "already held at exit".into(),
+                            deliver: crate::protocol::Deliver::Next,
+                            sender_label: None,
+                            max_model_requests: None,
+                            resume_recovery: false,
+                        }),
+                        None,
+                    )
+                    .await;
                 assert_eq!(held["delivery_status"], "held", "{held}");
                 let completion = {
-                    let entries = control.agent_handlers.entries.lock().await;
+                    let entries = fixture.control.agent_handlers.entries.lock().await;
                     let handler = &entries[&Slot::turn("fixture", &lost_opener)];
                     handler.handle.stop();
                     handler.completion.clone()
                 };
                 assert!(confirm_cleanup(completion).await);
-                let publication = subscribe(&lost_opener);
+                let publication = fixture.subscribe(&lost_opener);
                 release.send(()).unwrap();
                 loop {
                     publication.notify.notified().await;
-                    let entries = control.agent_handlers.entries.lock().await;
-                    if entries.get(&Slot::turn("fixture", &lost_opener)).is_some_and(|handler| handler.token != key.token && !handler.turns.is_empty()) { break; }
+                    let entries = fixture.control.agent_handlers.entries.lock().await;
+                    if entries
+                        .get(&Slot::turn("fixture", &lost_opener))
+                        .is_some_and(|handler| {
+                            handler.token != key.token && !handler.turns.is_empty()
+                        })
+                    {
+                        break;
+                    }
                 }
-                let successor = key_of(&lost_opener).await;
-                let grant = pull(&successor).await;
-                let (failed, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
-                    turn_id: started["turn_id"].as_str().unwrap().into(),
-                }), None).await;
+                let successor = fixture.key_of(&lost_opener).await;
+                let grant = fixture.pull(&successor).await;
+                let (failed, _) = fixture
+                    .invoke(
+                        Command::TurnGet(crate::protocol::TurnTarget {
+                            turn_id: started["turn_id"].as_str().unwrap().into(),
+                        }),
+                        None,
+                    )
+                    .await;
                 assert_eq!(failed["state"], "failed");
                 assert_eq!(grant["trigger"], "input");
                 assert_eq!(grant["run_id"], original["run_id"]);
                 assert_ne!(grant["turn_id"], started["turn_id"]);
-                assert!(grant["input"].as_array().unwrap().iter().any(|item| item["role"] == "user"
-                    && item.pointer("/content/0/text").and_then(Value::as_str).is_some_and(|text| text.contains("already held at exit"))));
-                assert_eq!(finish(&successor, &grant, false).await["kind"], "reported");
-                run_ended(&grant["run_id"]).await;
-            }).await;
+                assert!(grant["input"].as_array().unwrap().iter().any(|item| {
+                    item["role"] == "user"
+                        && item
+                            .pointer("/content/0/text")
+                            .and_then(Value::as_str)
+                            .is_some_and(|text| text.contains("already held at exit"))
+                }));
+                assert_eq!(
+                    fixture.finish(&successor, &grant, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&grant["run_id"]).await;
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            Box::pin(async {
-                for capture_fails in [false, true] {
-                    let thread = create().await;
-                    let (key, original) = send(&thread, "open the session before a wake preparation failure").await;
-                    assert_eq!(finish(&key, &original, true).await["kind"], "reported");
-                    let stage = if capture_fails { FinishCutAt::BeforeInstructions } else { FinishCutAt::AfterInstructions };
-                    let (reached, at_cut) = tokio::sync::oneshot::channel();
-                    let (release, resume) = tokio::sync::oneshot::channel();
-                    *control.agent_handlers.publication_cut.lock().await = Some(FinishCut { thread: thread.clone(), at: stage, reached, resume });
-                    let (started, _) = invoke(start(&key), None).await;
-                    assert_eq!(started["kind"], "started");
-                    at_cut.await.unwrap();
-                    let text = "held while wake preparation stops";
-                    let (held, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                        human: true, thread_id: Some(thread.clone()), text: text.into(),
-                        deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
-                        resume_recovery: false,
-                    }), None).await;
-                    assert_eq!(held["delivery_status"], "held");
-                    let publication = subscribe(&thread);
-                    if capture_fails {
-                        let agents = root.path().join("AGENTS.md");
-                        std::fs::create_dir(&agents).unwrap();
-                        let (reached, captured) = tokio::sync::oneshot::channel();
-                        let (repair, resume) = tokio::sync::oneshot::channel();
-                        *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
-                            thread: thread.clone(), at: FinishCutAt::AfterInstructions, reached, resume,
-                        });
-                        release.send(()).unwrap();
-                        captured.await.unwrap();
-                        std::fs::remove_dir(&agents).unwrap();
-                        repair.send(()).unwrap();
-                    } else {
-                        let completion = {
-                            let entries = control.agent_handlers.entries.lock().await;
-                            let opener = &entries[&Slot::turn("fixture", &thread)];
-                            opener.handle.stop();
-                            opener.completion.clone()
-                        };
-                        assert!(confirm_cleanup(completion).await);
-                        release.send(()).unwrap();
-                    }
-                    loop {
-                        publication.notify.notified().await;
-                        let entries = control.agent_handlers.entries.lock().await;
-                        if entries.get(&Slot::turn("fixture", &thread)).is_some_and(|handler| !handler.turns.is_empty()) { break; }
-                    }
-                    let successor = key_of(&thread).await;
-                    let granted = pull(&successor).await;
-                    let (failed, _) = invoke(Command::TurnGet(crate::protocol::TurnTarget {
-                        turn_id: started["turn_id"].as_str().unwrap().into(),
-                    }), None).await;
-                    assert_eq!(failed["state"], "failed");
-                    assert_eq!(granted["trigger"], "input");
-                    assert_eq!(granted["run_id"], original["run_id"]);
-                    assert_ne!(granted["turn_id"], started["turn_id"]);
-                    assert!(granted["input"].as_array().unwrap().iter().any(|item| item["role"] == "user"
-                        && item.pointer("/content/0/text").and_then(Value::as_str).is_some_and(|input| input.contains(text))));
-                    assert_eq!(finish(&successor, &granted, false).await["kind"], "reported");
-                    run_ended(&granted["run_id"]).await;
-                }
-            }).await;
-
-            Box::pin(async {
-                let thread = create().await;
-                let (key, original) = send(&thread, "background before first-pull refusal").await;
-                assert_eq!(finish(&key, &original, true).await["kind"], "reported");
-                let publication = subscribe(&thread);
-                assert_eq!(invoke(start(&key), None).await.0["kind"], "started");
-                publication.notify.notified().await;
-                let text = "held before generation revocation";
-                let (held, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                    human: true, thread_id: Some(thread.clone()), text: text.into(),
-                    deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
-                    resume_recovery: false,
-                }), None).await;
-                assert_eq!(held["delivery_status"], "held");
+    #[tokio::test]
+    async fn agent_started_turn_instruction_capture_failure() {
+        with_wake_fixture(
+            "agent-started Turn: instruction_capture_failure",
+            async |fixture| {
+                let thread = fixture.create().await;
+                let (key, original) = fixture
+                    .send(
+                        &thread,
+                        "open the session before a wake preparation failure",
+                    )
+                    .await;
+                assert_eq!(
+                    fixture.finish(&key, &original, true).await["kind"],
+                    "reported"
+                );
+                let stage = FinishCutAt::BeforeInstructions;
                 let (reached, at_cut) = tokio::sync::oneshot::channel();
                 let (release, resume) = tokio::sync::oneshot::channel();
-                *control.agent_handlers.first_grant_cut.lock().await = Some(FinishCut {
-                    thread: thread.clone(), at: FinishCutAt::Published, reached, resume,
+                *fixture.control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                    thread: thread.clone(),
+                    at: stage,
+                    reached,
+                    resume,
                 });
-                let endpoint = crate::ipc::ReadEndpoint::select(&data).await.unwrap();
-                let line = serde_json::to_vec(&crate::protocol::Request::new(
-                    uuid::Uuid::new_v4().to_string(),
-                    Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }),
-                )).unwrap();
-                let (refused, ()) = tokio::join!(crate::ipc::relay_line(Ok(&endpoint), &line), async {
-                    // The pull has crossed the handler's generation check.
-                    at_cut.await.unwrap();
-                    let changed = [&argv[..], &["--nocapture".into()]].concat();
-                    std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.alternate]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&changed).unwrap(), serde_json::to_string(&argv).unwrap())).unwrap();
-                    let (config, _) = invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {}), None).await;
-                    assert_eq!(config["field_state"]["connections.fixture.handler.command"]["applies_at"], "next Turn");
-                    let expected_hash = config["file"]["content_hash"].as_str().unwrap().to_owned();
-                    invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash }), None).await;
-                    release.send(()).unwrap();
+                let (started, _) = fixture.invoke(WakeFixture::start(&key), None).await;
+                assert_eq!(started["kind"], "started");
+                at_cut.await.unwrap();
+                let text = "held while wake preparation stops";
+                let (held, _) = fixture
+                    .invoke(
+                        Command::MessageSend(crate::protocol::MessageSendArgs {
+                            human: true,
+                            thread_id: Some(thread.clone()),
+                            text: text.into(),
+                            deliver: crate::protocol::Deliver::Next,
+                            sender_label: None,
+                            max_model_requests: None,
+                            resume_recovery: false,
+                        }),
+                        None,
+                    )
+                    .await;
+                assert_eq!(held["delivery_status"], "held");
+                let publication = fixture.subscribe(&thread);
+                let agents = fixture.root.path().join("AGENTS.md");
+                std::fs::create_dir(&agents).unwrap();
+                let (reached, captured) = tokio::sync::oneshot::channel();
+                let (repair, resume) = tokio::sync::oneshot::channel();
+                *fixture.control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                    thread: thread.clone(),
+                    at: FinishCutAt::AfterInstructions,
+                    reached,
+                    resume,
                 });
-                assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+                release.send(()).unwrap();
+                captured.await.unwrap();
+                std::fs::remove_dir(&agents).unwrap();
+                repair.send(()).unwrap();
                 loop {
                     publication.notify.notified().await;
-                    let entries = control.agent_handlers.entries.lock().await;
-                    if entries.get(&Slot::turn("fixture", &thread)).is_some_and(|handler| handler.token != key.token && !handler.turns.is_empty()) { break; }
+                    let entries = fixture.control.agent_handlers.entries.lock().await;
+                    if entries
+                        .get(&Slot::turn("fixture", &thread))
+                        .is_some_and(|handler| !handler.turns.is_empty())
+                    {
+                        break;
+                    }
                 }
-                let replacement = key_of(&thread).await;
-                let grant = pull(&replacement).await;
-                assert_eq!(grant["trigger"], "input");
-                assert_eq!(grant["run_id"], original["run_id"]);
-                assert!(grant["input"].as_array().unwrap().iter().any(|item| item["role"] == "user"
-                    && item.pointer("/content/0/text").and_then(Value::as_str).is_some_and(|input| input.contains(text))));
-                assert_eq!(finish(&replacement, &grant, false).await["kind"], "reported");
-                run_ended(&grant["run_id"]).await;
-            }).await;
+                let successor = fixture.key_of(&thread).await;
+                let granted = fixture.pull(&successor).await;
+                let (failed, _) = fixture
+                    .invoke(
+                        Command::TurnGet(crate::protocol::TurnTarget {
+                            turn_id: started["turn_id"].as_str().unwrap().into(),
+                        }),
+                        None,
+                    )
+                    .await;
+                assert_eq!(failed["state"], "failed");
+                assert_eq!(granted["trigger"], "input");
+                assert_eq!(granted["run_id"], original["run_id"]);
+                assert_ne!(granted["turn_id"], started["turn_id"]);
+                assert!(granted["input"].as_array().unwrap().iter().any(|item| {
+                    item["role"] == "user"
+                        && item
+                            .pointer("/content/0/text")
+                            .and_then(Value::as_str)
+                            .is_some_and(|input| input.contains(text))
+                }));
+                assert_eq!(
+                    fixture.finish(&successor, &granted, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&granted["run_id"]).await;
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            use shellboy_protocol::notification::NotificationDescriptor;
-            let history_window = async |thread: &str| {
-                let (history, _) = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
-                    thread_id: thread.into(), ordinal: Some(0), before: 0, after: 50,
-                    node_id: None, expect_node_id: None, excerpt_chars: 32, items: false,
-                    include_placement: false, include_observation: false, observe_node_ids: vec![],
-                    outstanding_operation_ids: vec![], terminal_reply_id: None,
-                }), None).await;
-                history
-            };
-            let notice_count = async |thread: &str| {
-                let history = history_window(thread).await;
-                history["items"].as_array().unwrap().iter().filter_map(|node| {
-                    let fact = node.pointer("/provenance/notification")?;
-                    Some(serde_json::from_value::<NotificationDescriptor>(fact.clone()).unwrap())
-                }).filter(|fact| matches!(fact, NotificationDescriptor::ThreadSettingsChanged {
-                    agent_background_ended: Some(true), ..
-                })).count()
-            };
-            let grant_notice_count = |grant: &Value| {
-                grant["input"].as_array().unwrap().iter().filter_map(|item| {
-                    let text = item.pointer("/content/0/text")?.as_str()?;
-                    let event = text.strip_prefix("Shellboy event v1: ")?;
-                    serde_json::from_str::<Value>(event).ok()
-                }).filter(|event| event["payload"]["kind"] == "thread_settings"
-                    && event["payload"]["change"]["agent_background_ended"] == true).count()
-            };
-            let new_cwd = root.path().join("new-cwd");
-            std::fs::create_dir(&new_cwd).unwrap();
-            let new_cwd = std::fs::canonicalize(new_cwd).unwrap().to_string_lossy().into_owned();
+    #[tokio::test]
+    async fn agent_started_turn_exit_after_instruction_capture() {
+        with_wake_fixture(
+            "agent-started Turn: exit_after_instruction_capture",
+            async |fixture| {
+                let thread = fixture.create().await;
+                let (key, original) = fixture
+                    .send(
+                        &thread,
+                        "open the session before a wake preparation failure",
+                    )
+                    .await;
+                assert_eq!(
+                    fixture.finish(&key, &original, true).await["kind"],
+                    "reported"
+                );
+                let stage = FinishCutAt::AfterInstructions;
+                let (reached, at_cut) = tokio::sync::oneshot::channel();
+                let (release, resume) = tokio::sync::oneshot::channel();
+                *fixture.control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                    thread: thread.clone(),
+                    at: stage,
+                    reached,
+                    resume,
+                });
+                let (started, _) = fixture.invoke(WakeFixture::start(&key), None).await;
+                assert_eq!(started["kind"], "started");
+                at_cut.await.unwrap();
+                let text = "held while wake preparation stops";
+                let (held, _) = fixture
+                    .invoke(
+                        Command::MessageSend(crate::protocol::MessageSendArgs {
+                            human: true,
+                            thread_id: Some(thread.clone()),
+                            text: text.into(),
+                            deliver: crate::protocol::Deliver::Next,
+                            sender_label: None,
+                            max_model_requests: None,
+                            resume_recovery: false,
+                        }),
+                        None,
+                    )
+                    .await;
+                assert_eq!(held["delivery_status"], "held");
+                let publication = fixture.subscribe(&thread);
+                let completion = {
+                    let entries = fixture.control.agent_handlers.entries.lock().await;
+                    let opener = &entries[&Slot::turn("fixture", &thread)];
+                    opener.handle.stop();
+                    opener.completion.clone()
+                };
+                assert!(confirm_cleanup(completion).await);
+                release.send(()).unwrap();
+                loop {
+                    publication.notify.notified().await;
+                    let entries = fixture.control.agent_handlers.entries.lock().await;
+                    if entries
+                        .get(&Slot::turn("fixture", &thread))
+                        .is_some_and(|handler| !handler.turns.is_empty())
+                    {
+                        break;
+                    }
+                }
+                let successor = fixture.key_of(&thread).await;
+                let granted = fixture.pull(&successor).await;
+                let (failed, _) = fixture
+                    .invoke(
+                        Command::TurnGet(crate::protocol::TurnTarget {
+                            turn_id: started["turn_id"].as_str().unwrap().into(),
+                        }),
+                        None,
+                    )
+                    .await;
+                assert_eq!(failed["state"], "failed");
+                assert_eq!(granted["trigger"], "input");
+                assert_eq!(granted["run_id"], original["run_id"]);
+                assert_ne!(granted["turn_id"], started["turn_id"]);
+                assert!(granted["input"].as_array().unwrap().iter().any(|item| {
+                    item["role"] == "user"
+                        && item
+                            .pointer("/content/0/text")
+                            .and_then(Value::as_str)
+                            .is_some_and(|input| input.contains(text))
+                }));
+                assert_eq!(
+                    fixture.finish(&successor, &granted, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&granted["run_id"]).await;
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            Box::pin(async {
+    #[tokio::test]
+    async fn agent_started_turn_first_pull_generation_revoked() {
+        with_wake_fixture("agent-started Turn: first_pull_generation_revoked", async |fixture| {
+            let thread = fixture.create().await;
+            let (key, original) = fixture.send(&thread, "background before first-pull refusal").await;
+            assert_eq!(fixture.finish(&key, &original, true).await["kind"], "reported");
+            let publication = fixture.subscribe(&thread);
+            assert_eq!(fixture.invoke(WakeFixture::start(&key), None).await.0["kind"], "started");
+            publication.notify.notified().await;
+            let text = "held before generation revocation";
+            let (held, _) = fixture.invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.clone()), text: text.into(),
+                deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
+                resume_recovery: false,
+            }), None).await;
+            assert_eq!(held["delivery_status"], "held");
+            let (reached, at_cut) = tokio::sync::oneshot::channel();
+            let (release, resume) = tokio::sync::oneshot::channel();
+            *fixture.control.agent_handlers.first_grant_cut.lock().await = Some(FinishCut {
+                thread: thread.clone(), at: FinishCutAt::Published, reached, resume,
+            });
+            let endpoint = crate::ipc::ReadEndpoint::select(fixture.data).await.unwrap();
+            let line = serde_json::to_vec(&crate::protocol::Request::new(
+                uuid::Uuid::new_v4().to_string(),
+                Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }),
+            )).unwrap();
+            let (refused, ()) = tokio::join!(crate::ipc::relay_line(Ok(&endpoint), &line), async {
+                // The pull has crossed the handler's generation check.
+                at_cut.await.unwrap();
+                let changed = [fixture.argv, &["--nocapture".into()]].concat();
+                std::fs::write(fixture.config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n[connections.alternate]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&changed).unwrap(), serde_json::to_string(fixture.argv).unwrap())).unwrap();
+                let (config, _) = fixture.invoke(Command::ConfigGet(crate::protocol::ConfigGetArgs {}), None).await;
+                assert_eq!(config["field_state"]["connections.fixture.handler.command"]["applies_at"], "next Turn");
+                let expected_hash = config["file"]["content_hash"].as_str().unwrap().to_owned();
+                fixture.invoke(Command::ConfigAdopt(crate::protocol::ConfigAdoptArgs { expected_hash }), None).await;
+                release.send(()).unwrap();
+            });
+            assert_eq!(refused.error.unwrap().code, ErrorCode::OperationConflict);
+            loop {
+                publication.notify.notified().await;
+                let entries = fixture.control.agent_handlers.entries.lock().await;
+                if entries.get(&Slot::turn("fixture", &thread)).is_some_and(|handler| handler.token != key.token && !handler.turns.is_empty()) { break; }
+            }
+            let replacement = fixture.key_of(&thread).await;
+            let grant = fixture.pull(&replacement).await;
+            assert_eq!(grant["trigger"], "input");
+            assert_eq!(grant["run_id"], original["run_id"]);
+            assert!(grant["input"].as_array().unwrap().iter().any(|item| item["role"] == "user"
+                && item.pointer("/content/0/text").and_then(Value::as_str).is_some_and(|input| input.contains(text))));
+            assert_eq!(fixture.finish(&replacement, &grant, false).await["kind"], "reported");
+            fixture.run_ended(&grant["run_id"]).await;
+            WakeShutdown::Clean
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn agent_started_turn_cwd_replacement_notice_retry() {
+        with_wake_fixture(
+            "agent-started Turn: cwd_replacement_notice_retry",
+            async |fixture| {
+                let new_cwd = fixture.new_cwd();
                 // The wake consumes the original cwd notice in the old session. The
                 // replacement Turn gets one settings notice for the work it ended.
-                let moved = create().await;
-                let (key, original) = send(&moved, "background work before cwd change").await;
-                let generation = control.store.clients.snapshot().agent("fixture").unwrap().clone();
+                let moved = fixture.create().await;
+                let (key, original) = fixture
+                    .send(&moved, "background work before cwd change")
+                    .await;
+                let generation = fixture
+                    .control
+                    .store
+                    .clients
+                    .snapshot()
+                    .agent("fixture")
+                    .unwrap()
+                    .clone();
                 generation.set_capabilities(Some(shellboy_protocol::agent::Capabilities {
-                    cwd_change: true, ..Default::default()
+                    cwd_change: true,
+                    ..Default::default()
                 }));
-                assert_eq!(finish(&key, &original, true).await["kind"], "reported");
-                invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
-                    thread_id: Some(moved.clone()), cwd: Some(new_cwd.clone()), ..Default::default()
-                })), None).await;
-                let publication = subscribe(&moved);
-                assert_eq!(invoke(start(&key), None).await.0["kind"], "started");
+                assert_eq!(
+                    fixture.finish(&key, &original, true).await["kind"],
+                    "reported"
+                );
+                fixture
+                    .invoke(
+                        Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                            thread_id: Some(moved.clone()),
+                            cwd: Some(new_cwd.clone()),
+                            ..Default::default()
+                        })),
+                        None,
+                    )
+                    .await;
+                let publication = fixture.subscribe(&moved);
+                assert_eq!(
+                    fixture.invoke(WakeFixture::start(&key), None).await.0["kind"],
+                    "started"
+                );
                 publication.notify.notified().await;
-                let follow_up = pull(&key).await;
+                let follow_up = fixture.pull(&key).await;
                 assert_eq!(follow_up["trigger"], "agent");
                 assert_eq!(follow_up["cwd"], original["cwd"]);
-                assert_eq!(finish(&key, &follow_up, true).await["kind"], "reported");
-                *control.agent_handlers.replacement_input_fault.lock().await = Some(moved.clone());
-                let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                    human: true, thread_id: Some(moved.clone()), text: "prompt in the new cwd".into(),
-                    deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
-                    resume_recovery: false,
-                }), None).await;
+                assert_eq!(
+                    fixture.finish(&key, &follow_up, true).await["kind"],
+                    "reported"
+                );
+                *fixture
+                    .control
+                    .agent_handlers
+                    .replacement_input_fault
+                    .lock()
+                    .await = Some(moved.clone());
+                let (sent, _) = fixture
+                    .invoke(
+                        Command::MessageSend(crate::protocol::MessageSendArgs {
+                            human: true,
+                            thread_id: Some(moved.clone()),
+                            text: "prompt in the new cwd".into(),
+                            deliver: crate::protocol::Deliver::Next,
+                            sender_label: None,
+                            max_model_requests: None,
+                            resume_recovery: false,
+                        }),
+                        None,
+                    )
+                    .await;
                 let run = sent["run_id"].as_str().unwrap();
-                assert_eq!(grant_settle_run_end(&data, run).await["status"], "recovery_wait");
-                assert_eq!(notice_count(&moved).await, 0);
-                let publication = subscribe(&moved);
-                invoke(Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.to_owned())), None).await;
+                assert_eq!(
+                    grant_settle_run_end(fixture.data, run).await["status"],
+                    "recovery_wait"
+                );
+                assert_eq!(fixture.notice_count(&moved).await, 0);
+                let publication = fixture.subscribe(&moved);
+                fixture
+                    .invoke(
+                        Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.to_owned())),
+                        None,
+                    )
+                    .await;
                 publication.notify.notified().await;
-                let replacement = key_of(&moved).await;
-                let prompted = pull(&replacement).await;
+                let replacement = fixture.key_of(&moved).await;
+                let prompted = fixture.pull(&replacement).await;
                 assert_ne!(replacement.token, key.token);
                 assert_eq!(prompted["trigger"], "input");
                 assert_eq!(prompted["cwd"], new_cwd);
-                assert_eq!(grant_notice_count(&prompted), 1);
-                assert_eq!(notice_count(&moved).await, 1, "Retry admits the untold fact once");
-                assert_eq!(finish(&replacement, &prompted, false).await["kind"], "reported");
-                run_ended(&prompted["run_id"]).await;
-                let (key, later) = send(&moved, "one more Turn after retry").await;
-                assert_eq!(grant_notice_count(&later), 0);
-                assert_eq!(notice_count(&moved).await, 1);
-                assert_eq!(finish(&key, &later, false).await["kind"], "reported");
-                run_ended(&later["run_id"]).await;
-            }).await;
+                assert_eq!(WakeFixture::grant_notice_count(&prompted), 1);
+                assert_eq!(
+                    fixture.notice_count(&moved).await,
+                    1,
+                    "Retry admits the untold fact once"
+                );
+                assert_eq!(
+                    fixture.finish(&replacement, &prompted, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&prompted["run_id"]).await;
+                let (key, later) = fixture.send(&moved, "one more Turn after retry").await;
+                assert_eq!(WakeFixture::grant_notice_count(&later), 0);
+                assert_eq!(fixture.notice_count(&moved).await, 1);
+                assert_eq!(
+                    fixture.finish(&key, &later, false).await["kind"],
+                    "reported"
+                );
+                fixture.run_ended(&later["run_id"]).await;
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            Box::pin(async {
+    #[tokio::test]
+    async fn agent_started_turn_retirement_cleanup_unconfirmed() {
+        with_wake_fixture(
+            "agent-started Turn: retirement_cleanup_unconfirmed",
+            async |fixture| {
+                let new_cwd = fixture.new_cwd();
                 // Loss of the completion report cannot establish that cleanup happened.
-                let fenced = create().await;
-                let (_, original) = send(&fenced, "background work before unconfirmed cleanup").await;
-                assert_eq!(finish(&key_of(&fenced).await, &original, true).await["kind"], "reported");
-                invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
-                    thread_id: Some(fenced.clone()), cwd: Some(new_cwd.clone()), ..Default::default()
-                })), None).await;
+                let fenced = fixture.create().await;
+                let (_, original) = fixture
+                    .send(&fenced, "background work before unconfirmed cleanup")
+                    .await;
+                assert_eq!(
+                    fixture
+                        .finish(&fixture.key_of(&fenced).await, &original, true)
+                        .await["kind"],
+                    "reported"
+                );
+                fixture
+                    .invoke(
+                        Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                            thread_id: Some(fenced.clone()),
+                            cwd: Some(new_cwd.clone()),
+                            ..Default::default()
+                        })),
+                        None,
+                    )
+                    .await;
                 let slot = Slot::turn("fixture", &fenced);
-                let view = control.prepare_agent_input(&fenced, original["run_id"].as_str().unwrap(), Some(&control.store.clients.snapshot())).await.unwrap().view.unwrap();
+                let view = fixture
+                    .control
+                    .prepare_agent_input(
+                        &fenced,
+                        original["run_id"].as_str().unwrap(),
+                        Some(&fixture.control.store.clients.snapshot()),
+                    )
+                    .await
+                    .unwrap()
+                    .view
+                    .unwrap();
                 let (lost, missing) = watch::channel(None);
                 let actual_completion = {
-                    let mut entries = control.agent_handlers.entries.lock().await;
+                    let mut entries = fixture.control.agent_handlers.entries.lock().await;
                     std::mem::replace(&mut entries.get_mut(&slot).unwrap().completion, missing)
                 };
                 // Create the retirement before closing its report channel; the
                 // separate idle-exit witness covers the still-in-entries case.
-                control.replace_agent_session(view, Some(Setting::Cwd)).await.unwrap();
+                fixture
+                    .control
+                    .replace_agent_session(view, Some(Setting::Cwd))
+                    .await
+                    .unwrap();
                 drop(lost);
-                let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                    human: true, thread_id: Some(fenced.clone()), text: "refused by retirement cleanup".into(),
-                    deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
-                    resume_recovery: false,
-                }), None).await;
+                let (sent, _) = fixture
+                    .invoke(
+                        Command::MessageSend(crate::protocol::MessageSendArgs {
+                            human: true,
+                            thread_id: Some(fenced.clone()),
+                            text: "refused by retirement cleanup".into(),
+                            deliver: crate::protocol::Deliver::Next,
+                            sender_label: None,
+                            max_model_requests: None,
+                            resume_recovery: false,
+                        }),
+                        None,
+                    )
+                    .await;
                 let run = sent["run_id"].as_str().unwrap();
                 for retry in [false, true] {
                     if retry {
-                        invoke(Command::RunRetry(crate::protocol::RunRetryArgs::exact(run.to_owned())), None).await;
+                        fixture
+                            .invoke(
+                                Command::RunRetry(crate::protocol::RunRetryArgs::exact(
+                                    run.to_owned(),
+                                )),
+                                None,
+                            )
+                            .await;
                     }
-                    let waited = grant_settle_run_end(&data, run).await;
+                    let waited = grant_settle_run_end(fixture.data, run).await;
                     assert_eq!(waited["status"], "recovery_wait");
-                    assert_eq!(notice_count(&fenced).await, 0);
-                    let history = history_window(&fenced).await;
-                    assert!(!history["items"].as_array().unwrap().iter().any(|node| node["kind"] == "user" && node["excerpt"] == "refused by retirement cleanup"));
+                    assert_eq!(fixture.notice_count(&fenced).await, 0);
+                    let history = fixture.history_window(&fenced).await;
+                    assert!(
+                        !history["items"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|node| node["kind"] == "user"
+                                && node["excerpt"] == "refused by retirement cleanup")
+                    );
                 }
                 assert!(confirm_cleanup(actual_completion).await);
                 // Only tear down the injected marker after proving it never cleared on Retry.
-                control.agent_handlers.retiring.lock().await.remove(&slot);
-            }).await;
+                fixture
+                    .control
+                    .agent_handlers
+                    .retiring
+                    .lock()
+                    .await
+                    .remove(&slot);
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            Box::pin(async {
-                // An exited idle handler remains in entries. A terminal report that
-                // cannot prove cleanup must fence input, not only the next spawn.
-                let thread = create().await;
-                let (_, original) = send(&thread, "first input before idle exit").await;
-                assert_eq!(finish(&key_of(&thread).await, &original, false).await["kind"], "reported");
-                run_ended(&original["run_id"]).await;
-                let slot = Slot::turn("fixture", &thread);
-                let mut completion = {
-                    let entries = control.agent_handlers.entries.lock().await;
-                    let handler = &entries[&slot];
-                    handler.handle.stop();
-                    handler.completion.clone()
-                };
-                let mut terminal = completion.wait_for(Option::is_some).await.unwrap().clone().unwrap();
-                terminal.group_cleanup_confirmed = false;
-                let (_report, unconfirmed) = watch::channel(Some(terminal));
-                control.agent_handlers.entries.lock().await.get_mut(&slot).unwrap().completion = unconfirmed;
-                let (sent, _) = invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                    human: true, thread_id: Some(thread.clone()), text: "refused by idle exit cleanup".into(),
-                    deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
-                    resume_recovery: false,
-                }), None).await;
-                assert_eq!(grant_settle_run_end(&data, sent["run_id"].as_str().unwrap()).await["status"], "recovery_wait");
-                let history = history_window(&thread).await;
-                assert!(!history["items"].as_array().unwrap().iter().any(|node| node["kind"] == "user" && node["excerpt"] == "refused by idle exit cleanup"));
-                // Restore the fixture's actual completion for normal teardown.
-                control.agent_handlers.entries.lock().await.get_mut(&slot).unwrap().completion = completion;
-            }).await;
+    #[tokio::test]
+    async fn agent_started_turn_idle_exit_cleanup_unconfirmed() {
+        with_wake_fixture("agent-started Turn: idle_exit_cleanup_unconfirmed", async |fixture| {
+            // An exited idle handler remains in entries. A terminal report that
+            // cannot prove cleanup must fence input, not only the next spawn.
+            let thread = fixture.create().await;
+            let (_, original) = fixture.send(&thread, "first input before idle exit").await;
+            assert_eq!(fixture.finish(&fixture.key_of(&thread).await, &original, false).await["kind"], "reported");
+            fixture.run_ended(&original["run_id"]).await;
+            let slot = Slot::turn("fixture", &thread);
+            let mut completion = {
+                let entries = fixture.control.agent_handlers.entries.lock().await;
+                let handler = &entries[&slot];
+                handler.handle.stop();
+                handler.completion.clone()
+            };
+            let mut terminal = completion.wait_for(Option::is_some).await.unwrap().clone().unwrap();
+            terminal.group_cleanup_confirmed = false;
+            let (_report, unconfirmed) = watch::channel(Some(terminal));
+            fixture.control.agent_handlers.entries.lock().await.get_mut(&slot).unwrap().completion = unconfirmed;
+            let (sent, _) = fixture.invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
+                human: true, thread_id: Some(thread.clone()), text: "refused by idle exit cleanup".into(),
+                deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
+                resume_recovery: false,
+            }), None).await;
+            assert_eq!(grant_settle_run_end(fixture.data, sent["run_id"].as_str().unwrap()).await["status"], "recovery_wait");
+            let history = fixture.history_window(&thread).await;
+            assert!(!history["items"].as_array().unwrap().iter().any(|node| node["kind"] == "user" && node["excerpt"] == "refused by idle exit cleanup"));
+            // Restore the fixture's actual completion for normal teardown.
+            fixture.control.agent_handlers.entries.lock().await.get_mut(&slot).unwrap().completion = completion;
+            WakeShutdown::Clean
+        }).await;
+    }
 
-            Box::pin(async {
-                // On active departure, an old positive report is not enough:
-                // only the finishing Turn can say work was still pending.
-                for pending_at_finish in [false, true] {
-                    let departing = create().await;
-                    let (key, active) = send(&departing, "switch while a Turn is active").await;
-                    assert_eq!(invoke(report(&key, true), None).await.0["pending"], true);
-                    let (arrived, at_cut) = tokio::sync::oneshot::channel();
-                    let (release, go) = tokio::sync::oneshot::channel();
-                    let (applied, settled) = tokio::sync::oneshot::channel();
-                    *control.agent_handlers.departure_cut.lock().await = Some(DepartureCut { arrived, release: go, applied });
-                    invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
-                        thread_id: Some(departing.clone()), connection: Some("alternate".into()), ..Default::default()
-                    })), None).await;
-                    at_cut.await.unwrap();
-                    release.send(()).unwrap();
-                    settled.await.unwrap();
-                    assert_eq!(finish(&key, &active, pending_at_finish).await["kind"], "reported");
-                    run_ended(&active["run_id"]).await;
-                    let slot = Slot::turn("alternate", &departing);
-                    let publication = control.waits.keyed.subscribe([wake(&slot)]);
-                    invoke(Command::MessageSend(crate::protocol::MessageSendArgs {
-                        human: true, thread_id: Some(departing.clone()), text: "prompt on the new connection".into(),
-                        deliver: crate::protocol::Deliver::Next, sender_label: None, max_model_requests: None,
+    async fn agent_started_turn_departure(name: &'static str, pending_at_finish: bool) {
+        with_wake_fixture(name, async move |fixture| {
+            let departing = fixture.create().await;
+            let (key, active) = fixture
+                .send(&departing, "switch while a Turn is active")
+                .await;
+            assert_eq!(
+                fixture
+                    .invoke(WakeFixture::report(&key, true), None)
+                    .await
+                    .0["pending"],
+                true
+            );
+            let (arrived, at_cut) = tokio::sync::oneshot::channel();
+            let (release, go) = tokio::sync::oneshot::channel();
+            let (applied, settled) = tokio::sync::oneshot::channel();
+            *fixture.control.agent_handlers.departure_cut.lock().await = Some(DepartureCut {
+                arrived,
+                release: go,
+                applied,
+            });
+            fixture
+                .invoke(
+                    Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
+                        thread_id: Some(departing.clone()),
+                        connection: Some("alternate".into()),
+                        ..Default::default()
+                    })),
+                    None,
+                )
+                .await;
+            at_cut.await.unwrap();
+            release.send(()).unwrap();
+            settled.await.unwrap();
+            assert_eq!(
+                fixture.finish(&key, &active, pending_at_finish).await["kind"],
+                "reported"
+            );
+            fixture.run_ended(&active["run_id"]).await;
+            let slot = Slot::turn("alternate", &departing);
+            let publication = fixture.control.waits.keyed.subscribe([wake(&slot)]);
+            fixture
+                .invoke(
+                    Command::MessageSend(crate::protocol::MessageSendArgs {
+                        human: true,
+                        thread_id: Some(departing.clone()),
+                        text: "prompt on the new connection".into(),
+                        deliver: crate::protocol::Deliver::Next,
+                        sender_label: None,
+                        max_model_requests: None,
                         resume_recovery: false,
-                    }), None).await;
-                    publication.notify.notified().await;
-                    let replacement = HandlerKey { connection: "alternate".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
-                    let prompted = pull(&replacement).await;
-                    assert_eq!(grant_notice_count(&prompted), usize::from(pending_at_finish));
-                    assert_eq!(notice_count(&departing).await, usize::from(pending_at_finish));
-                    assert_eq!(finish(&replacement, &prompted, false).await["kind"], "reported");
-                    run_ended(&prompted["run_id"]).await;
-                }
-            }).await;
+                    }),
+                    None,
+                )
+                .await;
+            publication.notify.notified().await;
+            let replacement = HandlerKey {
+                connection: "alternate".into(),
+                token: fixture.control.agent_handlers.entries.lock().await[&slot]
+                    .token
+                    .clone(),
+            };
+            let prompted = fixture.pull(&replacement).await;
+            assert_eq!(
+                WakeFixture::grant_notice_count(&prompted),
+                usize::from(pending_at_finish)
+            );
+            assert_eq!(
+                fixture.notice_count(&departing).await,
+                usize::from(pending_at_finish)
+            );
+            assert_eq!(
+                fixture.finish(&replacement, &prompted, false).await["kind"],
+                "reported"
+            );
+            fixture.run_ended(&prompted["run_id"]).await;
+            WakeShutdown::Clean
+        })
+        .await;
+    }
 
+    #[tokio::test]
+    async fn agent_started_turn_departure_with_no_pending_at_finish() {
+        agent_started_turn_departure(
+            "agent-started Turn: departure_with_no_pending_at_finish",
+            false,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn agent_started_turn_departure_with_pending_at_finish() {
+        agent_started_turn_departure("agent-started Turn: departure_with_pending_at_finish", true)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn agent_started_turn_stop_while_pending() {
+        with_wake_fixture("agent-started Turn: stop_while_pending", async |fixture| {
             // Stop while pending ends the Run and retires the slot with its work.
-            let stopped = create().await;
-            let (key, grant) = send(&stopped, "start a job, then stop").await;
-            let (origin, _) = issue(&key, &grant).await;
-            assert_eq!(finish(&key, &grant, true).await["kind"], "reported");
-            assert_eq!(run_state(&grant["run_id"]).await, "live");
-            invoke(Command::RunStop(crate::protocol::RunStopTarget::exact(grant["run_id"].as_str().unwrap().to_owned())), None).await;
-            run_ended(&grant["run_id"]).await;
-            assert_eq!(run_state(&grant["run_id"]).await, "stopped");
-            assert!(!control.agent_handlers.entries.lock().await.contains_key(&Slot::turn("fixture", &stopped)));
-            let refused = crate::ipc::call(&data, start(&key), None, None).await.unwrap();
+            let stopped = fixture.create().await;
+            let (key, grant) = fixture.send(&stopped, "start a job, then stop").await;
+            let (origin, _) = fixture.issue(&key, &grant).await;
+            assert_eq!(fixture.finish(&key, &grant, true).await["kind"], "reported");
+            assert_eq!(fixture.run_state(&grant["run_id"]).await, "live");
+            fixture
+                .invoke(
+                    Command::RunStop(crate::protocol::RunStopTarget::exact(
+                        grant["run_id"].as_str().unwrap().to_owned(),
+                    )),
+                    None,
+                )
+                .await;
+            fixture.run_ended(&grant["run_id"]).await;
+            assert_eq!(fixture.run_state(&grant["run_id"]).await, "stopped");
+            assert!(
+                !fixture
+                    .control
+                    .agent_handlers
+                    .entries
+                    .lock()
+                    .await
+                    .contains_key(&Slot::turn("fixture", &stopped))
+            );
+            let refused = crate::ipc::call(fixture.data, WakeFixture::start(&key), None, None)
+                .await
+                .unwrap();
             assert!(refused.error.is_some());
-            let refused = crate::ipc::call(&data, Command::ThreadGet(crate::protocol::ThreadGetArgs { include_execution: false, thread_id: Some(stopped.clone()), display: false }), None, Some(origin)).await.unwrap();
+            let refused = crate::ipc::call(
+                fixture.data,
+                Command::ThreadGet(crate::protocol::ThreadGetArgs {
+                    include_execution: false,
+                    thread_id: Some(stopped.clone()),
+                    display: false,
+                }),
+                None,
+                Some(origin),
+            )
+            .await
+            .unwrap();
             assert_eq!(refused.error.unwrap().code, ErrorCode::InvalidArgument);
+            WakeShutdown::Clean
+        })
+        .await;
+    }
 
-            // The native process exits while its work is pending: the Run completes.
-            let exited = create().await;
-            let (key, grant) = send(&exited, "start a job, then exit").await;
-            let (_, launch) = issue(&key, &grant).await;
-            assert_eq!(finish(&key, &grant, true).await["kind"], "reported");
-            assert_eq!(run_state(&grant["run_id"]).await, "live");
-            let (retired, _) = invoke(Command::AgentProcessRetire(ProcessRetireArgs { handler: key.clone(), launch_id: launch }), None).await;
-            assert_eq!(retired["kind"], "retired");
-            run_ended(&grant["run_id"]).await;
-            assert_eq!(run_state(&grant["run_id"]).await, "completed");
+    #[tokio::test]
+    async fn agent_started_turn_process_retirement_while_pending() {
+        with_wake_fixture(
+            "agent-started Turn: process_retirement_while_pending",
+            async |fixture| {
+                // The native process exits while its work is pending: the Run completes.
+                let exited = fixture.create().await;
+                let (key, grant) = fixture.send(&exited, "start a job, then exit").await;
+                let (_, launch) = fixture.issue(&key, &grant).await;
+                assert_eq!(fixture.finish(&key, &grant, true).await["kind"], "reported");
+                assert_eq!(fixture.run_state(&grant["run_id"]).await, "live");
+                let (retired, _) = fixture
+                    .invoke(
+                        Command::AgentProcessRetire(ProcessRetireArgs {
+                            handler: key.clone(),
+                            launch_id: launch,
+                        }),
+                        None,
+                    )
+                    .await;
+                assert_eq!(retired["kind"], "retired");
+                fixture.run_ended(&grant["run_id"]).await;
+                assert_eq!(fixture.run_state(&grant["run_id"]).await, "completed");
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            // The pending set empties with no Turn open and no cycle follows.
-            let reported = create().await;
-            let (key, grant) = send(&reported, "start a job that ends quietly").await;
-            assert_eq!(finish(&key, &grant, true).await["kind"], "reported");
-            assert_eq!(run_state(&grant["run_id"]).await, "live");
-            assert_eq!(invoke(report(&key, false), None).await.0, json!({"kind":"recorded","pending":false}));
-            run_ended(&grant["run_id"]).await;
-            assert_eq!(run_state(&grant["run_id"]).await, "completed");
+    #[tokio::test]
+    async fn agent_started_turn_pending_set_becomes_empty() {
+        with_wake_fixture(
+            "agent-started Turn: pending_set_becomes_empty",
+            async |fixture| {
+                // The pending set empties with no Turn open and no cycle follows.
+                let reported = fixture.create().await;
+                let (key, grant) = fixture
+                    .send(&reported, "start a job that ends quietly")
+                    .await;
+                assert_eq!(fixture.finish(&key, &grant, true).await["kind"], "reported");
+                assert_eq!(fixture.run_state(&grant["run_id"]).await, "live");
+                assert_eq!(
+                    fixture
+                        .invoke(WakeFixture::report(&key, false), None)
+                        .await
+                        .0,
+                    json!({"kind":"recorded","pending":false})
+                );
+                fixture.run_ended(&grant["run_id"]).await;
+                assert_eq!(fixture.run_state(&grant["run_id"]).await, "completed");
+                WakeShutdown::Clean
+            },
+        )
+        .await;
+    }
 
-            Box::pin(async {
-                let thread = create().await;
-                let (key, original) = send(&thread, "background before a storage failure").await;
-                assert_eq!(finish(&key, &original, true).await["kind"], "reported");
+    #[tokio::test]
+    async fn agent_started_turn_wake_preparation_storage_failure() {
+        with_wake_fixture(
+            "agent-started Turn: wake_preparation_storage_failure",
+            async |fixture| {
+                let thread = fixture.create().await;
+                let (key, original) = fixture
+                    .send(&thread, "background before a storage failure")
+                    .await;
+                assert_eq!(
+                    fixture.finish(&key, &original, true).await["kind"],
+                    "reported"
+                );
                 let (reached, at_cut) = tokio::sync::oneshot::channel();
                 let (release, resume) = tokio::sync::oneshot::channel();
-                *control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
-                    thread: thread.clone(), at: FinishCutAt::HeldPreparationStorage, reached, resume,
+                *fixture.control.agent_handlers.publication_cut.lock().await = Some(FinishCut {
+                    thread: thread.clone(),
+                    at: FinishCutAt::HeldPreparationStorage,
+                    reached,
+                    resume,
                 });
-                let (started, _) = invoke(start(&key), None).await;
+                let (started, _) = fixture.invoke(WakeFixture::start(&key), None).await;
                 at_cut.await.unwrap();
-                let (interrupted, _) = invoke(Command::TurnInterrupt(crate::protocol::TurnTarget {
-                    turn_id: started["turn_id"].as_str().unwrap().into(),
-                }), None).await;
+                let (interrupted, _) = fixture
+                    .invoke(
+                        Command::TurnInterrupt(crate::protocol::TurnTarget {
+                            turn_id: started["turn_id"].as_str().unwrap().into(),
+                        }),
+                        None,
+                    )
+                    .await;
                 assert_eq!(interrupted["requested"], true);
                 release.send(()).unwrap();
-                control.stop.cancelled().await;
-            }).await;
-
-            server.shutdown().await.unwrap();
-            dispatch.await.unwrap();
-            let error = control.shutdown().await.unwrap_err();
-            assert_eq!(error.code, ErrorCode::SaveFailed);
-            assert_eq!(error.details.unwrap()["sqlite_primary_code"], rusqlite::ffi::SQLITE_FULL);
-            owner.shutdown().await.unwrap();
-        }).await.unwrap();
+                fixture.control.stop.cancelled().await;
+                WakeShutdown::StorageFailure
+            },
+        )
+        .await;
     }
 
     // #713 review rows: Stop during a prompted or wake Turn, a person's send

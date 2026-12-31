@@ -645,93 +645,102 @@ async fn usage_limit_retry_does_not_resume_a_stopping_run() {
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #[tokio::test]
-async fn human_message_consumes_the_saved_usage_limit_reset() {
+async fn human_message_consumes_the_saved_usage_limit_reset_without_held_input() {
+    human_message_consumes_saved_usage_limit_reset(0).await;
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+#[tokio::test]
+async fn human_message_consumes_the_saved_usage_limit_reset_at_the_held_batch_boundary() {
+    human_message_consumes_saved_usage_limit_reset(129).await;
+}
+
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+async fn human_message_consumes_saved_usage_limit_reset(held: usize) {
     use crate::control::usage_limit_retry::drive;
     use crate::protocol::{Deliver, MessageTarget};
-    for held in [0, 129] {
-        let (_root, owner, control, accepted) =
-            preparation_tests::fixture("http://127.0.0.1:9/v1").await;
-        let snapshot = preparation_tests::ready(&control, &accepted).await;
-        let at = reset_time();
-        recover(&control, &snapshot, limit(at), None).await.unwrap();
-        let send = |human, text| {
-            control.store.execute(
-                Request::new(
-                    format!("{}:{}", owner.operation_epoch.current(), id()),
-                    Command::MessageSend(MessageSendArgs {
-                        max_model_requests: None,
-                        resume_recovery: false,
-                        human,
-                        sender_label: None,
-                        deliver: Deliver::Next,
-                        thread_id: Some(accepted.thread_id.clone()),
-                        text,
-                    }),
-                ),
-                None,
-            )
-        };
-        let mut ids = Vec::new();
-        for index in 0..held {
-            let reply = send(false, format!("Held input {index}")).await.unwrap();
-            assert_eq!(reply.result["delivery_status"], "held");
-            ids.push(reply.result["message_id"].as_str().unwrap().to_owned());
-        }
-        let promised = saved_run(&control, &snapshot.run).await;
-        assert!(
-            !manual_hint(&timed_recovery(&promised)),
-            "the first limit is promised"
-        );
-        send(true, "Resume before reset".into()).await.unwrap();
+    let (_root, owner, control, accepted) =
+        preparation_tests::fixture("http://127.0.0.1:9/v1").await;
+    let snapshot = preparation_tests::ready(&control, &accepted).await;
+    let at = reset_time();
+    recover(&control, &snapshot, limit(at), None).await.unwrap();
+    let send = |human, text| {
+        control.store.execute(
+            Request::new(
+                format!("{}:{}", owner.operation_epoch.current(), id()),
+                Command::MessageSend(MessageSendArgs {
+                    max_model_requests: None,
+                    resume_recovery: false,
+                    human,
+                    sender_label: None,
+                    deliver: Deliver::Next,
+                    thread_id: Some(accepted.thread_id.clone()),
+                    text,
+                }),
+            ),
+            None,
+        )
+    };
+    let mut ids = Vec::new();
+    for index in 0..held {
+        let reply = send(false, format!("Held input {index}")).await.unwrap();
+        assert_eq!(reply.result["delivery_status"], "held");
+        ids.push(reply.result["message_id"].as_str().unwrap().to_owned());
+    }
+    let promised = saved_run(&control, &snapshot.run).await;
+    assert!(
+        !manual_hint(&timed_recovery(&promised)),
+        "the first limit is promised"
+    );
+    send(true, "Resume before reset".into()).await.unwrap();
 
-        if held == 0 {
-            let resumed = preparation_tests::ready(&control, &accepted).await;
-            assert_eq!(resumed.turn, snapshot.turn);
-            recover(&control, &resumed, limit(at), None).await.unwrap();
-        }
-        let held_ids = || async {
-            let mut held = Vec::new();
-            for message_id in &ids {
-                let details = read_command(
-                    &control,
-                    Command::MessageGet(MessageTarget {
-                        source_thread_id: None,
-                        message_id: message_id.clone(),
-                    }),
-                )
-                .await;
-                if details["delivery_status"] == "held" {
-                    held.push(message_id.clone());
-                }
-            }
-            held
-        };
-        let remaining = held_ids().await;
-        assert_eq!(remaining.len(), usize::from(held > 0));
-        let turn_state = || async {
-            read_command(
+    if held == 0 {
+        let resumed = preparation_tests::ready(&control, &accepted).await;
+        assert_eq!(resumed.turn, snapshot.turn);
+        recover(&control, &resumed, limit(at), None).await.unwrap();
+    }
+    let held_ids = || async {
+        let mut held = Vec::new();
+        for message_id in &ids {
+            let details = read_command(
                 &control,
-                Command::TurnGet(crate::protocol::TurnTarget {
-                    turn_id: snapshot.turn.clone(),
+                Command::MessageGet(MessageTarget {
+                    source_thread_id: None,
+                    message_id: message_id.clone(),
                 }),
             )
-            .await["state"]
-                .clone()
-        };
-        let parked = saved_run(&control, &snapshot.run).await;
-        assert_eq!(parked["turn_id"], snapshot.turn);
-        assert!(
-            manual_hint(&recovery(&parked).unwrap()),
-            "the consumed reset is not promised again, held {held}"
-        );
-        assert_eq!(turn_state().await, "recovery_wait");
-        // No maintenance worker is running; crossing the reset is explicit.
-        drive(&control, move || at).await.unwrap();
-        assert_eq!(held_ids().await, remaining);
-        assert_eq!(saved_run(&control, &snapshot.run).await, parked);
-        assert_eq!(turn_state().await, "recovery_wait");
-        preparation_tests::close(control, owner).await;
-    }
+            .await;
+            if details["delivery_status"] == "held" {
+                held.push(message_id.clone());
+            }
+        }
+        held
+    };
+    let remaining = held_ids().await;
+    assert_eq!(remaining.len(), usize::from(held > 0));
+    let turn_state = || async {
+        read_command(
+            &control,
+            Command::TurnGet(crate::protocol::TurnTarget {
+                turn_id: snapshot.turn.clone(),
+            }),
+        )
+        .await["state"]
+            .clone()
+    };
+    let parked = saved_run(&control, &snapshot.run).await;
+    assert_eq!(parked["turn_id"], snapshot.turn);
+    assert!(
+        manual_hint(&recovery(&parked).unwrap()),
+        "the consumed reset is not promised again, held {held}"
+    );
+    assert_eq!(turn_state().await, "recovery_wait");
+    // No maintenance worker is running; crossing the reset is explicit.
+    drive(&control, move || at).await.unwrap();
+    assert_eq!(held_ids().await, remaining);
+    assert_eq!(saved_run(&control, &snapshot.run).await, parked);
+    assert_eq!(turn_state().await, "recovery_wait");
+    preparation_tests::close(control, owner).await;
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
