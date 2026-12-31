@@ -639,14 +639,12 @@ async fn bundled_recovery_does_not_parse_broken_config() {
 struct DocsWalk {
     ids: Vec<String>,
     first_cursor: Option<String>,
-    empty_continuation: bool,
 }
 
 async fn walk_registered_pages(root: &Path, data: &Path, args: &[&str]) -> DocsWalk {
     let mut walk = DocsWalk {
         ids: Vec::new(),
         first_cursor: None,
-        empty_continuation: false,
     };
     let mut cursor = None;
     let mut seen = std::collections::HashSet::new();
@@ -669,7 +667,6 @@ async fn walk_registered_pages(root: &Path, data: &Path, args: &[&str]) -> DocsW
         let next = next.as_str().expect("continuation cursor must be a string");
         assert!(seen.insert(next.to_owned()), "Docs cursor repeated");
         walk.first_cursor.get_or_insert_with(|| next.to_owned());
-        walk.empty_continuation |= items.is_empty();
         cursor = Some(next.to_owned());
     }
     walk
