@@ -146,7 +146,7 @@ and the new candidate or published archive. The old release must support `serve`
 
 ```sh
 python3 scripts/check-release-upgrade.py --old OLD_PUBLISHED_BINARY \
-  --old-version 0.32.0 --new NEW_BINARY --expected-version 0.33.0 --root NEW_EMPTY_PATH
+  --old-version 0.33.0 --new NEW_BINARY --expected-version 0.34.0 --root NEW_EMPTY_PATH
 ```
 
 `--old-version` has no default and must be a key of `PUBLIC_SCHEMA`; add the

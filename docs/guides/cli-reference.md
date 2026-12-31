@@ -167,7 +167,7 @@ final submit ID, not another attachment send under either the same or a fresh ID
 
 For important changes, explicitly retain an ID in the already known same-instance form `INSTANCE:YOUR_UNIQUE_NONCE` so acceptance can be investigated after disconnection. The instance component matches an operation_id returned by that owner. Do not reuse Run/Turn/message/node IDs as operation IDs.
 
-For a received ask, History's `provenance.message.expect_reply: true` identifies the ask, and its `node_id` is the message ID even after a reply. Read current reply state with `shellboy message get --message MESSAGE_ID`; History does not report reply state or the reply node for the ask. A question to `human` also carries `expect_reply: true` and may carry `answer_schema`. Its answer carries `expect_reply: false`, `reply_to` (the question's `node_id`), and, when recorded for a typed question, `reply_action: accept` or `decline`. Optional metadata may be omitted.
+For a received ask, History's `provenance.message.expect_reply: true` identifies the ask, and its `node_id` is the message ID even after a reply. Read current reply state with `shellboy message get --message MESSAGE_ID`; History does not report reply state or the reply node for the ask. Since v0.34.0, a question to `human` also carries `expect_reply: true` and may carry `answer_schema`. Its answer carries `expect_reply: false`, `reply_to` (the question's `node_id`), and, when recorded for a typed question, `reply_action: accept` or `decline`. Optional metadata may be omitted.
 
 `message send` `delivery_status=accepted|held|applied|cancelled` describes acceptance/application. `assignment=new_run|new_turn|existing_turn` includes both run_id and turn_id; saved assignment never changes. `assignment=pending` has neither; query `message get` later for initial assignment. A successful send does not mean the recipient has replied. For reply-expected messages inspect `reply.state` and retrieve `reply.node_id` when replied; acceptance is not a reply. For non-reply completion observations, `end_message_node_id` remains available for source retrieval when present.
 
@@ -1873,7 +1873,7 @@ prints it as `body.input`. Messages that joined the Turn later are not included.
 When the Turn had attachments, their content and status were read at send time
 and are not saved: `items` shows the saved input, `unknown` names the missing
 parts, `form` is `canonical`, and `--body` prints no body.
-Attempts saved before this was recorded return `cannot_reconstruct_exactly`.
+Agent attempts saved before v0.34.0 return `cannot_reconstruct_exactly`.
 
 ### Inspect One Attempt's Usage And Cache Diagnostics
 
