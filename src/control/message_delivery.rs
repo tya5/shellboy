@@ -1287,13 +1287,18 @@ mod tests {
         }
     }
 
-    #[test]
-    fn bounded_recovery_and_partial_path_failure_roll_back_every_change() {
-        let mut db = fixture();
+    fn recovery_rollback_fixture(count: usize) -> Connection {
+        let db = fixture();
         db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('new','t','live','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','new','preparing','now');").unwrap();
-        for n in 0..129 {
+        for n in 0..count {
             input(&db, &format!("n{n:03}"), "unadmitted", "0");
         }
+        db
+    }
+
+    #[test]
+    fn bounded_recovery_rolls_back_path_and_events() {
+        let mut db = recovery_rollback_fixture(129);
         let tx = db.transaction().unwrap();
         assert_eq!(
             recover_on_resume_tx(&tx, "t", "new", "u", json!({"kind":"human"}), "now").unwrap(),
@@ -1317,8 +1322,11 @@ mod tests {
                 .unwrap(),
             0
         );
-        db.execute("DELETE FROM receipt WHERE id='n128'", [])
-            .unwrap();
+    }
+
+    #[test]
+    fn partial_path_failure_rolls_back_path_and_receipts() {
+        let mut db = recovery_rollback_fixture(128);
         db.execute_batch("CREATE TRIGGER fail_recovery BEFORE INSERT ON thread_path WHEN new.node_id='n001' BEGIN SELECT RAISE(ABORT,'synthetic path failure'); END;").unwrap();
         let tx = db.transaction().unwrap();
         assert!(
