@@ -4304,6 +4304,7 @@ mod tests {
             // The reverse evidence is still intact, but may not replace it.
             let other = invoke(wire("thread.create", json!({})), None).await["thread_id"].as_str().unwrap().to_owned();
             let answer = expected_rows[1].0.clone();
+            let question = expected_rows[0].0.clone();
             let saved = read(&answer).await;
             owner.db.call(move |db| {
                 let tx = db.transaction()?;
@@ -4313,10 +4314,77 @@ mod tests {
                 assert_eq!(body.node_id, answer);
                 assert_eq!(body.text, saved["text"].as_str().unwrap());
                 assert!(body.provenance.message.is_none());
+
+                // Reuse these bodies to exercise legacy evidence shapes. An
+                // exact reverse link can coexist with a receipt in another Thread.
+                tx.execute("UPDATE node SET turn_id=(SELECT turn_id FROM node WHERE id=?1) WHERE id=?2", [&answer, &question])?;
+                tx.execute("UPDATE receipt SET result_json=json_remove(result_json,'$.ask_name','$.to_human') WHERE message_node_id=?1", [&question])?;
+                let reverse = legacy_answer_surfaces(&tx, &thread, &answer);
+                tx.execute("UPDATE receipt SET target_thread_id=?1 WHERE message_node_id=?2", [&thread, &answer])?;
+                let in_thread = legacy_answer_surfaces(&tx, &thread, &answer);
+                tx.execute("INSERT INTO receipt(id,client_operation_id,sender_json,target_thread_id,message_node_id,state,created_at,result_json) SELECT 'fixture-duplicate','fixture-duplicate',sender_json,?1,message_node_id,state,created_at,result_json FROM receipt WHERE message_node_id=?2", [&other, &answer])?;
+                let extra = legacy_answer_surfaces(&tx, &thread, &answer);
+                let facts = |rows: Value| rows.as_array().unwrap().iter().map(|row| {
+                    row.pointer("/provenance/message").or_else(|| row.pointer("/node/provenance/message")).unwrap().clone()
+                }).collect::<Vec<_>>();
+                assert_eq!(facts(reverse), facts(in_thread.clone()));
+                assert_eq!(facts(extra), facts(in_thread.clone()));
+                assert!(facts(in_thread).iter().all(|relation| relation["reply_to"] == question));
                 Ok(())
             }).await.unwrap();
             close(owner, control, server, dispatch).await;
         }).await.unwrap();
+    }
+
+    fn legacy_answer_surfaces(db: &rusqlite::Connection, thread: &str, answer: &str) -> Value {
+        let args = |value| serde_json::from_value::<Command>(value).unwrap();
+        let Command::HistoryRead(read) =
+            args(json!({"command":"history.read","args":{"node_id":answer}}))
+        else {
+            unreachable!()
+        };
+        let Command::HistoryList(list) =
+            args(json!({"command":"history.list","args":{"thread_id":thread}}))
+        else {
+            unreachable!()
+        };
+        let Command::HistoryWindow(window) = args(
+            json!({"command":"history.window","args":{"thread_id":thread,"node_id":answer,"before":0,"after":0}}),
+        ) else {
+            unreachable!()
+        };
+        let Command::HistoryExport(export) =
+            args(json!({"command":"history.export","args":{"thread_id":thread}}))
+        else {
+            unreachable!()
+        };
+        let pick = |page: Value, path: &str| {
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row.pointer(path).and_then(Value::as_str) == Some(answer))
+                .unwrap()
+                .clone()
+        };
+        json!([
+            crate::history::rpc::read(db, &read, "fixture", || 0).unwrap(),
+            pick(
+                crate::history::rpc::list(db, &list, "fixture").unwrap(),
+                "/node_id"
+            ),
+            pick(
+                crate::history::rpc::selected_window(db, &window, "fixture").unwrap(),
+                "/node_id"
+            ),
+            pick(
+                serde_json::to_value(
+                    crate::history::export::read(db, &export, "fixture", "fixture").unwrap()
+                )
+                .unwrap(),
+                "/node/id"
+            ),
+        ])
     }
 
     #[tokio::test]
