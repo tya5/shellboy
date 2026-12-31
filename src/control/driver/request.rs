@@ -540,7 +540,7 @@ impl Snapshot {
             manifest["replay"] = json!(replay.witness());
         }
         if let Some(input) = &self.agent_input {
-            manifest["agent_input"] = json!(input.granted.witness());
+            manifest["agent_input"] = input.manifest(attempt_attachments);
         }
         // The Thread override in effect for this attempt, so inspection can
         // rebuild the same body after the Thread setting changes.

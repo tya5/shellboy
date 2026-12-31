@@ -5,7 +5,7 @@ use crate::protocol::{
 };
 use futures_util::FutureExt;
 
-pub(super) async fn command(
+async fn command(
     control: &Control,
     command: Command,
     origin: Option<Origin>,
@@ -23,7 +23,7 @@ pub(super) async fn command(
         .map(|r| r.result)
 }
 
-pub(super) async fn create(control: &Control) -> String {
+async fn create(control: &Control) -> String {
     command(
         control,
         Command::ThreadCreate(ThreadCreateArgs {
@@ -123,7 +123,7 @@ async fn answer(control: &Control, from: Origin, message: &str) -> Result<Value,
     .await
 }
 
-pub(super) async fn agent_fixture() -> (tempfile::TempDir, DataOwner, Arc<Control>) {
+async fn agent_fixture() -> (tempfile::TempDir, DataOwner, Arc<Control>) {
     let root = tempfile::tempdir().unwrap();
     let config = root.path().join("config.toml");
     // Drive the production handler-to-store boundaries directly, without a process.
@@ -139,7 +139,7 @@ pub(super) async fn agent_fixture() -> (tempfile::TempDir, DataOwner, Arc<Contro
     (root, owner, control)
 }
 
-pub(super) async fn start(control: &Arc<Control>, snapshot: &Snapshot) -> String {
+async fn start(control: &Arc<Control>, snapshot: &Snapshot) -> String {
     let mut prepared = control
         .attachments
         .prepare_at_revision(

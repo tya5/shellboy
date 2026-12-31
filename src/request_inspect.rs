@@ -193,7 +193,11 @@ enum History {
         characters: u64,
     },
     /// An agent attempt: the input it was granted, not the History (#810).
-    Granted(AgentInputWitness),
+    Granted {
+        nodes: AgentInputWitness,
+        /// The input ended with an attachment status, which is not saved.
+        attachment_status: bool,
+    },
 }
 
 /// run, instruction source, body, observed size, Thread AGENTS path.
@@ -270,10 +274,13 @@ fn attempt_plan(tx: &Connection, thread: &str, attempt: &str) -> Result<Plan> {
         .map_err(|_| fail("invalid_state", "Saved input manifest is not JSON"))?;
     let (run, agents, instructions) = turn_row(tx, thread, &turn)?;
     let history = match manifest.get("agent_input") {
-        Some(granted) => History::Granted(
-            serde_json::from_value(granted.clone())
+        Some(granted) => History::Granted {
+            nodes: serde_json::from_value(granted["nodes"].clone())
                 .map_err(|_| cannot_reconstruct("agent_input_unavailable"))?,
-        ),
+            attachment_status: granted["attachment_status"]
+                .as_bool()
+                .ok_or_else(|| cannot_reconstruct("agent_input_unavailable"))?,
+        },
         None => History::Prefix {
             path: serde_json::from_value(manifest["replay"].clone())
                 .map_err(|_| cannot_reconstruct("replay_path_unavailable"))?,
@@ -420,10 +427,14 @@ fn assemble_granted(
     tx: &Connection,
     plan: &Plan,
     saved: &AgentInputWitness,
+    attachment_status: bool,
 ) -> Result<(Vec<Part>, Option<Value>, Vec<String>)> {
     let input = AgentInput::load_saved(tx, &plan.thread, saved, plan.epoch)?
         .ok_or_else(|| cannot_reconstruct("agent_input_mismatch"))?;
     let mut unknown = Vec::new();
+    if attachment_status {
+        unknown.push("attachment status: the last input item, written at send time".to_owned());
+    }
     if !plan.attachments_known_empty {
         unknown.push("attachments: granted from their state at send time".to_owned());
     }
@@ -438,8 +449,12 @@ fn assemble_granted(
 }
 
 fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
-    if let History::Granted(saved) = &plan.history {
-        let (parts, wire, unknown) = assemble_granted(tx, &plan, saved)?;
+    if let History::Granted {
+        nodes,
+        attachment_status,
+    } = &plan.history
+    {
+        let (parts, wire, unknown) = assemble_granted(tx, &plan, nodes, *attachment_status)?;
         return Ok(Assembled {
             plan,
             parts,
@@ -486,7 +501,7 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             }
             Some(replay)
         }
-        History::Granted(_) => unreachable!("an agent attempt is assembled from its grant"),
+        History::Granted { .. } => unreachable!("an agent attempt is assembled from its grant"),
     };
     if let Some(replay) = replay {
         for item in replay.items() {
@@ -651,7 +666,7 @@ impl Assembled {
         let (form, items): (&str, Vec<Value>) = match &self.wire {
             Some(wire) => (
                 match plan.history {
-                    History::Granted(_) => "agent_input",
+                    History::Granted { .. } => "agent_input",
                     History::Current | History::Prefix { .. } => "wire",
                 },
                 wire_items(wire)
