@@ -339,7 +339,9 @@ When the answer is a choice, ask with `--schema` and `oneOf` ([structured answer
 
 Ask first, then end your Turn. Do not wait or poll: the question stays open, and the answer wakes the asking Thread.
 
-Run `shellboy message ask --to human --text 'Question and options'`, or use an
+For an open question, whose answers cannot be listed, run
+`shellboy message ask --to human --text 'What should the release note say about the slow start?'`;
+a choice uses the [structured example](#ask-for-structured-answers) instead. You can use an
 explicit name such as `shellboy message ask --to claude --text 'Review the change'`.
 For a named Ask, the result `thread_id` identifies the asking Thread.
 If both destination flags are omitted, the recipient still defaults to `human`; `--deliver` requires a Thread recipient. Use `--thread`
@@ -365,7 +367,7 @@ An accepted answer stays; send a correction instead.
 A choice to copy: the recommended answer first, "Decide later" last, one optional remark, and a question that carries what the person needs to decide (cost, effect, what happens next).
 
 ```sh
-cat > form.json <<'EOF'
+shellboy message ask --to human --schema - --text 'Release 1.4 today? Releasing today takes 10 minutes and ships a start that is 2 seconds slower. Fixing that first takes about a day. Nothing is released until you decide.' <<'EOF'
 {
   "type": "object",
   "properties": {
@@ -383,12 +385,9 @@ cat > form.json <<'EOF'
   "required": ["decision"]
 }
 EOF
-shellboy message ask --to human --schema form.json --text 'Release 1.4 today? Releasing today takes 10 minutes and ships a start that is 2 seconds slower. Fixing that first takes about a day. Nothing is released until you decide.'
 ```
 
-The answer is `{"decision":"today"}`, or with the remark `{"decision":"after_fix","remark":"Tell me when it is fixed."}`.
-
-Use `shellboy message ask --text 'Choose what to do' --schema form.json` for a
+Use `shellboy message ask --text 'Choose what to do' --schema FILE` (`-` reads stdin) for a
 human, or add `--thread CHILD_THREAD_ID` to ask a model. The schema must be one
 flat JSON Schema 2020-12 object with `properties`, optional `required`, `title`
 and `description`. It supports strings (length and `email`, `uri`, `date`, or
@@ -410,10 +409,11 @@ reply duty stays open.
 
 ```sh
 shellboy message get --message ASK_ID
-shellboy message reply --message ASK_ID --json '{"choice":"review"}'
+shellboy message reply --message ASK_ID --json '{"decision":"today"}'
+# or, with the remark: --json '{"decision":"after_fix","remark":"Tell me when it is fixed."}'
 ```
 
-Use `--json-stdin` to pipe an answer, or `--decline` to answer without a value.
+These answers belong to the example above. Use `--json-stdin` to pipe an answer, or `--decline` to answer without a value.
 Use the exact stored schema from `message get`; if a History row omits it, that
 alone does not mean the Ask is free text. A typed Ask cannot be answered with
 `--text`. Core reports which field failed and leaves the duty open for correction.
