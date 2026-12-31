@@ -7576,6 +7576,7 @@ mod tests {
                 // Pending work keeps the Run live; the wake opens a Turn in the same Run,
                 // and the launch origin still replies across it.
                 let woken = fixture.create().await;
+                let publication = fixture.subscribe(&woken);
                 let (asked, _) = fixture
                     .invoke(
                         Command::MessageAsk(crate::protocol::MessageAskArgs {
@@ -7591,7 +7592,7 @@ mod tests {
                     )
                     .await;
                 let message = asked["message_id"].as_str().unwrap().to_owned();
-                fixture.subscribe(&woken).notify.notified().await;
+                publication.notify.notified().await;
                 let key = fixture.key_of(&woken).await;
                 let prompted = fixture.pull(&key).await;
                 assert_eq!(prompted["run_id"], asked["run_id"]);
@@ -8237,6 +8238,19 @@ mod tests {
                         .await["kind"],
                     "reported"
                 );
+                // This owner no longer inherits capabilities from the cwd notice test.
+                let generation = fixture
+                    .control
+                    .store
+                    .clients
+                    .snapshot()
+                    .agent("fixture")
+                    .unwrap()
+                    .clone();
+                generation.set_capabilities(Some(shellboy_protocol::agent::Capabilities {
+                    cwd_change: true,
+                    ..Default::default()
+                }));
                 fixture
                     .invoke(
                         Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
