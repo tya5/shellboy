@@ -1773,7 +1773,10 @@ fn edit_saved(
             if is_connection(path) && edit.value.is_some_and(Value::is_object) {
                 replaced.insert(&path[1]);
             }
-            if path.len() > 2
+            // Like live staging, an unset can leave an absent definition alone.
+            if edit.value.is_some()
+                && is_live(applies_at(path, false))
+                && path.len() > 2
                 && path[0] == "connections"
                 && !owner.connections.contains_key(&path[1])
                 && !replaced.contains(&path[1])
