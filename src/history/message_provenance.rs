@@ -155,19 +155,38 @@ pub(super) fn project(
     thread: &str,
     include_human: bool,
 ) -> rusqlite::Result<Option<MessageProvenance>> {
-    use rusqlite::OptionalExtension;
-    let own_row: Option<Option<String>> = db
-        .query_row(
-            "SELECT CASE WHEN length(CAST(id AS BLOB))<=256 THEN id END FROM receipt WHERE message_node_id=?1 AND target_thread_id=?2",
-            [node, thread],
-            |r| r.get::<_,Option<String>>(0),
-        )
-        .optional()?;
-    let own_present = own_row.is_some();
-    let own_relation = if let Some(Some(receipt)) = own_row {
-        bounded_receipt(db, &receipt)?.and_then(|raw| saved_relation(&raw, node, thread))
-    } else {
-        None
+    let mut direct = db.prepare_cached(
+        "SELECT CASE WHEN target_thread_id=?2 AND typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN CAST(id AS BLOB) END
+         FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2",
+    )?;
+    let mut rows = direct.query([node, thread])?;
+    let own = rows
+        .next()?
+        .map(|row| {
+            Ok::<_, rusqlite::Error>(match row.get_ref(0)? {
+                rusqlite::types::ValueRef::Blob(bytes) => {
+                    std::str::from_utf8(bytes).ok().map(str::to_owned)
+                }
+                _ => None,
+            })
+        })
+        .transpose()?;
+    if rows.next()?.is_some() {
+        return Ok(None);
+    }
+    drop(rows);
+    drop(direct);
+    let own_relation = match own {
+        None => None,
+        Some(Some(receipt)) => {
+            let Some(relation) =
+                bounded_receipt(db, &receipt)?.and_then(|raw| saved_relation(&raw, node, thread))
+            else {
+                return Ok(None);
+            };
+            Some(relation)
+        }
+        Some(None) => return Ok(None),
     };
     // Count two candidates before reading their JSON; corrupt/oversized rows remain ambiguous.
     let mut statement = db.prepare(REVERSE_LOOKUP)?;
@@ -210,10 +229,7 @@ pub(super) fn project(
     }
     let human = include_human && is_human_question(&original, &value);
     let reply_action = if human {
-        if !unique_direct(db, &request)?
-            || (own_present && !unique_direct(db, node)?)
-            || !super::human_question_readable(db, &request)?
-        {
+        if !unique_direct(db, &request)? || !super::human_question_readable(db, &request)? {
             return Ok(None);
         }
         value
@@ -235,10 +251,6 @@ pub(super) fn project(
         }
         own.reply_action = reply_action;
         return Ok(Some(own));
-    }
-    // A malformed own saved acceptance is not repaired from reverse evidence.
-    if own_present {
-        return Ok(None);
     }
     Ok(Some(MessageProvenance {
         expect_reply: false,
