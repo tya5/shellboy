@@ -148,57 +148,6 @@ fn turn_in_thread(db: &rusqlite::Connection, node: &str, thread: &str) -> rusqli
     db.query_row("SELECT EXISTS(SELECT 1 FROM node n JOIN turn t ON t.id=n.turn_id WHERE n.id=?1 AND t.thread_id=?2)", [node, thread], |r| r.get(0))
 }
 
-// A nonhuman or exported row keeps the original Thread-scoped direct proof.
-// A human answer must also count wrong-Thread evidence before reading JSON.
-fn direct_receipt(
-    db: &rusqlite::Connection,
-    node: &str,
-    thread: &str,
-    human: bool,
-) -> rusqlite::Result<Option<Option<String>>> {
-    use rusqlite::OptionalExtension;
-    if !human {
-        return db.query_row(
-            "SELECT CASE WHEN length(CAST(id AS BLOB))<=256 THEN id END FROM receipt WHERE message_node_id=?1 AND target_thread_id=?2",
-            [node, thread], |row| row.get(0),
-        ).optional();
-    }
-    let mut direct = db.prepare_cached(
-        "SELECT CASE WHEN target_thread_id=?2 AND typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN CAST(id AS BLOB) END
-         FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2",
-    )?;
-    let mut rows = direct.query([node, thread])?;
-    let Some(first) = rows.next()? else {
-        return Ok(None);
-    };
-    let receipt = match first.get_ref(0)? {
-        rusqlite::types::ValueRef::Blob(bytes) => {
-            std::str::from_utf8(bytes).ok().map(str::to_owned)
-        }
-        _ => None,
-    };
-    Ok(Some(if rows.next()?.is_some() {
-        None
-    } else {
-        receipt
-    }))
-}
-
-fn direct_relation(
-    db: &rusqlite::Connection,
-    node: &str,
-    thread: &str,
-    human: bool,
-) -> rusqlite::Result<Option<Option<MessageProvenance>>> {
-    Ok(match direct_receipt(db, node, thread, human)? {
-        Some(Some(receipt)) => {
-            Some(bounded_receipt(db, &receipt)?.and_then(|raw| saved_relation(&raw, node, thread)))
-        }
-        Some(None) => Some(None),
-        None => None,
-    })
-}
-
 /// Relate only receipts proved by durable node identity and its creation Thread.
 pub(super) fn project(
     db: &rusqlite::Connection,
@@ -206,6 +155,27 @@ pub(super) fn project(
     thread: &str,
     include_human: bool,
 ) -> rusqlite::Result<Option<MessageProvenance>> {
+    use rusqlite::OptionalExtension;
+    let own_row: Option<Option<String>> = db
+        .query_row(
+            "SELECT CASE WHEN length(CAST(id AS BLOB))<=256 THEN id END FROM receipt WHERE message_node_id=?1 AND target_thread_id=?2",
+            [node, thread],
+            |r| r.get::<_,Option<String>>(0),
+        )
+        .optional()?;
+    let own_present = own_row.is_some();
+    let own_relation = if let Some(Some(receipt)) = own_row {
+        bounded_receipt(db, &receipt)?.and_then(|raw| saved_relation(&raw, node, thread))
+    } else {
+        None
+    };
+    let forward_in_context = match own_relation
+        .as_ref()
+        .and_then(|relation| relation.reply_to.as_deref())
+    {
+        Some(target) => turn_in_thread(db, target, thread)?,
+        None => true,
+    };
     // Count two candidates before reading their JSON; corrupt/oversized rows remain ambiguous.
     let mut statement = db.prepare(REVERSE_LOOKUP)?;
     let mut rows = statement.query([thread, node])?;
@@ -217,14 +187,11 @@ pub(super) fn project(
         return Ok(None);
     }
     let Some((request, raw)) = unique_reverse(db, thread, node)? else {
-        if first {
-            return Ok(None);
-        }
-        let own_relation = direct_relation(db, node, thread, false)?.flatten();
-        if !forward_in_context(db, own_relation.as_ref(), thread)? {
-            return Ok(None);
-        }
-        return Ok(own_relation);
+        return Ok(if !first && forward_in_context {
+            own_relation
+        } else {
+            None
+        });
     };
     if !id(&request, node) {
         return Ok(None);
@@ -249,9 +216,17 @@ pub(super) fn project(
     if !valid_sender {
         return Ok(None);
     }
-    let human = include_human && is_human_question(&original, &value);
-    let reply_action = if human {
-        if !unique_direct(db, &request)? || !super::human_question_readable(db, &request)? {
+    let request_in_context = turn_in_thread(db, &request, thread)?;
+    let reply_action = if !request_in_context
+        && include_human
+        && is_human_question(&original, &value)
+    {
+        let count: u32 = db.query_row("SELECT count(*) FROM (SELECT 1 FROM receipt INDEXED BY receipt_message_node WHERE message_node_id=?1 LIMIT 2)", [node], |row| row.get(0))?;
+        if count != u32::from(own_present)
+            || (own_present && own_relation.is_none())
+            || !unique_direct(db, &request)?
+            || !super::human_question_readable(db, &request)?
+        {
             return Ok(None);
         }
         value
@@ -260,18 +235,21 @@ pub(super) fn project(
             .and_then(|_| value.pointer("/reply/action").and_then(Value::as_str))
             .and_then(MessageReplyAction::parse)
     } else {
-        if !turn_in_thread(db, &request, thread)? {
+        if !request_in_context || !forward_in_context {
             return Ok(None);
         }
         None
     };
-    if let Some(own) = direct_relation(db, node, thread, human)? {
-        let Some(mut own) = own else { return Ok(None) };
+    if let Some(mut own) = own_relation {
         if own.expect_reply || own.reply_to.as_deref() != Some(request.as_str()) {
             return Ok(None);
         }
         own.reply_action = reply_action;
         return Ok(Some(own));
+    }
+    // A malformed own saved acceptance is not repaired from reverse evidence.
+    if own_present {
+        return Ok(None);
     }
     Ok(Some(MessageProvenance {
         expect_reply: false,
@@ -279,17 +257,6 @@ pub(super) fn project(
         reply_action,
         answer_schema: None,
     }))
-}
-
-fn forward_in_context(
-    db: &rusqlite::Connection,
-    relation: Option<&MessageProvenance>,
-    thread: &str,
-) -> rusqlite::Result<bool> {
-    match relation.and_then(|relation| relation.reply_to.as_deref()) {
-        Some(question) => turn_in_thread(db, question, thread),
-        None => Ok(true),
-    }
 }
 
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
