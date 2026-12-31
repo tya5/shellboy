@@ -4138,6 +4138,188 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn human_question_relation_is_saved_readable_and_live() {
+        crate::test_watchdog::watchdog("human question and answer in History", async {
+            use shellboy_protocol::agent::{AppendArgs, FinishArgs, Outcome, SessionCapabilities, SessionUpdate, Update};
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("config.toml");
+            let data = root.path().join("data");
+            let argv = [std::env::current_exe().unwrap().to_str().unwrap().to_owned(),
+                "--exact".into(), "control::agent_handlers::tests::idle_pull_child".into()];
+            std::fs::write(&config, format!("default_connection='fixture'\n[connections.fixture]\nkind='agent'\nhandler.command={}\n", serde_json::to_string(&argv).unwrap())).unwrap();
+            let open = async || {
+                let owner = DataOwner::start(Some(config.clone()), Some(data.clone()), root.path().into()).await.unwrap();
+                let control = Control::new(&owner, root.path().into());
+                let (rpc, receive) = tokio::sync::mpsc::channel(8);
+                let server = crate::ipc::LocalServer::bind(&owner, rpc).await.unwrap();
+                let dispatch = tokio::spawn(control.clone().serve(receive));
+                control.start().await.unwrap();
+                (owner, control, server, dispatch)
+            };
+            let close = async |owner: DataOwner, control: Arc<Control>, server: crate::ipc::LocalServer, dispatch: tokio::task::JoinHandle<()>| {
+                server.shutdown().await.unwrap();
+                dispatch.await.unwrap();
+                control.shutdown().await.unwrap();
+                owner.shutdown().await.unwrap();
+            };
+            let invoke = async |command: Command, origin: Option<Origin>| {
+                let result = crate::ipc::call(&data, command, None, origin).await.unwrap();
+                result.result.unwrap_or_else(|| panic!("{:?}", result.error))
+            };
+            let (owner, control, server, dispatch) = open().await;
+            let thread = invoke(Command::ThreadCreate(crate::protocol::ThreadCreateArgs {
+                agents: None, connection: None, cwd: None, model: None, effort: None, parent_thread_id: None,
+            }), None).await["thread_id"].as_str().unwrap().to_owned();
+            let slot = Slot::turn("fixture", &thread);
+            let begin = async |prompt: &str| {
+                let publication = control.waits.keyed.subscribe([wake(&slot)]);
+                let sent = grant_settle_send(&data, &thread, prompt).await;
+                publication.notify.notified().await;
+                let key = HandlerKey { connection: "fixture".into(), token: control.agent_handlers.entries.lock().await[&slot].token.clone() };
+                let grant = invoke(Command::AgentTurnWait(WaitArgs { input: false, handler: key.clone(), attempt_id: None }), None).await;
+                assert_eq!(grant["run_id"], sent["run_id"]);
+                assert_eq!(grant["kind"], "turn");
+                (key, grant["attempt_id"].as_str().unwrap().to_owned(), sent["run_id"].as_str().unwrap().to_owned(), grant["session"].clone())
+            };
+            let finish = async |key: HandlerKey, attempt_id: String, run: &str| {
+                assert_eq!(invoke(Command::AgentTurnFinish(FinishArgs { handler: key, attempt_id, outcome: Outcome::Completed,
+                    failure_reason: None, usage: None, reported_selection: None, context: None, background_pending: false }), None).await["kind"], "reported");
+                assert_eq!(grant_settle_run_end(&data, run).await["status"], "satisfied");
+            };
+            let report = async |handler: HandlerKey, attempt_id: String, session: SessionUpdate| {
+                assert_eq!(invoke(Command::AgentTurnAppend(AppendArgs {handler, attempt_id,
+                    update: Update::Session { session, capabilities: SessionCapabilities { load_session: true, mid_turn_input: true } },
+                }), None).await["kind"], "accepted");
+            };
+            let (key, attempt, run, _) = begin("Ask three questions").await;
+            report(key.clone(), attempt.clone(), SessionUpdate::Fresh { id: "questions-session".into() }).await;
+            let origin: Origin = serde_json::from_value(invoke(Command::AgentProcessIssue(ProcessIssueArgs {
+                handler: key.clone(), attempt_id: attempt.clone(), launch_id: owner.operation_epoch.mint(),
+            }), None).await).unwrap();
+            let schema = json!({"type":"object","title":"Choice","properties":{"choice":{"type":"string","oneOf":[{"const":"review","title":"Review"}]}},"required":["choice"]});
+            let wire = |name: &str, args: Value| serde_json::from_value::<Command>(json!({"command":name,"args":args})).unwrap();
+            let read = async |node: &str| {
+                invoke(wire("history.read", json!({"node_id":node})), None).await
+            };
+            let relation = |row: &Value| row["provenance"].get("message").cloned();
+            let mut questions = Vec::new();
+            for action in [Some("accept"), Some("decline"), None] {
+                let mut args = json!({"to":"human","text":"Choose what to review"});
+                let mut expected = json!({"expect_reply":true});
+                if action.is_some() {
+                    args["answer_schema"] = schema.clone();
+                    expected["answer_schema"] = schema.clone();
+                }
+                let saved = invoke(wire("message.ask", args), Some(origin.clone())).await;
+                let id = saved["message_id"].as_str().unwrap().to_owned();
+                let body = read(&id).await;
+                assert_eq!(body["provenance"]["origin_thread_id"], thread);
+                assert!(body["provenance"].get("turn_id").is_none_or(Value::is_null));
+                assert_eq!(relation(&body), Some(expected.clone()));
+                questions.push((id, action, expected));
+            }
+            finish(key, attempt, &run).await;
+
+            // Prepare a later Turn so the questions are already selected before
+            // the handler acknowledges each human reply separately.
+            let (key, attempt, run, session) = begin("Listen for the human answers").await;
+            assert_eq!(session["mode"], "continue");
+            report(key.clone(), attempt.clone(), SessionUpdate::Loaded { id: session["id"].as_str().unwrap().to_owned() }).await;
+            let window = async |id: &str| {
+                let value = invoke(wire("history.window", json!({"thread_id":thread,"node_id":id,"before":0,"after":0})), None).await;
+                assert_eq!(value["items"][0]["node_id"], id);
+                value["items"][0].clone()
+            };
+            let mut expected_rows = Vec::new();
+            for (question, action, expected) in questions {
+                assert_eq!(relation(&window(&question).await), Some(expected.clone()));
+                let args = match action {
+                    Some("accept") => json!({"message_id":question,"action":"accept","answer":{"choice":"review"}}),
+                    Some("decline") => json!({"message_id":question,"action":"decline"}),
+                    None => json!({"message_id":question,"text":"Review the notes"}),
+                    _ => unreachable!(),
+                };
+                let answer = invoke(wire("message.reply", args), None).await;
+                let node = answer["message_id"].as_str().unwrap().to_owned();
+                let mut expected_answer = json!({"expect_reply":false,"reply_to":question});
+                if let Some(action) = action {
+                    expected_answer["reply_action"] = json!(action);
+                }
+                let offered = invoke(Command::AgentTurnWait(WaitArgs { input: true, handler: key.clone(), attempt_id: Some(attempt.clone()) }), None).await;
+                assert_eq!(offered["kind"], "input", "{offered}");
+                assert_eq!(offered["messages"][0]["message_id"], node);
+                let wait = |cursor: Option<Value>| -> crate::protocol::EventsWaitArgs {
+                    serde_json::from_value(json!({"thread_ids":[thread],"history_thread_ids":[thread],"change_cursor":cursor,
+                        "timeout_ms":if cursor.is_some() { crate::protocol::DEFAULT_WAIT_TIMEOUT_MS } else { 0 }})).unwrap()
+                };
+                let cursor = invoke(Command::EventsWait(wait(None)), None).await["change_cursor"].clone();
+                let args = wait(Some(cursor));
+                let (admitted, ready) = tokio::sync::oneshot::channel();
+                let (release, resume) = tokio::sync::oneshot::channel();
+                assert!(control.events_wait_admission.lock().unwrap().replace(crate::control::EventsWaitAdmission {
+                    args: args.clone(), admitted, resume: Some(resume),
+                }).is_none());
+                let observer = tokio::spawn({
+                    let data = data.clone();
+                    async move { crate::ipc::call(&data, Command::EventsWait(args), None, None).await.unwrap().result.unwrap() }
+                });
+                ready.await.unwrap();
+                // Keep this registered observer through the assignment notice as
+                // well as the selected append; neither publication is injected.
+                assert_eq!(invoke(Command::AgentTurnAppend(AppendArgs {handler: key.clone(), attempt_id: attempt.clone(),
+                    update: Update::Input { message_ids: vec![node.clone()] },
+                }), None).await["kind"], "accepted");
+                release.send(()).unwrap();
+                let event = observer.await.unwrap();
+                let live = event["changes"].as_array().unwrap().iter().find_map(|change| {
+                    let row = &change["history"]["row"];
+                    (row["node_id"] == node).then_some(row)
+                }).unwrap_or_else(|| panic!("exact live answer {node} missing: {event}"));
+                assert_eq!(relation(live), Some(expected_answer.clone()));
+                expected_rows.extend([(question, expected), (node, expected_answer)]);
+            }
+            finish(key, attempt, &run).await;
+            let history = async || {
+                let list = invoke(wire("history.list", json!({"thread_id":thread})), None).await;
+                for (node, expected) in &expected_rows {
+                    let row = list["items"].as_array().unwrap().iter().find(|row| row["node_id"] == *node).unwrap();
+                    assert_eq!(relation(row).as_ref(), Some(expected));
+                    assert_eq!(relation(&read(node).await).as_ref(), Some(expected));
+                    assert_eq!(relation(&window(node).await).as_ref(), Some(expected));
+                }
+            };
+            let export = async || {
+                let page = invoke(wire("history.export", json!({"thread_id":thread})), None).await;
+                let node = &expected_rows[1].0;
+                let record = page["items"].as_array().unwrap().iter().find(|row| row["node"]["id"] == *node).unwrap();
+                assert_eq!(relation(&record["node"]), None, "pre-#813 export omitted this relation");
+            };
+            history().await;
+            export().await;
+            close(owner, control, server, dispatch).await;
+            let (owner, control, server, dispatch) = open().await;
+            history().await;
+
+            // Damage only the answer receipt in a rolled-back fixture transaction.
+            // The reverse evidence is still intact, but may not replace it.
+            let other = invoke(wire("thread.create", json!({})), None).await["thread_id"].as_str().unwrap().to_owned();
+            let answer = expected_rows[1].0.clone();
+            let saved = read(&answer).await;
+            owner.db.call(move |db| {
+                let tx = db.transaction()?;
+                assert_eq!(tx.execute("UPDATE receipt SET target_thread_id=?1 WHERE message_node_id=?2", [&other, &answer])?, 1);
+                let args = serde_json::from_value(json!({"node_id":answer})).unwrap();
+                let body = crate::history::read_node_body(&tx, &args).unwrap();
+                assert_eq!(body.node_id, answer);
+                assert_eq!(body.text, saved["text"].as_str().unwrap());
+                assert!(body.provenance.message.is_none());
+                Ok(())
+            }).await.unwrap();
+            close(owner, control, server, dispatch).await;
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn a_held_send_wakes_the_parked_wait_and_live_equals_reload() {
         crate::test_watchdog::watchdog("parked wait, then join", async {
             let root = tempfile::tempdir().unwrap();
