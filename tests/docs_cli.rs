@@ -100,6 +100,112 @@ async fn registered_docs_hit_opens_with_the_selected_owner() {
     registered_docs_reader(Path::new("data")).await;
 }
 
+#[tokio::test]
+async fn registered_docs_search_finds_late_guides_and_explains_work_limit_pages() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    let data = root.join("data");
+    let guides = root.join("guides");
+    let ordinary = guides.join("ordinary");
+    let wide = guides.join("wide");
+    std::fs::create_dir_all(&ordinary).unwrap();
+    std::fs::create_dir(&wide).unwrap();
+    for n in 0..350 {
+        std::fs::write(ordinary.join(format!("{n:04}.md")), "# Other topic\n").unwrap();
+    }
+    for n in 0..1200 {
+        std::fs::File::create(wide.join(format!("{n:04}.txt"))).unwrap();
+    }
+    for folder in [&ordinary, &wide] {
+        std::fs::write(folder.join("last.md"), "# Voice\n\nlate-guide-witness\n").unwrap();
+    }
+    with_docs_owner(root, &data, async {
+        register_guides(root, &data).await;
+        let (ok, page) = docs(
+            root,
+            &data,
+            &[
+                "search",
+                "--parent",
+                "local/ordinary",
+                "--query",
+                "late-guide-witness",
+            ],
+        )
+        .await;
+        assert!(ok, "{page}");
+        let page = &page["result"];
+        assert_eq!(page["items"][0]["id"], "local/ordinary/last.md");
+        assert!(page["next_cursor"].is_null() && page["hint"].is_null());
+
+        let search = [
+            "search",
+            "--parent",
+            "local/wide",
+            "--query",
+            "late-guide-witness",
+        ];
+        let (ok, page) = docs(root, &data, &search).await;
+        assert!(ok, "{page}");
+        let page = &page["result"];
+        assert_eq!(page["items"], serde_json::json!([]));
+        assert!(
+            page["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("--cursor") && hint.contains("next_cursor"))
+        );
+        let cursor = page["next_cursor"]
+            .as_str()
+            .expect("unfinished search cursor");
+        let (ok, page) = docs(
+            root,
+            &data,
+            &[search.as_slice(), &["--cursor", cursor]].concat(),
+        )
+        .await;
+        assert!(ok, "{page}");
+        let page = &page["result"];
+        assert_eq!(page["items"][0]["id"], "local/wide/last.md");
+        assert!(page["next_cursor"].is_null() && page["hint"].is_null());
+
+        let (ok, page) = docs(root, &data, &["search", "--query", "voice"]).await;
+        assert!(ok, "{page}");
+        let page = &page["result"];
+        assert!(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|hit| hit["id"].as_str().unwrap().starts_with("shellboy/"))
+        );
+        assert!(page["next_cursor"].is_string());
+        assert!(
+            page["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("--cursor"))
+        );
+
+        let (ok, page) = docs(
+            root,
+            &data,
+            &[
+                "search",
+                "--parent",
+                "local/ordinary",
+                "--query",
+                "late-guide-witness",
+                "--limit",
+                "1",
+            ],
+        )
+        .await;
+        assert!(ok, "{page}");
+        assert!(page["result"]["next_cursor"].is_string());
+        assert!(page["result"]["hint"].is_null());
+    })
+    .await;
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn native_data_path_preserves_the_docs_hit_when_argv_cannot_represent_it() {
