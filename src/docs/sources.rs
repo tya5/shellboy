@@ -10,7 +10,12 @@ use std::{
 
 pub(crate) const DOCS_LIST_MAX: usize = 200;
 pub(crate) const DOCS_SEARCH_MAX: usize = 100;
-const TEXT_WORK: usize = 65536;
+const TEXT_WORK: usize = DOCS_READ_MAX_BYTES;
+// Allow 512 ordinary one-chunk files, but cap registered file I/O at 32 MiB
+// plus one lookahead byte per read. Give the walk twice as many steps so it
+// can also pass directories, non-guides and source boundaries.
+const SEARCH_FILE_READS: usize = 512;
+const SEARCH_WALK_STEPS: usize = 2 * SEARCH_FILE_READS;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -987,7 +992,8 @@ fn search(
     let overlap_bytes = query.len() * 4;
     let mut hits = Vec::new();
     let mut unavailable = Vec::new();
-    let mut work = 0;
+    let mut walk_steps = 0;
+    let mut file_reads = 0;
     let bundled = &BUNDLED.docs;
     let mut bundled_hits: Vec<_> = bundled
         .iter()
@@ -1039,7 +1045,11 @@ fn search(
     let cursor_fits = |mark: &SearchMark| next_cursor(version, &scope, mark).len() <= CURSOR_BYTES;
     let mut dirs = BTreeMap::new();
     let mut current_root = None;
-    while pos.source < rows.len() && hits.len() < count && work < DOCS_SEARCH_MAX {
+    while pos.source < rows.len()
+        && hits.len() < count
+        && walk_steps < SEARCH_WALK_STEPS
+        && file_reads < SEARCH_FILE_READS
+    {
         let row = &rows[pos.source];
         if !included(&sources, &row.name)
             || parent
@@ -1047,7 +1057,7 @@ fn search(
                 .is_some_and(|p| p.split('/').next() != Some(row.name.as_str()))
         {
             pos.source += 1;
-            work += 1;
+            walk_steps += 1;
             continue;
         }
         if current_root
@@ -1062,7 +1072,7 @@ fn search(
                     pos.walk = FolderWalk::default();
                     pos.file = None;
                     pos.source += 1;
-                    work += 1;
+                    walk_steps += 1;
                     continue;
                 }
             }
@@ -1074,7 +1084,7 @@ fn search(
                 .checked_sub(position.overlap)
                 .filter(|_| position.overlap <= overlap_bytes)
                 .ok_or_else(|| expired("Invalid search overlap"))?;
-            work += 1;
+            file_reads += 1;
             let rel = child_path(&pos.walk.path, &name);
             let observation = under(root, &rel).and_then(|path| {
                 let meta = fs::metadata(&path).map_err(io_error)?;
@@ -1141,7 +1151,7 @@ fn search(
             }
             continue;
         }
-        work += 1;
+        walk_steps += 1;
         if pos.walk.levels.is_empty() {
             match under(root, root_rel) {
                 Ok(path) if path.is_dir() => {
@@ -1189,7 +1199,14 @@ fn search(
         .then(|| next_cursor(version, &scope, &pos));
     let mut result =
         json!({"version":version,"mode":"keyword","items":hits,"unavailable":unavailable});
-    if next.is_none() && !pos.matched {
+    if next.is_some()
+        && hits.len() < count
+        && (walk_steps == SEARCH_WALK_STEPS || file_reads == SEARCH_FILE_READS)
+    {
+        result["hint"] = json!(
+            "Search is not finished; repeat the search with --cursor set to next_cursor to continue."
+        );
+    } else if next.is_none() && !pos.matched {
         let scope: Vec<_> = std::iter::once("shellboy")
             .chain(rows.iter().map(|row| row.name.as_str()))
             .filter(|name| included(&sources, name))
@@ -1463,7 +1480,7 @@ mod tests {
         let text = initial.to_owned()
             + &"x".repeat(TEXT_WORK - initial.len() - 6)
             + "quoted phrase\n"
-            + &"padding\n".repeat(DOCS_SEARCH_MAX * TEXT_WORK / "padding\n".len())
+            + &"padding\n".repeat(SEARCH_FILE_READS * TEXT_WORK / "padding\n".len())
             + "\nalpha\n# Other\nalpha\n";
         let (_root, rows) = registered_guide(&text);
         let mut cursor = None;
