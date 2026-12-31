@@ -335,6 +335,10 @@ See [Delegation](delegation.md#waiting-for-replies) for reminders and wait state
 
 ### Ask the human for a decision
 
+When the answer is a choice, ask with `--schema` and `oneOf` ([structured answers](#ask-for-structured-answers)), not in a sentence of your end message; free text is for answers that cannot be listed. The person then taps a choice instead of typing.
+
+Ask first, then end your Turn. Do not wait or poll: the question stays open, and the answer wakes the asking Thread.
+
 Run `shellboy message ask --to human --text 'Question and options'`, or use an
 explicit name such as `shellboy message ask --to claude --text 'Review the change'`.
 For a named Ask, the result `thread_id` identifies the asking Thread.
@@ -357,6 +361,32 @@ To withdraw a pending question, use `shellboy message cancel --message MESSAGE_I
 An accepted answer stays; send a correction instead.
 
 ### Ask for structured answers
+
+A choice to copy: the recommended answer first, "Decide later" last, one optional remark, and a question that carries what the person needs to decide (cost, effect, what happens next).
+
+```sh
+cat > form.json <<'EOF'
+{
+  "type": "object",
+  "properties": {
+    "decision": {
+      "type": "string",
+      "title": "Release",
+      "oneOf": [
+        {"const": "today", "title": "Release today (recommended)"},
+        {"const": "after_fix", "title": "Fix the slow start first"},
+        {"const": "later", "title": "Decide later"}
+      ]
+    },
+    "remark": {"type": "string", "title": "Remark (optional)"}
+  },
+  "required": ["decision"]
+}
+EOF
+shellboy message ask --to human --schema form.json --text 'Release 1.4 today? Releasing today takes 10 minutes and ships a start that is 2 seconds slower. Fixing that first takes about a day. Nothing is released until you decide.'
+```
+
+The answer is `{"decision":"today"}`, or with the remark `{"decision":"after_fix","remark":"Tell me when it is fixed."}`.
 
 Use `shellboy message ask --text 'Choose what to do' --schema form.json` for a
 human, or add `--thread CHILD_THREAD_ID` to ask a model. The schema must be one
