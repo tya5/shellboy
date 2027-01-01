@@ -59,13 +59,14 @@ async fn fresh_docs_search_finds_readme_companions() {
     for query in ["services", "acp", "studio"] {
         let (ok, hits) = offline_docs(root.path(), &["search", "--query", query]).await;
         assert!(ok, "{hits}");
-        let hit = hits["result"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|hit| hit["id"] == "shellboy/readme")
-            .unwrap_or_else(|| panic!("README missing for {query}: {hits}"));
-        assert_advertised_docs_read(root.path(), hit, "Shellboy Services").await;
+        let mut found = false;
+        for hit in hits["result"]["items"].as_array().unwrap() {
+            if hit["id"] == "shellboy/readme" {
+                let text = advertised_docs_text(root.path(), hit).await;
+                found |= text.contains("Shellboy Services");
+            }
+        }
+        assert!(found, "README companions missing for {query}: {hits}");
     }
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 }
@@ -300,12 +301,16 @@ async fn registered_docs_reader(data_name: &Path) {
 }
 
 async fn assert_advertised_docs_read(cwd: &Path, hit: &Value, expected: &str) {
+    assert!(advertised_docs_text(cwd, hit).await.contains(expected));
+}
+
+async fn advertised_docs_text(cwd: &Path, hit: &Value) -> String {
     assert_eq!(hit["owner_read"]["program"], "shellboy");
     let args = hit["owner_read"]["args"].as_array().unwrap();
     let (ok, body) = run_docs_argv(cwd, args.iter().map(|arg| arg.as_str().unwrap())).await;
     assert!(ok, "{body}");
     assert_eq!(body["result"]["fingerprint"], hit["indexed_fingerprint"]);
-    assert!(body["result"]["text"].as_str().unwrap().contains(expected));
+    body["result"]["text"].as_str().unwrap().to_owned()
 }
 
 #[tokio::test]
