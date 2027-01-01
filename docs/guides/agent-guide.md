@@ -324,8 +324,8 @@ ignored; `reply.blocking_message_id` names that question. Its answer, or its
 cancelled or ignored outcome, wakes this Thread and the duty is owed again. The
 Run that appends the answer or outcome owns the duty; merely offering the
 input does not make a Run responsible for it. A question that stands only in your
-own text does not count: if the Run ends without a reply, the duty becomes
-`ignored` after one reminder. To ask the person, use `message ask --to human`.
+own text does not keep the duty open: if the Run ends without a reply, the duty
+becomes `ignored`. A reminder may come first, but is not guaranteed. To ask the person, use `message ask --to human`.
 
 If the target is unavailable, check `error.details.pending_duty_ids` for up to
 16 duties this Thread owes, not questions it sent. A missing ID prefix can
@@ -1690,7 +1690,7 @@ not exactly 17.
 
 To find Threads waiting on a named recipient across the owner, pass the name to `--awaiting`. For the default recipient, use `shellboy thread list --awaiting human --limit 50` and continue with `--cursor NEXT_CURSOR`. Each item reports `awaiting_named_count` and `awaiting_named_count_exact`: counts through 16 are exact; count 17 with exact=false means 17 or more. Legacy pending receipts are retained and counted with a 17-row bound. `awaiting_named_oldest_at` is the minimum saved question time only when the count is exact; it is absent for 17-or-more. This is a paged read over pending replies for the selected name only; Thread-to-Thread reply duties are excluded. The `awaiting` filter is exclusive with query, tag, cwd, and state filters; archived mode remains available.
 
-To find a Thread by name, use `shellboy thread list --query TEXT`. TEXT must appear as one unbroken piece of the title, working directory or Thread ID (case is ignored); words that stand apart there do not match. It does not read conversations; `history search` does.
+To find a Thread by name, use `shellboy thread list --query TEXT`. It looks for TEXT as one unbroken piece of the Thread ID, title and working directory joined in that order by spaces; case and the amount of white space do not matter. TEXT is not split into search terms, so words that stand apart there do not match. It does not read conversations; `history search` does.
 
 To find or group Threads, use tags rather than parents. `shellboy thread tag --thread ID --add "customer A" --add "bug hunt"` labels a Thread (many tags per Thread, at most 64; up to 200 IDs per call; `--remove` takes a label off), `shellboy thread list --tag "customer A" --tag "bug hunt"` lists only the Threads that carry every given tag (AND; tag order does not matter), `shellboy thread list --cwd /path` lists the Threads of one working directory (the saved path after lexical cleanup; a parent directory does not match), `shellboy thread cwds` lists the working directories in use (archived Threads count), and `shellboy thread tags` lists the tag names in use. Tags are free text (trimmed, one line, 128 characters), case sensitive, not inherited by `thread create`, `fork` or `rewind`, and they change no history, search, usage or list order. Use the same spelling every time (look at `thread tags` before inventing a new name). `thread get` and `thread list` show each Thread's `tags`. To archive everything with a tag, list with `--tag`, then pass the IDs to `thread archive`. For updated-order lists, including search and tag filters, follow `next_cursor` with unchanged filters even if a page is empty; a request examines at most 200 candidate Threads plus one lookahead. `excerpt_complete: false` means the latest 32 selected history nodes had no excerpt; older history may contain prose.
 
@@ -2073,7 +2073,8 @@ With the current protocol, `events wait --text` reports a live attempt's
 `input_through_node_id` (the last selected input node, or `null` for no input)
 and cursor-ordered `attempt_ends`. Only a matching `not_adopted` proves that
 attempt was not saved; a new `attempt_id` alone does not. Keep adopted previews
-until saved history arrives: `reply_id` is the node ID of the saved reply;
+until saved history arrives: `reply_id` is the node ID
+reserved for that reply;
 a resync is not evidence of discard. Order live previews by the saved input
 boundary, not by when the preview or a sent message arrived.
 
