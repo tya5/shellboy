@@ -25,6 +25,8 @@ pub(crate) enum Key {
     Live(Option<String>),
     Reasoning(Option<String>),
     AttemptEnd(Option<String>),
+    /// The calls external agents run now, for `events.wait` callers that include them.
+    OpenCalls(Option<String>),
     /// Committed shell output for `events.wait` callers that include it.
     Output(Option<String>),
     /// Owner-wide latest-change marks (config, index, retention).

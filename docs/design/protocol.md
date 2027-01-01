@@ -1587,6 +1587,26 @@ not retirement.
 
 With `include_reasoning_activity` (`shellboy events wait --reasoning-activity`), `reasoning_activity` reports the active model request attempts for the selected Threads, including attempts that have not emitted text yet. Each entry is `{thread_id, attempt_id, elapsed_ms, received_bytes?}`. Presence means the request attempt has started; elapsed time is monotonic time since the local streaming attempt began, not a claim about provider-side scheduling. `received_bytes` is omitted until a reasoning delta is observed, then reports cumulative UTF-8 bytes received in reasoning deltas (not tokens); providers that supply no reasoning text or token count remain unknown. Reasoning content is never included in this field. An attempt retry gets a new ID; a finished attempt disappears. Activity uses the existing 16-attempt in-memory bound and is removed on stream completion/cancellation; it adds no persistence, queue, or worker. Timeout responses include the latest elapsed observation, so clients can use their own monotonic clock between polls. The additive field is covered by the `events.reasoning_activity` protocol capability; clients must check `Welcome.capabilities` before relying on it.
 
+## Calls external agents run now, on `events.wait` (#820)
+
+With `include_calls` (`shellboy events wait --calls`), `open_calls` lists the calls external agents run now for the selected Threads: `{thread_id, attempt_id, calls: [{id, name, display?, received_at}], omitted?}`. `id` is Core's own and only tells two calls apart. `received_at` is Core's clock when it received the call, before open text is closed. `display` comes from the function that labels saved calls. Native calls are not listed; they are saved when they start.
+
+This adds no new reader: a client of the owner's socket can already read every Thread's history and its running shells. But with `include_calls` a call's label, which can hold part of its command, can be seen before the call is saved, and also when that save then fails.
+
+A present list is complete for the asked Threads at `change_cursor`. It is absent on a page with `more: true`: the client keeps the list it has. Waits return it on every other status, so a client that connects or must resync has the full list at once.
+
+| Event | The list |
+| --- | --- |
+| A call is accepted | It enters before the append is answered. Open text closes first. |
+| Its result is accepted, also while open text delays the save | It leaves. |
+| The attempt ends in any way, or its lane is abandoned | The attempt's calls leave; a late end never touches a newer attempt's calls. |
+| The Thread is deleted | Its entry leaves in the same publication as the deletion. |
+| The owner restarts | A new instance, empty. |
+
+A change of the list wakes only waits that asked for it and whose filter covers the Thread, and answers them with `status: "text"` unless a Thread change takes precedence. The last call leaving returns an empty list. The list is the present state, and it can arrive without a difference for the asked Threads: a wait whose cursor is older than the end of another Thread's lane returns at once. Replace the list you show either way. The change marks neither the Thread nor its history as changed: a saved call appears through the usual Thread change, and the two are not tied together.
+
+State record. Owner: the change clock, in memory under its lock, one entry per Thread, filled by the lane that runs the Turn through a token of its attempt. No worker, queue, table or timer. The lane's 1 MiB open-step limit bounds the calls of one Thread. An entry goes with its lane; the clock keeps one sequence for all removed entries, that of the latest change among them. The two encoded fields together take at most 64 KiB. In a reply that carries the list, its bytes come out of the space of the history image: an image that no longer fits is left out like one that is too large, and the change is still reported. The list is never cut for an image, and replies without the list admit the images they always did. Threads and calls are listed oldest first within it. `omitted` counts the calls of a listed Thread that did not fit, and `open_calls_incomplete` says that a whole Thread did not fit, so its absence does not mean that nothing runs. A name is cut to 256 bytes.
+
 ## Stored keys and connection test: `credentials.set`, `credentials.clear`, `connection.test` (#269)
 
 All three are `CommandRoute::Runtime`, outside the TUI catalogue (`OperationId::for_command` returns `None`), and

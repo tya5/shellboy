@@ -299,6 +299,8 @@ struct OpenCall {
     approval: Option<PolicyDecision>,
     result: Option<String>,
     bytes: usize,
+    /// Names the call in the live list while it runs (#820).
+    live_id: String,
 }
 
 impl OpenCall {
@@ -464,6 +466,7 @@ impl Output {
                     approval: None,
                     result: None,
                     bytes: held,
+                    live_id: id(),
                 });
             }
             Update::ToolApproval { call_id, decision } => {
@@ -534,6 +537,8 @@ struct Steps<'a> {
     output: Output,
     text_position: TextPosition,
     live: change_clock::LiveTextGuard<'a>,
+    /// The calls without a result, for clients that ask what runs now (#820).
+    live_calls: change_clock::OpenCallsGuard<'a>,
     attachments: Option<Arc<crate::attachments::PreparedAttachments>>,
     /// The text Finish closed: the Turn's answer, even when pairs that waited
     /// behind it are saved after it (#757).
@@ -603,6 +608,7 @@ impl Steps<'_> {
     /// each open call with Core's typed result. The settlement tells the
     /// attempt's reason. If the save fails the settlement runs without it.
     async fn leave(&mut self) {
+        self.live_calls.clear();
         let (waiting, open): (Vec<_>, Vec<_>) = std::mem::take(&mut self.output.calls)
             .into_iter()
             .partition(|call| call.result.is_some());
@@ -632,6 +638,8 @@ impl Steps<'_> {
     }
 
     async fn apply(&mut self, input: StepInput) -> Result<bool, StepRefusal> {
+        // Before open text closes: its save is no part of a call's time.
+        let received_at = chrono::Utc::now();
         match self.output.plan(input)? {
             StepAdvance::Finish {
                 close_text,
@@ -675,12 +683,25 @@ impl Steps<'_> {
                         .await;
                     self.text_position = TextPosition::Reserved;
                 }
-                let result = matches!(update, Update::ToolResult { .. });
+                let called = matches!(update, Update::ToolCall { .. });
+                let ended = match &update {
+                    Update::ToolResult { call_id, .. } => {
+                        self.output.call(call_id).map(|call| call.live_id.clone())
+                    }
+                    _ => None,
+                };
                 self.output
                     .advance(held, update, paint_text.then_some(&self.live));
+                if called && let Some(call) = self.output.calls.last() {
+                    self.live_calls
+                        .enter(&call.live_id, &call.item, received_at);
+                }
+                if let Some(id) = &ended {
+                    self.live_calls.leave(id);
+                }
                 // A result is saved with its call at once, unless open text is
                 // still streaming: it then waits for that text to close.
-                if result && self.output.text.is_none() {
+                if ended.is_some() && self.output.text.is_none() {
                     self.save_pairs().await
                 } else {
                     Ok(true)
@@ -1153,6 +1174,7 @@ pub(super) async fn drive(
                             output: Output::default(), text_position: TextPosition::Reserved,
                             answer: None,
                             live: control.admit_live_stream(&snapshot.thread, &attempt, boundary).await,
+                            live_calls: control.change_clock.open_calls(&snapshot.thread, &attempt),
                             attachments: Some(prepared.clone()),
                         });
                         admitted_grant.store(true, std::sync::atomic::Ordering::Release);

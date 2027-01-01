@@ -1640,6 +1640,7 @@ async fn output_limit_stop_matches_wire_in_live_ends_and_saved_usage() {
                 include_text: true,
                 include_reasoning_activity: false,
                 include_output: false,
+                include_calls: false,
                 history_thread_ids: Vec::new(),
                 outputs_thread_ids: Vec::new(),
                 history_display: false,

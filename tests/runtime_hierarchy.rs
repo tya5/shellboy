@@ -285,6 +285,7 @@ async fn output_cursor(control: &Arc<Control>, thread: &str, after: Option<Strin
             execution_thread_id: Some(thread.into()),
             timeout_ms,
             include_output: true,
+            include_calls: false,
             include_text: false,
             include_reasoning_activity: false,
             history_thread_ids: Vec::new(),

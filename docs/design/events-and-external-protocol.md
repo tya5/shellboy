@@ -168,6 +168,7 @@ Request `EventsWaitArgs`:
 - `timeout_ms: u64` — default 30 000, 0 allowed (same as `wait`).
 - `include_text: bool` — default false; returns bounded, lossy non-reasoning answer text.
 - `include_reasoning_activity: bool` — default false; requires `events.reasoning_activity` and returns bounded activity metadata without reasoning content.
+- `include_calls: bool` — default false; returns the calls external agents run now ([#820](protocol.md#calls-external-agents-run-now-on-eventswait-820)).
 
 Result `EventsWaitResult` contains `status`, `change_cursor`, `changes`, and `more`; protocol 4 adds optional `live_text` and `reasoning_activity` fields, independently requested by the two request flags:
 

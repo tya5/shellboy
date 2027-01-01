@@ -244,7 +244,9 @@ pub fn project(
 /// A delegated call's display facts from its saved arguments, through the display
 /// outline's one extraction owner and the native row bounds. Absent, never guessed,
 /// when the arguments do not parse or name none of the facts.
-fn call_display(value: &Value) -> Option<shellboy_protocol::history_reply::ToolCallDisplay> {
+pub(crate) fn call_display(
+    value: &Value,
+) -> Option<shellboy_protocol::history_reply::ToolCallDisplay> {
     let arguments = value.get("arguments").and_then(Value::as_str)?;
     let arguments = shellboy_protocol::history_display::fields::parse_envelope(arguments)?;
     let facts = crate::display_outline::argument_facts(&arguments);

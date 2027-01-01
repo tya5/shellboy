@@ -727,6 +727,7 @@ async fn real_tui_accepts_text_renders_proxy_response_and_exits_cleanly() {
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
+                include_calls: false,
                 history_thread_ids: Vec::new(),
                 outputs_thread_ids: Vec::new(),
                 history_display: false,

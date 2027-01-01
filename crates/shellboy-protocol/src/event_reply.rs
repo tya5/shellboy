@@ -106,6 +106,28 @@ record!(EventLiveText {
     gap: bool,
     deltas: Vec<EventTextDelta>
 });
+// The calls external agents run now (#820): a live fact, never saved.
+record!(EventOpenCall {
+    /// Core's own; it only tells two calls apart.
+    id: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display: Option<crate::history_reply::ToolCallDisplay>,
+    /// When Core received the call (RFC 3339).
+    received_at: String
+});
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+record!(EventOpenCalls {
+    thread_id: String,
+    attempt_id: String,
+    /// Oldest first.
+    calls: Vec<EventOpenCall>,
+    /// Further open calls of this Thread that did not fit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    omitted: u64
+});
 record!(EventReasoningActivity {
     thread_id: String,
     attempt_id: String,
@@ -157,4 +179,10 @@ record!(NamedRequestFenceResult {
     coverage: NamedFenceCoverage
 });
 
-record!(EventsWaitResult { #[serde(default, skip_serializing_if="Option::is_none")] execution_change: Option<ThreadExecutionChange>, #[serde(default, skip_serializing_if="Option::is_none")] named_request_fence: Option<NamedRequestFenceResult>, #[serde(default, skip_serializing_if="Option::is_none")] named_request_unit_cursor: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] named_request_changes: Option<NamedRequestChanges>, status: EventsWaitStatus, change_cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Vec::is_empty")] shell_placement_changes: Vec<EventShellPlacementChange>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity> });
+record!(EventsWaitResult { #[serde(default, skip_serializing_if="Option::is_none")] execution_change: Option<ThreadExecutionChange>, #[serde(default, skip_serializing_if="Option::is_none")] named_request_fence: Option<NamedRequestFenceResult>, #[serde(default, skip_serializing_if="Option::is_none")] named_request_unit_cursor: Option<String>, #[serde(default, skip_serializing_if="Option::is_none")] named_request_changes: Option<NamedRequestChanges>, status: EventsWaitStatus, change_cursor: String, changes: Vec<EventChange>, more: bool, config_changed: bool, index_changed: bool, retention_changed: bool, #[serde(default, skip_serializing_if="Vec::is_empty")] recovery_transitions: Vec<EventRecoveryTransition>, #[serde(default, skip_serializing_if="Vec::is_empty")] shell_placement_changes: Vec<EventShellPlacementChange>, #[serde(default, skip_serializing_if="Option::is_none")] live_text: Option<Vec<EventLiveText>>, #[serde(default, skip_serializing_if="Option::is_none")] attempt_ends: Option<Vec<EventAttemptEnd>>, #[serde(default, skip_serializing_if="Option::is_none")] output: Option<Vec<EventOutput>>, #[serde(default)] reasoning_activity: Vec<EventReasoningActivity>,
+    /// Complete for the asked Threads at `change_cursor`, oldest first; absent when not
+    /// asked for and on a page with `more`.
+    #[serde(default, skip_serializing_if = "Option::is_none")] open_calls: Option<Vec<EventOpenCalls>>,
+    /// A Thread with open calls did not fit `open_calls`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")] open_calls_incomplete: bool
+});

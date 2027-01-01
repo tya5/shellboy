@@ -3204,6 +3204,104 @@ mod tests {
                             answer = false;
                             Outcome::Completed
                         }
+                        // #820: what a client that asks reads while calls run.
+                        "calls: the live list" => {
+                            let thread = grant["thread_id"].as_str().unwrap().to_owned();
+                            let wait = |thread: String, after: Option<String>, calls: bool| {
+                                invoke(Command::EventsWait(crate::protocol::EventsWaitArgs {
+                                    execution_thread_id: None,
+                                    change_cursor: after,
+                                    thread_ids: vec![thread],
+                                    timeout_ms: 0,
+                                    include_text: !calls,
+                                    include_reasoning_activity: false,
+                                    include_output: false,
+                                    include_calls: calls,
+                                    history_thread_ids: Vec::new(),
+                                    outputs_thread_ids: Vec::new(),
+                                    history_display: false,
+                                    named_request_recipient: None,
+                                    named_request_fence: None,
+                                }))
+                            };
+                            let read = |after: Option<&Value>| {
+                                let after = after
+                                    .map(|page| page["change_cursor"].as_str().unwrap().to_owned());
+                                let waited = wait(thread.clone(), after, true);
+                                async move { waited.await.unwrap().result.unwrap() }
+                            };
+                            let accepted = async |update: Update| {
+                                let applied = append(update).await.unwrap();
+                                assert!(applied.ok, "{:?}", applied.error);
+                            };
+                            let names = |page: &Value| -> Vec<String> {
+                                let rows = page["open_calls"].as_array().unwrap();
+                                assert!(rows.iter().all(|row| {
+                                    row["thread_id"] == thread.as_str()
+                                        && row["attempt_id"] == attempt_id.as_str()
+                                        && row.get("omitted").is_none()
+                                }));
+                                rows.iter()
+                                    .flat_map(|row| row["calls"].as_array().unwrap())
+                                    .map(|call| call["name"].as_str().unwrap().to_owned())
+                                    .collect()
+                            };
+                            let call = |id: &str, arguments: &str| Update::ToolCall {
+                                call_id: id.into(),
+                                name: id.into(),
+                                arguments: arguments.into(),
+                            };
+                            let result = |id: &str| Update::ToolResult {
+                                call_id: id.into(),
+                                output: "done".into(),
+                            };
+                            let before = read(None).await;
+                            assert_eq!(before["open_calls"], json!([]));
+                            accepted(call(
+                                "Outer",
+                                r#"{"command":"sleep 600","description":"Wait"}"#,
+                            ))
+                            .await;
+                            let one = read(Some(&before)).await;
+                            assert_eq!(
+                                (&one["status"], &one["changes"]),
+                                (&json!("text"), &json!([]))
+                            );
+                            assert_eq!(names(&one), ["Outer"]);
+                            let outer = one["open_calls"][0]["calls"][0].clone();
+                            assert_eq!(
+                                outer["display"],
+                                json!({"description":"Wait","argument_excerpt":"sleep 600"})
+                            );
+                            let cursor = before["change_cursor"].as_str().map(str::to_owned);
+                            let text_only = wait(thread.clone(), cursor, false).await.unwrap();
+                            let text_only = text_only.result.unwrap();
+                            assert_eq!(text_only["status"], "timeout");
+                            assert!(text_only.get("open_calls").is_none());
+                            accepted(call("Inner", "{}")).await;
+                            // A second client starts from the full list.
+                            let joined = read(None).await;
+                            assert_eq!(names(&joined), ["Outer", "Inner"]);
+                            assert_eq!(joined["open_calls"][0]["calls"][0], outer);
+                            accepted(result("Inner")).await;
+                            let left = read(Some(&joined)).await;
+                            assert_eq!(names(&left), ["Outer"]);
+                            accepted(Update::Text {
+                                delta: "while it runs".into(),
+                            })
+                            .await;
+                            let painted = read(Some(&left)).await;
+                            assert_eq!(names(&painted), ["Outer"]);
+                            // Open text delays the save, not the end of the call.
+                            accepted(result("Outer")).await;
+                            let ended = read(Some(&painted)).await;
+                            assert_eq!(
+                                (&ended["status"], &ended["changes"], &ended["open_calls"]),
+                                (&json!("text"), &json!([]), &json!([]))
+                            );
+                            answer = false;
+                            Outcome::Completed
+                        }
                         // #757 (c): the lane ends with the outer call still open, an
                         // inner pair saved and two real results waiting behind painted
                         // text, in reverse start order; each way out saves the waiting
@@ -4419,6 +4517,7 @@ mod tests {
                     include_text: false,
                     include_reasoning_activity: false,
                     include_output: false,
+                    include_calls: false,
                     history_thread_ids: vec![thread.clone()],
                     outputs_thread_ids: Vec::new(),
                     history_display: false,
@@ -4723,6 +4822,27 @@ mod tests {
         }).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn a_client_that_asks_sees_the_calls_an_agent_runs_now() {
+        crate::test_watchdog::watchdog("live list of open calls", async {
+            let root = tempfile::tempdir().unwrap();
+            let (owner, control, server, dispatch, data, thread) =
+                grant_settle_owner(root.path()).await;
+            let sent = grant_settle_send(&data, &thread, "calls: the live list").await;
+            let run = sent["run_id"].as_str().unwrap().to_owned();
+            assert_eq!(
+                grant_settle_run_end(&data, &run).await["status"],
+                "satisfied"
+            );
+            server.shutdown().await.unwrap();
+            dispatch.await.unwrap();
+            control.shutdown().await.unwrap();
+            owner.shutdown().await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
     /// The painted text and each saved call on the path, in path order; a call
     /// with its result's status and output.
     async fn left_calls(owner: &DataOwner, thread: &str) -> Vec<(String, String, String)> {
@@ -4735,17 +4855,17 @@ mod tests {
 
     #[tokio::test]
     async fn every_way_out_of_a_lane_saves_its_open_call() {
-        crate::test_watchdog::watchdog("open calls saved at every end", async {
-            for scenario in [
-                "leave: exit with a call open",
-                "leave: finish with a call open",
-                "leave: limit with a call open",
-                "leave: interrupt with a call open",
-                "leave: stop with a call open",
-                "leave: generation change at finish",
-                "leave: failure with a call open",
-                "leave: exit with a failing save",
-            ] {
+        for scenario in [
+            "leave: exit with a call open",
+            "leave: finish with a call open",
+            "leave: limit with a call open",
+            "leave: interrupt with a call open",
+            "leave: stop with a call open",
+            "leave: generation change at finish",
+            "leave: failure with a call open",
+            "leave: exit with a failing save",
+        ] {
+            crate::test_watchdog::watchdog(scenario, async {
                 let root = tempfile::tempdir().unwrap();
                 let (owner, control, server, dispatch, data, thread) =
                     grant_settle_owner(root.path()).await;
@@ -4770,6 +4890,7 @@ mod tests {
                         include_text: true,
                         include_reasoning_activity: false,
                         include_output: false,
+                        include_calls: true,
                         history_thread_ids: Vec::new(),
                         outputs_thread_ids: Vec::new(),
                         history_display: false,
@@ -4824,6 +4945,9 @@ mod tests {
                     )
                     .await
                     .unwrap();
+                    let running = crate::ipc::call(&data, events(None), None, None).await.unwrap();
+                    let running = running.result.unwrap();
+                    assert_eq!(running["open_calls"][0]["calls"].as_array().unwrap().len(), 1);
                     let command = if scenario == "leave: stop with a call open" {
                         Command::RunStop(crate::protocol::RunStopTarget::exact(run.clone()))
                     } else {
@@ -4860,6 +4984,8 @@ mod tests {
                 // by the settlement, last.
                 let page = crate::ipc::call(&data, events(Some(baseline)), None, None).await.unwrap();
                 let page = page.result.unwrap();
+                // Every way out, a failed exit save too, ends the live list (#820).
+                assert_eq!(page["open_calls"], json!([]), "{scenario}");
                 let ends = page["attempt_ends"].as_array().unwrap();
                 let painted = {
                     let thread = thread.clone();
@@ -4901,10 +5027,10 @@ mod tests {
                 dispatch.await.unwrap();
                 control.shutdown().await.unwrap();
                 owner.shutdown().await.unwrap();
-            }
         })
         .await
         .unwrap();
+        }
     }
 
     #[tokio::test]
@@ -6123,7 +6249,7 @@ mod tests {
             let socket = held.get_mut("stop after tools").unwrap();
             let observe = |change_cursor, timeout_ms| Command::EventsWait(crate::protocol::EventsWaitArgs {
                 execution_thread_id: None, change_cursor, thread_ids: vec![thread.clone()], timeout_ms,
-                include_text: false, include_reasoning_activity: false, include_output: false,
+                include_text: false, include_reasoning_activity: false, include_output: false, include_calls: false,
                 history_thread_ids: vec![thread.clone()], outputs_thread_ids: Vec::new(), history_display: false, named_request_recipient: None, named_request_fence: None,
             });
             let mut expected = Vec::new();
@@ -6262,7 +6388,7 @@ mod tests {
 
             let events = |thread: &str, cursor: Option<&Value>| Command::EventsWait(crate::protocol::EventsWaitArgs { execution_thread_id: None,
                 change_cursor: cursor.map(|value| value.as_str().unwrap().into()), thread_ids: vec![thread.into()],
-                include_text: true, include_reasoning_activity: false, include_output: false,
+                include_text: true, include_reasoning_activity: false, include_output: false, include_calls: false,
                     history_thread_ids: Vec::new(), outputs_thread_ids: Vec::new(),
                     history_display: false,
                     named_request_recipient: None,
@@ -6613,7 +6739,7 @@ mod tests {
             let events = |thread: &str, change_cursor| Command::EventsWait(crate::protocol::EventsWaitArgs {
                 change_cursor, thread_ids: vec![thread.into()],
                 timeout_ms: crate::protocol::DEFAULT_WAIT_TIMEOUT_MS,
-                include_text: true, include_reasoning_activity: false, include_output: false,
+                include_text: true, include_reasoning_activity: false, include_output: false, include_calls: false,
                     history_thread_ids: Vec::new(), outputs_thread_ids: Vec::new(),
                     execution_thread_id: None,
                     history_display: false,

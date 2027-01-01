@@ -1287,6 +1287,7 @@ impl Control {
             recovery_transitions: Vec<shellboy_protocol::event_reply::EventRecoveryTransition>,
             shell_placement_changes: Vec<shellboy_protocol::event_reply::EventShellPlacementChange>,
             output: Vec<shellboy_protocol::event_reply::EventOutput>,
+            open_calls: Option<super::change_clock::OpenCallsPage>,
         }
         use shellboy_protocol::outputs_reply::OutputsChange;
         let result = |page: Page, subscription: Option<&super::wait::wakes::Subscription>| {
@@ -1378,7 +1379,14 @@ impl Control {
                         history: page
                             .history
                             .as_ref()
-                            .filter(|(at, _)| at == seq && !retention_changed)
+                            .filter(|(at, image)| {
+                                at == seq
+                                    && !retention_changed
+                                    && page
+                                        .open_calls
+                                        .as_ref()
+                                        .is_none_or(|calls| calls.leaves_room_for(image))
+                            })
                             .map(|(_, row)| (**row).clone()),
                     })
                     .collect(),
@@ -1392,6 +1400,8 @@ impl Control {
                 reasoning_activity: page.reasoning_activity,
                 attempt_ends: include_text.then_some(page.attempt_ends),
                 output: include_output.then_some(page.output),
+                open_calls_incomplete: page.open_calls.as_ref().is_some_and(|page| page.incomplete),
+                open_calls: page.open_calls.map(|page| page.threads),
             };
             use shellboy_protocol::event_reply::PendingHoldUpdate;
             if reply.changes.iter().any(|change| {
@@ -1429,7 +1439,7 @@ impl Control {
             ))
         };
         // Baselines and resynchronisation carry no change entries, marks or output.
-        let snapshot = |status, head, text, reasoning_activity| Page {
+        let snapshot = |status, head, text, reasoning_activity, open_calls| Page {
             execution: None,
             status,
             named_request_changes: None,
@@ -1450,28 +1460,27 @@ impl Control {
             recovery_transitions: vec![],
             shell_placement_changes: vec![],
             output: vec![],
+            open_calls,
         };
         let Some(token) = args.change_cursor.as_deref() else {
-            let (head, text, activity) = self.change_clock.snapshot(
-                &args.thread_ids,
-                include_text,
-                include_reasoning_activity,
-            );
+            let (head, text, activity, calls) = self.change_clock.wait_snapshot(&args);
             return result(
-                snapshot(EventsWaitStatus::Baseline, head, text, activity),
+                snapshot(EventsWaitStatus::Baseline, head, text, activity, calls),
                 None,
             )
             .expect("snapshot carries no Outputs change entries");
         };
         let after = EventCursor::decode(token)?;
         if after.instance_id != self.store.instance_id {
-            let (head, text, activity) = self.change_clock.snapshot(
-                &args.thread_ids,
-                include_text,
-                include_reasoning_activity,
-            );
+            let (head, text, activity, calls) = self.change_clock.wait_snapshot(&args);
             return result(
-                snapshot(EventsWaitStatus::ResyncRequired, head, text, activity),
+                snapshot(
+                    EventsWaitStatus::ResyncRequired,
+                    head,
+                    text,
+                    activity,
+                    calls,
+                ),
                 None,
             )
             .expect("snapshot carries no Outputs change entries");
@@ -1529,6 +1538,9 @@ impl Control {
             if include_output {
                 keys.push(Key::Output(thread.clone()));
             }
+            if args.include_calls {
+                keys.push(Key::OpenCalls(thread.clone()));
+            }
             if include_reasoning_activity {
                 keys.push(Key::Reasoning(thread));
             }
@@ -1567,6 +1579,8 @@ impl Control {
                 execution,
                 named_unit,
                 named_fence,
+                open_calls,
+                open_calls_changed,
             } = self
                 .change_clock
                 .poll_subscribed(after.seq, &args, &subscription, join.as_ref());
@@ -1583,6 +1597,7 @@ impl Control {
                             head,
                             text,
                             reasoning_activity,
+                            open_calls,
                         ),
                         None,
                     )
@@ -1621,6 +1636,7 @@ impl Control {
                         || !attempt_ends.is_empty()
                         || text.iter().any(|attempt| !attempt.deltas.is_empty())
                         || reply_declared
+                        || open_calls_changed
                     {
                         Some(EventsWaitStatus::Text)
                     } else if deadline.is_some_and(|at| tokio::time::Instant::now() >= at) {
@@ -1652,17 +1668,21 @@ impl Control {
                                 recovery_transitions,
                                 shell_placement_changes,
                                 output,
+                                open_calls,
                             },
                             Some(&subscription),
                         );
                         return rendered.unwrap_or_else(|()| {
-                            let (head, text, activity) = self.change_clock.snapshot(
-                                &args.thread_ids,
-                                include_text,
-                                include_reasoning_activity,
-                            );
+                            let (head, text, activity, calls) =
+                                self.change_clock.wait_snapshot(&args);
                             result(
-                                snapshot(EventsWaitStatus::ResyncRequired, head, text, activity),
+                                snapshot(
+                                    EventsWaitStatus::ResyncRequired,
+                                    head,
+                                    text,
+                                    activity,
+                                    calls,
+                                ),
                                 None,
                             )
                             .expect("resync carries no Outputs change entries")
@@ -3047,6 +3067,7 @@ base_url="http://127.0.0.1:1"
             include_text: false,
             include_reasoning_activity: false,
             include_output: false,
+            include_calls: false,
             history_thread_ids: Vec::new(),
             outputs_thread_ids: Vec::new(),
             history_display: false,
@@ -3130,6 +3151,7 @@ base_url="http://127.0.0.1:1"
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
+                include_calls: false,
                 history_thread_ids: Vec::new(),
                 outputs_thread_ids: Vec::new(),
                 history_display: false,
@@ -3226,6 +3248,7 @@ base_url="http://127.0.0.1:1"
             include_text: false,
             include_reasoning_activity: false,
             include_output: false,
+            include_calls: false,
             history_thread_ids: vec![],
             outputs_thread_ids: Vec::new(),
         }
@@ -3487,6 +3510,7 @@ base_url="http://127.0.0.1:1"
             include_text: false,
             include_reasoning_activity: false,
             include_output: false,
+            include_calls: false,
             history_thread_ids: vec![],
             outputs_thread_ids: Vec::new(),
             history_display: false,
@@ -4183,6 +4207,7 @@ base_url="http://127.0.0.1:1"
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
+                include_calls: false,
                 history_thread_ids: Vec::new(),
                 outputs_thread_ids: Vec::new(),
                 history_display: false,
@@ -4234,6 +4259,7 @@ base_url="http://127.0.0.1:1"
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
+                include_calls: false,
                 history_thread_ids: if scoped {
                     vec![thread.clone()]
                 } else {
@@ -4318,6 +4344,7 @@ base_url="http://127.0.0.1:1"
             include_text: true,
             include_reasoning_activity: true,
             include_output: false,
+            include_calls: false,
             history_thread_ids: vec![thread.clone()],
             outputs_thread_ids: Vec::new(),
             history_display: false,
