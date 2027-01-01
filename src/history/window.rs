@@ -291,6 +291,8 @@ fn window_projected(
     let mut window_items = Vec::with_capacity(rows.len());
     for row in rows {
         let links = window_links::scan(snapshot, &row.node_id)?;
+        let provenance =
+            super::relations::projected_provenance(snapshot, &row.node_id, Some(&args.thread_id))?;
         if !args.items {
             let (body, payload_chars) = if args.excerpt_chars > 0 && row.deleted_reason.is_none() {
                 load_admitted_payload(snapshot, &row.node_id, row.payload_bytes)?
@@ -320,6 +322,7 @@ fn window_projected(
                     excerpt_chars: args.excerpt_chars,
                     item_projection: None,
                     links,
+                    provenance,
                 },
             )?;
             if source_omitted {
@@ -332,12 +335,17 @@ fn window_projected(
         let mut body: Option<serde_json::Value> = None;
         let mut payload_chars = None;
         let legacy_admission = is_legacy_admission_node(&row.node_id, &row.kind);
+        // Its descriptor is the whole record: it has no text, so no text budget applies to it.
+        let textless = matches!(
+            provenance.notification,
+            Some(crate::protocol::NotificationDescriptor::AgentSessionStartedFresh { .. })
+        );
         let item_projection = if legacy_admission {
             shellboy_protocol::history_reply::HistoryNodeItems {
                 items: Some(Vec::new()),
                 items_unavailable_reason: None,
             }
-        } else if response_budget_exhausted {
+        } else if response_budget_exhausted && !textless {
             response_budget_projection()
         } else if row.deleted_reason.is_some() {
             unavailable_projection(&row.node_id, Unavailable::Pruned)
@@ -367,12 +375,17 @@ fn window_projected(
                             Unavailable::Legacy,
                         )),
                         links,
+                        provenance,
                     },
                 )?);
                 continue;
             };
             payload_chars = Some(chars);
-            let projected = items::project(&row.node_id, &row.kind, &payload, &links.rows);
+            let projected = if textless {
+                Vec::new()
+            } else {
+                items::project(&row.node_id, &row.kind, &payload, &links.rows)
+            };
             let projection_bytes = items::projection_bytes(&projected);
             if response_projection_bytes.saturating_add(projection_bytes)
                 > items::RESPONSE_TEXT_BYTES
@@ -400,6 +413,7 @@ fn window_projected(
                             items_unavailable_reason: None,
                         }),
                         links,
+                        provenance,
                     },
                 )?);
                 continue;
@@ -424,6 +438,7 @@ fn window_projected(
                 excerpt_chars: args.excerpt_chars,
                 item_projection: Some(item_projection),
                 links,
+                provenance,
             },
         )?);
     }

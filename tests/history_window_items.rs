@@ -227,6 +227,28 @@ fn actual_window_response_budget_keeps_all_later_ordinary_nodes() {
         )
         .unwrap();
     }
+    // #823: a named session start has no text, so the exhausted text budget does not reach it.
+    db.execute_batch("INSERT INTO run(id,thread_id,state,created_at)VALUES('r','t','completed','now');INSERT INTO turn(id,thread_id,run_id,state,created_at)VALUES('u','t','r','completed','now');").unwrap();
+    append(
+        &mut db,
+        "start",
+        "event",
+        json!({"kind":"agent_session_started_fresh","start":"handoff","cause":"not_found"}),
+    );
+    db.execute("UPDATE node SET turn_id='u' WHERE id='start'", [])
+        .unwrap();
+    let after = serde_json::to_value(window(&db, &args()).unwrap()).unwrap();
+    assert_eq!(after["items"][131], nodes[131]);
+    assert_eq!(after["items"][132]["items"], json!([]));
+    assert!(
+        after["items"][132]
+            .get("items_unavailable_reason")
+            .is_none()
+    );
+    assert_eq!(
+        after["items"][132]["provenance"]["notification"],
+        json!({"kind":"agent_session_started_fresh","start":"handoff"})
+    );
     let mut retry = args();
     retry.ordinal = Some(128);
     retry.after = 3;

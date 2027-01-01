@@ -68,8 +68,7 @@ pub(crate) fn fit(response: &mut Response<Value>, slots: Slots) -> Result<(), se
                 }),
             "notification" => std::str::from_utf8(&bytes)
                 .ok()
-                .and_then(super::notification::decode)
-                .is_some(),
+                .is_some_and(super::notification::is_projected),
             _ => false,
         };
         if !valid {
