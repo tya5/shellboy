@@ -178,7 +178,8 @@ Not built: per-Turn environment injection, restarting the agent per Turn, a cred
 3. The command ends. The agent starts a cycle on its own. The handler calls `agent.turn.start` and does not read the agent's frames until Core answers; the pipe holds them, so the handler needs no buffer.
 4. Core opens a Turn in the live Run and answers `started`. The handler's outstanding `agent.turn.wait` receives the grant with `trigger: "agent"`.
 5. The handler sends no prompt and no session update. It maps the cycle's updates and permission requests to `agent.turn.append` for that claim.
-6. The cycle ends. The handler finishes the Turn with the current `background_pending`. With nothing pending, the Run completes as today.
+6. The cycle ends. The handler finishes the Turn with the current `background_pending`, still true: the ended command leaves the set only when the agent says it is idle.
+7. The agent says it is idle. The handler drops the ended command and reports `pending: false`. With nothing pending, the Run completes as today. A command that ends inside a prompted Turn and is told to the agent there takes the same way without steps 3 to 6: finish true, then idle, then `pending: false` ([Services #124](https://github.com/tya5/shellboy-services/issues/124)).
 
 **Same shape as a model Thread.** "A completed Turn keeps a Run alive only for its own shell work or ordinary current-Run completion conditions" ([control.md:658-659](control.md)). A model Thread's background shell is Core-owned work, so the driver sees it in `shell_execution`. An agent's background work is invisible to Core, so the handler reports it, and the driver treats a reported `pending` exactly like an owned running shell: the Run stays live with no Turn, a Run stop ends the work, and a later cycle opens a Turn in that Run as a `shell_ended` delivery does for a model Thread.
 
@@ -262,12 +263,12 @@ No row loses a message silently. A handler that does not declare `mid_turn_input
 
 **Services contract (`shellboy-acp-client`).** Not implemented in this change; Services follows it exactly.
 1. **Pending set.** Per session, from ACP v1 AIR events. Add the task ID on `async_task_spawned` with `taskType` `shell` or `monitor`. A `taskType: turn` task is a cycle, not pending work.
-2. **Ended tasks.** On `async_task_state_update` `completed`, `failed` or `stopped` for a `shell` or `monitor` task, mark it finished but keep it in the set until the agent's next cycle starts: the agent is notified of a finished task and that notification starts its next cycle.
-3. **Turn end.** At every `agent.turn.finish`, send `background_pending` = the set is non-empty. Before computing it, remove every task that was already finished when the cycle being finished started.
-4. **Between Turns.** With no Turn claimed, send `agent.background.report {pending}` only when non-empty-ness changes. Finished tasks stay in the set until a cycle consumes them (rule 5), so a task end alone never makes the set empty.
-5. **Agent-started cycle.** When a `taskType: turn` cycle starts and no prompt is active, record the finished tasks present now as consumed by this cycle, call `agent.turn.start`, and do not read native frames until it answers.
-   - `started`: the outstanding `agent.turn.wait` returns a grant with `trigger: "agent"` for that `turn_id`. Do not prompt, do not append a session update, do not deliver `instructions`. Map the cycle's updates and permission requests as for a prompt. When the cycle's task ends, remove the consumed tasks, then finish: `completed` → outcome completed, `failed` → outcome failed; usage unknown.
-   - `refused: turn_active`: the cycle's frames belong to the prompt in flight (the adapter merges a prompt into the running cycle or queues it). Keep reading for that prompted Turn. Remove the consumed tasks when that cycle ends, before that Turn's finish.
+2. **Ended tasks.** On `async_task_state_update` `completed`, `failed` or `stopped` for a `shell` or `monitor` task, mark it finished but keep it in the set. Finished tasks leave at the agent's own `idle` state (requested when the session is opened or loaded) with no prompt and no cycle open: by then the agent was told of them, in the Turn or in a cycle of its own. Running tasks stay. An `idle` while a prompt or a cycle is open changes nothing, as does any other state.
+3. **Turn end.** At every `agent.turn.finish`, send `background_pending` = the set is non-empty. No task is removed at a Turn's start or end.
+4. **Between Turns.** With no Turn claimed, send `agent.background.report {pending}` only when non-empty-ness changes. A task end alone never makes the set empty; the `idle` of rule 2 does.
+5. **Agent-started cycle.** When a `taskType: turn` cycle starts and no prompt is active, call `agent.turn.start`, and do not read native frames until it answers.
+   - `started`: the outstanding `agent.turn.wait` returns a grant with `trigger: "agent"` for that `turn_id`. Do not prompt, do not append a session update, do not deliver `instructions`. Map the cycle's updates and permission requests as for a prompt. When the cycle's task ends, finish: `completed` → outcome completed, `failed` → outcome failed; usage unknown.
+   - `refused: turn_active`: the cycle's frames belong to the prompt in flight (the adapter merges a prompt into the running cycle or queues it). Keep reading for that prompted Turn.
    - `refused: no_live_run`, `stopping` or `recovery_wait`: send `session/cancel` for the cycle, clear the whole set, and send `agent.background.report {pending: false}`.
    - Any other error: send `session/cancel` for the cycle and keep the set; the next finish or report carries it.
 6. **Cancellation.** On a cancellation observation for any Turn, send `session/cancel`; background tasks survive an interrupt. Finish with outcome cancelled and the current `background_pending`; Core ignores it when the Run was stopped.
@@ -276,4 +277,4 @@ No row loses a message silently. A handler that does not declare `mid_turn_input
 9. **Credentials.** Pass the launch origin once; Core attributes later calls to the current claim. Do not request a new origin for a wake Turn.
 10. **ACP v2 later.** `state_update.background` replaces the v1 events as the set, and running→idle with no outstanding prompt replaces `taskType: turn`. Core is unchanged.
 
-Not verified on a live run: that every finished `shell` or `monitor` task is followed by a cycle. If none follows, the Run stays live until the next prompt's finish, Stop, or a process exit.
+Observed with a scripted model endpoint, not proven: the agent's `idle` never came between a task's end and the cycle that told the agent of it. If no `idle` comes, the Run stays live until a later `idle`, Stop, or a process exit.
