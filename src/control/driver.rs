@@ -1333,7 +1333,7 @@ async fn next_with_clients(
                 let history_mutation = super::change_clock::HistoryMutation::since(&tx, &thread, before_selection);
                 tx.commit()?;
                 wakes.lock().unwrap().extend(reply_wakes);
-                clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), std::iter::once(thread.as_str()).chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
+                clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), std::iter::once(thread.as_str()).chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs), &[]);
                 keys.extend([super::wait::wakes::Key::Run(run), super::wait::wakes::Key::ThreadSettled(thread)]);
                 wait_wakes.publish(keys);
                 return Ok((Next::Done, choice));
@@ -1426,7 +1426,7 @@ async fn next_with_clients(
         } else {
             snapshot.input=Some(replay.load_and_commit(tx,&thread)?);
         }
-        clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs));
+        clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(committed.iter().map(String::as_str)), Some(super::change_clock::SelectedPathMutation::saved(&thread, history_mutation)), Some(&named), (!had_turn).then_some(thread.as_str()).into_iter().chain(execution.iter()).collect(), None, &[], None, None, &[], Some(&outputs), &[]);
         wait_wakes.publish(keys);Ok((Next::Ready(Box::new(snapshot)), choice))
     }).await.map_err(storage_error);
     let result = match result {
@@ -1497,7 +1497,7 @@ async fn recover_preparation(
         let recovered = recover_turn_with_outputs(&tx,&thread,&run,&turn,generation,&error,(&mut outputs,&mut notices))?;
         tx.commit()?;
         if recovered {
-            clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(notices.changed.iter().map(String::as_str)), None, None, std::iter::once(thread.as_str()).chain(notices.execution.iter()).collect(), Some(&thread), &[], None, None, &[], Some(&outputs));
+            clock.publish_terminal_with_outputs(db, std::iter::once(thread.as_str()).chain(notices.changed.iter().map(String::as_str)), None, None, std::iter::once(thread.as_str()).chain(notices.execution.iter()).collect(), Some(&thread), &[], None, None, &[], Some(&outputs), &[]);
             wait_wakes.publish(Key::recovery(thread, run, turn.clone()));
         }
         Ok((recovered.then_some(turn), notices.wake))
@@ -1759,7 +1759,7 @@ async fn recover_target(
             }
             let kept: Vec<_> = kept.into_iter().collect();
             reply_clock.publish_terminal_with_outputs(db, std::iter::once(snapshot.thread.as_str()).chain(notices.changed.iter().map(String::as_str)), None, None, std::iter::once(snapshot.thread.as_str()).chain(notices.execution.iter()).collect(), (!notice_failure).then_some(snapshot.thread.as_str()), &kept,
-                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[], Some(&outputs));
+                settled_delegated.map(|attempt| (attempt.as_str(), agent_report.and_then(|report| report.reason))), None, &[], Some(&outputs), &[]);
             wait_wakes.publish(Key::recovery(snapshot.thread, snapshot.run, snapshot.turn));
             Ok((if notice_failure { RecoveryDisposition::NoticeOnlyFailed } else if wake { RecoveryDisposition::AgentWakeFailed } else { RecoveryDisposition::Parked }, notices.wake))
         })
@@ -1930,6 +1930,7 @@ async fn try_drain_and_stop(
                 None,
                 &retired,
                 Some(&outputs),
+                &[],
             );
             Ok(owned)
         })

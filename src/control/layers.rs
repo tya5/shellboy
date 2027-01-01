@@ -923,6 +923,7 @@ mod layer_read_tests {
                     include_text: false,
                     include_reasoning_activity: false,
                     include_output: false,
+                    include_calls: false,
                     history_thread_ids: Vec::new(),
                     outputs_thread_ids: Vec::new(),
                     execution_thread_id: None,

@@ -5833,6 +5833,66 @@
       ],
       "type": "object"
     },
+    "EventOpenCall": {
+      "properties": {
+        "display": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToolCallDisplay"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "description": "Core's own; it only tells two calls apart.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "received_at": {
+          "description": "When Core received the call (RFC 3339).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "received_at"
+      ],
+      "type": "object"
+    },
+    "EventOpenCalls": {
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "calls": {
+          "description": "Oldest first.",
+          "items": {
+            "$ref": "#/definitions/EventOpenCall"
+          },
+          "type": "array"
+        },
+        "omitted": {
+          "description": "Further open calls of this Thread that did not fit.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "attempt_id",
+        "calls"
+      ],
+      "type": "object"
+    },
     "EventOutput": {
       "properties": {
         "execution_id": {
@@ -5970,6 +6030,9 @@
           },
           "type": "array"
         },
+        "include_calls": {
+          "type": "boolean"
+        },
         "include_output": {
           "type": "boolean"
         },
@@ -6090,6 +6153,20 @@
             "string",
             "null"
           ]
+        },
+        "open_calls": {
+          "description": "Complete for the asked Threads at `change_cursor`, oldest first; absent when not\nasked for and on a page with `more`.",
+          "items": {
+            "$ref": "#/definitions/EventOpenCalls"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "open_calls_incomplete": {
+          "description": "A Thread with open calls did not fit `open_calls`.",
+          "type": "boolean"
         },
         "output": {
           "items": {
@@ -24659,6 +24736,20 @@
             "string",
             "null"
           ]
+        },
+        "open_calls": {
+          "description": "Complete for the asked Threads at `change_cursor`, oldest first; absent when not\nasked for and on a page with `more`.",
+          "items": {
+            "$ref": "#/definitions/EventOpenCalls"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "open_calls_incomplete": {
+          "description": "A Thread with open calls did not fit `open_calls`.",
+          "type": "boolean"
         },
         "output": {
           "items": {

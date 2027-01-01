@@ -728,7 +728,7 @@ pub(crate) async fn execute_request<C: RequestCaller>(
                             tx.commit()?;
                             if let Some(clock) = &reply_clock {
                                 let holds: &[&str] = if retired { &[reply_thread.as_str()] } else { &[] };
-                                clock.publish_terminal_with_outputs(db, [reply_thread.as_str()], None, None, vec![], None, &kept, None, None, holds, Some(&outputs));
+                                clock.publish_terminal_with_outputs(db, [reply_thread.as_str()], None, None, vec![], None, &kept, None, None, holds, Some(&outputs), &[]);
                             }
                             return Ok(Admission::RunCeilingReached);
                         }

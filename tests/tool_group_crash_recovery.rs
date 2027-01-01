@@ -537,6 +537,7 @@ async fn sigkill_real_owner_during_native_shell_then_first_post_has_adjacent_pai
                 change_cursor,
                 timeout_ms: 30_000,
                 include_output: true,
+                include_calls: false,
                 include_text: false,
                 include_reasoning_activity: false,
                 history_thread_ids: Vec::new(),

@@ -49,7 +49,13 @@ pub(super) struct SubscribedPage {
     pub named_unit: Option<u64>,
     pub named_fence: Option<NamedRequestFenceResult>,
     pub execution: Option<Arc<ThreadExecutionChange>>,
+    /// Absent unless asked for, and on a cut page.
+    pub open_calls: Option<OpenCallsPage>,
+    pub open_calls_changed: bool,
 }
+
+mod open_calls;
+pub(super) use open_calls::{OpenCallsGuard, OpenCallsPage};
 
 pub(crate) struct ReplySettlement<'a> {
     clock: &'a ChangeClock,
@@ -120,6 +126,7 @@ struct TerminalEffects<'a> {
         Option<shellboy_protocol::agent::AgentFailureReason>,
     )>,
     output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
+    deleted: &'a [String],
 }
 
 pub(super) struct SavedReplyEnd<'a> {
@@ -352,6 +359,7 @@ struct Inner {
     attempt_ends: VecDeque<EventAttemptEnd>,
     attempt_end_floor: u64,
     replies: HashMap<String, ReplyPermit>,
+    open_calls: open_calls::OpenCalls,
 }
 
 impl Inner {
@@ -1081,6 +1089,10 @@ impl ChangeClock {
                 keys.push(Key::Execution(id.into()));
             }
         }
+        for thread in terminal.as_ref().map_or(&[][..], |cut| cut.deleted) {
+            let seq = inner.seq;
+            inner.open_calls.delete(thread, seq);
+        }
         if inner.execution_floor > old_execution_floor {
             keys.push(Key::ExecutionCoverage);
         }
@@ -1585,6 +1597,7 @@ impl ChangeClock {
             output_limit,
             holds,
             None,
+            &[],
         );
     }
 
@@ -1602,6 +1615,7 @@ impl ChangeClock {
         output_limit: Option<shellboy_protocol::history_reply::AttemptOutputLimit>,
         holds: &[&str],
         outputs: Option<&'a super::outputs::Batch>,
+        deleted: &[String],
     ) {
         let revisions: Vec<_> = kept
             .iter()
@@ -1627,6 +1641,7 @@ impl ChangeClock {
                 revisions: &revisions,
                 delegated,
                 output_limit,
+                deleted,
             }),
             outputs.map(|batch| (db, batch)),
         );
@@ -2159,24 +2174,36 @@ impl ChangeClock {
         inner.by_thread.get(thread).copied().unwrap_or(inner.floor)
     }
     /// The head and, when asked for, everything retained: for a client with no position.
+    pub(super) fn wait_snapshot(
+        &self,
+        args: &crate::protocol::EventsWaitArgs,
+    ) -> (
+        u64,
+        Vec<EventLiveText>,
+        Vec<EventReasoningActivity>,
+        Option<OpenCallsPage>,
+    ) {
+        let inner = self.lock();
+        let (head, text, activity) = inner.snapshot(
+            &args.thread_ids,
+            args.include_text,
+            args.include_reasoning_activity,
+        );
+        let calls = args
+            .include_calls
+            .then(|| inner.open_calls_page(&args.thread_ids));
+        (head, text, activity, calls)
+    }
+    #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+    #[cfg(test)]
     pub(crate) fn snapshot(
         &self,
         filter: &[String],
         include_text: bool,
         include_reasoning_activity: bool,
     ) -> (u64, Vec<EventLiveText>, Vec<EventReasoningActivity>) {
-        let inner = self.lock();
-        let text = if include_text {
-            inner.live_text(0, inner.seq, filter).0
-        } else {
-            Vec::new()
-        };
-        let activity = if include_reasoning_activity {
-            inner.reasoning_activity_since(filter, 0, inner.seq).0
-        } else {
-            Vec::new()
-        };
-        (inner.seq, text, activity)
+        self.lock()
+            .snapshot(filter, include_text, include_reasoning_activity)
     }
     /// `None` when `after` is ahead of the clock (a forged or corrupt cursor).
     #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -2316,6 +2343,11 @@ impl ChangeClock {
                 NamedCoverage::Gap => Some(gap()),
             }
         });
+        let cut = matches!(&poll, Some(Poll::Ready { more: true, .. }));
+        let open_calls =
+            (args.include_calls && !cut).then(|| inner.open_calls_page(&args.thread_ids));
+        let open_calls_changed =
+            args.include_calls && inner.open_calls_changed(after, &args.thread_ids);
         let named_fence = match (&poll, join, args.named_request_recipient.as_deref()) {
             (Some(Poll::Ready { .. }), Some(join), Some(name)) => {
                 Some(inner.join_named_fence(name, after, join))
@@ -2329,6 +2361,8 @@ impl ChangeClock {
             execution,
             named_unit,
             named_fence,
+            open_calls,
+            open_calls_changed,
         }
     }
 }
@@ -2341,6 +2375,25 @@ enum NamedCoverage {
 }
 
 impl Inner {
+    fn snapshot(
+        &self,
+        filter: &[String],
+        include_text: bool,
+        include_reasoning_activity: bool,
+    ) -> (u64, Vec<EventLiveText>, Vec<EventReasoningActivity>) {
+        let text = if include_text {
+            self.live_text(0, self.seq, filter).0
+        } else {
+            Vec::new()
+        };
+        let activity = if include_reasoning_activity {
+            self.reasoning_activity_since(filter, 0, self.seq).0
+        } else {
+            Vec::new()
+        };
+        (self.seq, text, activity)
+    }
+
     fn mark_execution(&mut self, cap: usize, thread: &str, seq: u64) {
         let previous = self.execution_marks.get(thread).map_or(0, |p| p.0);
         self.execution_marks.insert(thread.into(), (seq, previous));
@@ -3948,6 +4001,8 @@ mod tests {
             panic!("expected ready")
         };
         let reply = serde_json::to_vec(&shellboy_protocol::event_reply::EventsWaitResult {
+            open_calls: None,
+            open_calls_incomplete: false,
             named_request_changes: None,
             execution_change: None,
             named_request_fence: None,
@@ -4004,6 +4059,7 @@ mod tests {
                     timeout_ms: 600_000,
                     include_text,
                     include_output: false,
+                    include_calls: false,
                     history_thread_ids: Vec::new(),
                     outputs_thread_ids: Vec::new(),
                     history_display: false,
@@ -4076,6 +4132,7 @@ mod tests {
                 include_text: true,
                 include_reasoning_activity: false,
                 include_output: false,
+                include_calls: false,
                 history_thread_ids: Vec::new(),
                 outputs_thread_ids: Vec::new(),
                 history_display: false,
@@ -4140,6 +4197,7 @@ mod tests {
                     include_text: true,
                     include_reasoning_activity: false,
                     include_output: false,
+                    include_calls: false,
                     history_thread_ids: Vec::new(),
                     outputs_thread_ids: Vec::new(),
                     history_display: false,
@@ -4187,6 +4245,7 @@ mod tests {
                     include_text: false,
                     include_reasoning_activity: false,
                     include_output: false,
+                    include_calls: false,
                     history_thread_ids: Vec::new(),
                     outputs_thread_ids: Vec::new(),
                     history_display: false,
@@ -4244,6 +4303,7 @@ mod tests {
                     include_text: false,
                     include_reasoning_activity: true,
                     include_output: false,
+                    include_calls: false,
                     history_thread_ids: Vec::new(),
                     outputs_thread_ids: Vec::new(),
                     history_display: false,
@@ -4311,6 +4371,7 @@ mod tests {
                     include_text,
                     include_reasoning_activity: false,
                     include_output: false,
+                    include_calls: false,
                     history_thread_ids: Vec::new(),
                     outputs_thread_ids: Vec::new(),
                     history_display: false,

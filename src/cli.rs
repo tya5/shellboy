@@ -435,7 +435,7 @@ pub enum EventsCommand {
 }
 #[derive(Debug, Clone, Args)]
 #[command(
-    after_help = "Without --change-cursor the call returns a baseline cursor at once. Reuse result.change_cursor with --change-cursor. status=resync_required means re-read everything you show (owner restarted or the cursor fell out of the bounded window). Changes are hints that coalesce; read saved facts with thread get, history list, shell list, turn get. Up to 64 --thread filters. Clients must use an owner advertising the same protocol version. --text also returns unsaved answer text in live_text; reasoning content is excluded. --reasoning-activity returns active attempts without model text (status=text when an activity observation is new): a lossy preview for UI clients, never saved. reasoning_activity.elapsed_ms is local attempt elapsed time; received_bytes is observed UTF-8 reasoning bytes, not tokens, and is omitted while unknown. It never contains reasoning content. On gap=true, a new attempt_id or an attempt no longer listed, discard what you showed. Saved output is what stays."
+    after_help = "Without --change-cursor the call returns a baseline cursor at once. Reuse result.change_cursor with --change-cursor. status=resync_required means re-read everything you show (owner restarted or the cursor fell out of the bounded window). Changes are hints that coalesce; read saved facts with thread get, history list, shell list, turn get. Up to 64 --thread filters. Clients must use an owner advertising the same protocol version. --text also returns unsaved answer text in live_text; reasoning content is excluded. --reasoning-activity returns active attempts without model text (status=text when an activity observation is new): a lossy preview for UI clients, never saved. reasoning_activity.elapsed_ms is local attempt elapsed time; received_bytes is observed UTF-8 reasoning bytes, not tokens, and is omitted while unknown. It never contains reasoning content. On gap=true, a new attempt_id or an attempt no longer listed, discard what you showed. Saved output is what stays. --calls returns the calls external agents run now in open_calls (status=text when that list changed), complete for the asked Threads; it is absent while more=true: keep the list you have. omitted counts calls that did not fit, and open_calls_incomplete=true means a Thread was left out, so its absence does not mean that nothing runs."
 )]
 pub struct EventsWaitOptions {
     /// Cursor from a previous events wait; omit for a baseline.
@@ -455,6 +455,9 @@ pub struct EventsWaitOptions {
     /// Also return which shell executions committed output (IDs only); read it with shell read.
     #[arg(long)]
     pub output: bool,
+    /// Also return the calls external agents run now, each with its label and start time.
+    #[arg(long)]
+    pub calls: bool,
 }
 #[derive(Debug, Clone, Subcommand)]
 pub enum UsageCommand {
@@ -3114,6 +3117,7 @@ impl Cli {
                 include_text: a.text,
                 include_reasoning_activity: a.reasoning_activity,
                 include_output: a.output,
+                include_calls: a.calls,
                 history_thread_ids: Vec::new(),
                 outputs_thread_ids: Vec::new(),
                 history_display: false,

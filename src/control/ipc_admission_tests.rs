@@ -692,6 +692,7 @@ async fn events_wait_probe_closes_when_the_wait_ends_unregistered() {
         include_text: true,
         include_reasoning_activity: false,
         include_output: false,
+        include_calls: false,
         history_display: true,
         named_request_recipient: None,
         named_request_fence: None,

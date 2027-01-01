@@ -1766,6 +1766,7 @@ impl Store {
                 None,
                 &hold_threads,
                 Some(&result.outputs),
+                &result.deleted_threads,
             );
             for thread in &result.deleted_threads {
                 self.change_clock.retire_thread_reply(thread);
@@ -1806,6 +1807,7 @@ impl Store {
             None,
             &holds,
             Some(&effects.outputs),
+            &effects.deleted_threads,
         );
     }
 

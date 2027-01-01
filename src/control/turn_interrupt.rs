@@ -655,6 +655,7 @@ mod tests {
                 include_text: false,
                 include_reasoning_activity: false,
                 include_output: false,
+                include_calls: false,
                 history_thread_ids: vec![thread.clone()],
                 outputs_thread_ids: Vec::new(),
                 history_display: true,

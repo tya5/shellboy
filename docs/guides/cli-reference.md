@@ -846,7 +846,7 @@ timeout authorizes replay or interruption.
 ## Change hints: `events wait` (#243)
 
 `shellboy events wait [--change-cursor CURSOR] [--thread THREAD ...] [--timeout-ms N] [--text]
-[--reasoning-activity] [--output]` is a receipt-free long-poll. It answers "which Threads changed after this cursor?" without
+[--reasoning-activity] [--output] [--calls]` is a receipt-free long-poll. It answers "which Threads changed after this cursor?" without
 reading saved data, so a client can stop polling `run get` / `turn get` / `shell list`
 on a timer and read them only after a hint.
 
@@ -863,6 +863,7 @@ on a timer and read them only after a hint.
 | `shell_placement_changes` | Present when nonempty; up to 64 `{thread_id, execution_id, seq}` entries for successful explicit foreground releases to background. Uses the same `--thread` filter and cursor; absent on baseline, timeout and resync. It carries no Shell state; read current placement with `shellboy shell get --execution EXECUTION_ID` |
 | `live_text` | Only with `--text`; non-reasoning answer deltas only, never reasoning content |
 | `reasoning_activity` | Only with `--reasoning-activity`; bounded attempt metadata, never reasoning content |
+| `open_calls`, `open_calls_incomplete` | Only with `--calls`; the calls external agents run now ([below](#calls-external-agents-run-now---calls-820)) |
 
 Successful `layer.add`, `layer.update`, and `layer.remove` return `outcome` as
 `changed` or `unchanged`. An update without a source that leaves values the same,
@@ -934,6 +935,24 @@ room frees up. A looping client can get `Local IPC work capacity is busy` at onc
 That is routine and nothing was applied: keep the preview and poll again with the same cursor. Each
 attempt keeps at most 64 KiB of text; text unread when an attempt ends is gone. When you add a Thread to
 `--thread`, take a new baseline.
+
+### Calls external agents run now: `--calls` (#820)
+
+A call of an external agent is not in History while it runs. `--calls` shows it from the moment Shellboy accepts the call
+until it accepts the result, or until the attempt ends. `open_calls` has one entry per Thread,
+`{thread_id, attempt_id, calls, omitted}`, and each call is `{id, name, display, received_at}`. `display`
+holds the call's `description` and `argument_excerpt`, as in saved history, and is absent when its arguments have
+neither. `received_at` is when Shellboy received the call. Example:
+`{"id":"01J...","name":"Bash","display":{"description":"Run the tests","argument_excerpt":"make test"},"received_at":"2027-01-01T04:00:00+00:00"}`.
+
+Each reply carries the complete list for the Threads you asked about; replace the one you show. An empty list means
+no such call runs. Two exceptions: with `more: true` the list is absent, so keep yours and continue; with
+`open_calls_incomplete: true` a Thread did not fit, so its absence does not mean that nothing runs. `omitted` counts
+further calls of a listed Thread. A change of the list alone returns `status: "text"`. A wait can also
+return the same list again, for example when another Thread's agent ended after your cursor. A call leaves the list when its
+result is accepted or its attempt ends. Leaving does not mean that the call was saved: the save can come later, for example
+after text still being written, and when a save fails or the attempt is cut off there can be no History row for the call
+at all. Read History for what was saved.
 
 ### Live reasoning activity (#275)
 
