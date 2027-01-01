@@ -221,7 +221,7 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
     let config = root.path().join("config.toml");
     std::fs::write(
         &config,
-        format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=0\n[connections.fixture.extra_body]\nservice_tier=\"flex\"\n"),
+        format!("default_connection=\"fixture\"\ndefault_model=\"fixture\"\n[connections.fixture]\nbase_url={url:?}\nresponse_max_retries=0\n[connections.fixture.extra_body]\nservice_tier=\"flex\"\n[connections.agent_fixture]\nkind=\"agent\"\nhandler.command=[\"unused-fixture-handler\"]\n"),
     )
     .unwrap();
     let data = root.path().join("data");
@@ -321,6 +321,12 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
         rebuilt.push(result);
     }
     let captured: Value = serde_json::from_slice(&sent[1]).unwrap();
+    // The pre-split system text must keep its wire bytes for existing model caches.
+    let preamble = captured["input"][0]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(
+        sha256(preamble.as_bytes()),
+        "036dec403b84a5be6c5df6fa6594cbc677cf8ccb93cfeb3a7a02c89e644087e0"
+    );
     let captured_item = shell_item(&captured, "first");
     let captured_shell: Value =
         serde_json::from_str(captured_item["output"].as_str().unwrap()).unwrap();
@@ -403,6 +409,24 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
     assert!(projected["total"].is_null());
     assert!(projected.get("body").is_none());
     assert!(!projected["unknown"].as_array().unwrap().is_empty());
+
+    // Switching the Thread does not rewrite the earlier model attempt.
+    request(
+        &control,
+        Command::ThreadSet(Box::new(ThreadSetArgs {
+            thread_id: Some(thread.clone()),
+            connection: Some("agent_fixture".into()),
+            ..Default::default()
+        })),
+    )
+    .await;
+    let agent_next = inspect(&loaded, &options(&thread, None, None, true)).unwrap();
+    assert_eq!(agent_next["connection"], "agent_fixture");
+    assert_eq!(agent_next["form"], "canonical");
+    let agent_system = &agent_next["items"][0];
+    assert_eq!(agent_system["role"], "system");
+    assert!(agent_system["chars"].as_u64().unwrap() < next["items"][0]["chars"].as_u64().unwrap());
+    assert_ne!(agent_system["sha256"], next["items"][0]["sha256"]);
 
     control.shutdown().await.unwrap();
     owner.shutdown().await.unwrap();

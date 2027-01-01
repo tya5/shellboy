@@ -2529,6 +2529,10 @@ mod tests {
                                 "{attachments:?}"
                             );
                             assert_eq!(grant["session"], json!({"mode":"fresh"}));
+                            assert_eq!(
+                                grant["instructions"].as_str().unwrap().split("\n\n").next(),
+                                Some(crate::control::request_parts::AGENT_PREAMBLE)
+                            );
                             assert_eq!(grant["model"], "fixture/careful");
                             let edited = invoke(
                                 Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
@@ -5769,8 +5773,9 @@ mod tests {
                             assert_eq!(grant["session"], json!({"mode":"handoff"}));
                             // Core renders the text (#715): preamble, then layers, then the handoff line.
                             let rendered = grant["instructions"].as_str().unwrap();
-                            assert!(
-                                rendered.starts_with(crate::control::request_parts::CORE_PREAMBLE)
+                            assert_eq!(
+                                rendered.split("\n\n").next(),
+                                Some(crate::control::request_parts::AGENT_PREAMBLE)
                             );
                             assert!(rendered.ends_with("Page History as needed."));
                             // Hand the exact granted text to the harness, which checks History against it.

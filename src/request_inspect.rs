@@ -7,8 +7,8 @@ use crate::{
     config::{Config, LoadedConfig, PathEnvironment},
     control::replay::{AgentInput, AgentInputWitness, PathWitness, load_for_inspection},
     control::request_parts::{
-        ContextLine, context_item, has_attachment_ref, last_saved_context, leading_items,
-        same_context, strip_local,
+        AGENT_PREAMBLE, CORE_PREAMBLE, ContextLine, context_item, has_attachment_ref,
+        last_saved_context, leading_items, same_context, strip_local,
     },
     model::http::HttpModelClient,
 };
@@ -469,11 +469,15 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
         parts.push(Part::Unknown(reason));
     };
     let captured = plan.instructions.as_ref();
-    let preamble = captured
-        .and_then(|head| head.preamble.as_deref())
-        .or_else(|| {
-            (plan.source == "next").then_some(crate::control::request_parts::CORE_PREAMBLE)
-        });
+    let connection = config.connections.get(&plan.profile);
+    let agent = connection.is_some_and(|connection| connection.agent.is_some());
+    let preamble = if plan.source == "next" && agent {
+        Some(AGENT_PREAMBLE)
+    } else {
+        captured
+            .and_then(|head| head.preamble.as_deref())
+            .or_else(|| (plan.source == "next").then_some(CORE_PREAMBLE))
+    };
     if preamble.is_none() {
         note(
             &mut parts,
@@ -588,7 +592,11 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
             crate::model::cache_diagnostics::apply_request(&mut request, enabled, id);
         }
         crate::model::configure_shell_description(&mut request, config.shell.describe_calls);
-        match config.connections.get(&plan.profile) {
+        match connection {
+            Some(_) if agent => {
+                unknown.push("wire form: agent connections do not send model HTTP requests".into());
+                None
+            }
             Some(connection) => {
                 let client = HttpModelClient::for_connection(&plan.profile, connection.clone())
                     .map_err(|error| fail("config_invalid", error.message))?;
