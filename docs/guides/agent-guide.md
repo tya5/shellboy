@@ -191,12 +191,11 @@ Model shells inherit `SHELLBOY_THREAD_ID`, `SHELLBOY_RUN_ID`, `SHELLBOY_TURN_ID`
 CLI arguments that target a Thread, message, Run, or shell execution accept either the full ID or a unique prefix of at least 8 characters. Prefix lookup is exact and case-sensitive: ambiguous or bounded-scan-truncated prefixes are rejected with bounded candidates; add characters when asked rather than assuming uniqueness. No fuzzy correction occurs. An empty string is not an ID and passes through unchanged to preserve the command's existing empty-value meaning; non-empty values shorter than eight characters are rejected. IDs returned by Shellboy remain full IDs, and wire requests use only full IDs. If the owner does not advertise `id.resolve`, use the full ID or update the owner; do not retry with a guessed ID.
 
 
-To run a command yourself, call the Shellboy shell tool directly in a Core model Thread, or use your native tools in an external agent Thread. `message send` accepts a request for a recipient; it does not execute the command described in that request. When using the Shellboy shell tool, reading the `execution_id` of the shell that ran the sending CLI returns the acceptance JSON. Reading a shell executed by the recipient requires the different ID returned by that recipient's shell tool. Receiving a background launch ID and using a subsequent shell tool call for `shell get/read` is normal two-step usage. `message send` itself is a CLI command inside the shell tool, not a separate route mutually exclusive with “shell execution.” Sending to your own Thread adds input to your own conversation; it does not start another agent.
+To run a command yourself, use the Shellboy shell tool in a Core model Thread or your native tools in an external agent Thread. `shellboy message send` routes conversation text; it does not execute a command described in that text. Sending to your own Thread adds input to the same conversation; it does not start another agent.
 
-A shell starts in its Thread's saved cwd. Threads separate history and cwd, not
-filesystem access. Divide file ownership when editing concurrently. See [Working
-instructions and conflicts](#working-instructions-and-conflicts) for AGENTS selection
-and snapshot lifetime.
+For Core-managed shells, the `execution_id` of the shell that ran `message send` identifies that CLI process and its acceptance JSON, not work launched by the recipient. Use the actual work execution ID with `shellboy shell get` or `shellboy shell read`.
+
+Core-managed shells start in their Thread's saved cwd. Threads separate History and cwd, not filesystem access; divide file ownership when editing concurrently. An external agent's native tools follow its own runner's working-directory and sandbox policies. See [Working instructions and conflicts](#working-instructions-and-conflicts) for AGENTS selection and snapshot lifetime.
 
 When you want the user to open a file or folder, write its absolute `file://` URL (for example, `file:///Users/me/report.md`); ordinary mentions of paths do not need this prefix.
 
