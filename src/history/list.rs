@@ -1,6 +1,6 @@
 //! Selected-path list filters, cursor binding and row projection.
 use super::*;
-use crate::protocol::{HistoryListValidation, NotificationDescriptor};
+use crate::protocol::HistoryListValidation;
 use sha2::{Digest, Sha256};
 
 pub fn list_nodes(
@@ -294,6 +294,7 @@ pub(super) struct AdmittedSnippet<'a> {
     pub excerpt_chars: u32,
     pub item_projection: Option<shellboy_protocol::history_reply::HistoryNodeItems>,
     pub links: window_links::Links,
+    pub provenance: shellboy_protocol::history_reply::NodeProvenance,
 }
 
 pub(super) fn history_snippet_with_items(
@@ -313,6 +314,7 @@ pub(super) fn history_snippet_with_items(
         excerpt_chars,
         item_projection,
         links,
+        provenance,
     } = admitted;
     let (excerpt, excerpt_omitted, excerpt_truncated) =
         project_excerpt(body, deleted_reason.as_deref(), excerpt_chars);
@@ -322,16 +324,6 @@ pub(super) fn history_snippet_with_items(
         None
     };
     let executions_truncated = !links.exact || links.count > links.rows.len() as u64;
-    let provenance = super::relations::projected_provenance(connection, &node_id, Some(thread_id))?;
-    // This record has no text, so nothing of it is unavailable once it is named.
-    let item_projection = item_projection.map(|mut projection| {
-        if let (Some(items), Some(NotificationDescriptor::AgentSessionStartedFresh { .. })) =
-            (&mut projection.items, &provenance.notification)
-        {
-            items.clear();
-        }
-        projection
-    });
     Ok(HistorySnippet {
         cwd,
         item_projection,

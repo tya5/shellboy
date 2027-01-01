@@ -11,45 +11,48 @@ pub(super) fn descriptor(
     db: &Connection,
     node: &str,
 ) -> rusqlite::Result<Option<NotificationDescriptor>> {
-    let raw: Option<Option<String>> = db
+    let source: Option<(bool, Option<String>)> = db
         .query_row(
-            "SELECT CASE WHEN octet_length(e.semantic_json)<=?2 THEN e.semantic_json
+            "SELECT n.notification_event_id IS NOT NULL,
+                CASE WHEN n.notification_event_id IS NULL
+                     THEN CASE WHEN n.import_origin_json IS NULL AND n.payload_bytes BETWEEN 1 AND ?2
+                               THEN n.payload_json END
+                     WHEN octet_length(e.semantic_json)<=?2 THEN e.semantic_json
                      WHEN e.kind='context_changed' AND octet_length(e.semantic_json)<=?3
                      THEN CASE WHEN json_valid(e.semantic_json)
                                THEN CASE WHEN json_extract(e.semantic_json,'$.kind')='turn_started'
                                          THEN e.semantic_json END END END
-         FROM node n JOIN turn t ON t.id=n.turn_id JOIN event e ON e.id=n.notification_event_id
-         WHERE n.id=?1 AND n.kind='event' AND t.thread_id=e.target_thread_id",
+         FROM node n JOIN turn t ON t.id=n.turn_id
+         LEFT JOIN event e ON e.id=n.notification_event_id AND e.target_thread_id=t.thread_id
+         WHERE n.id=?1 AND n.kind='event'",
             rusqlite::params![
                 node,
                 MAX_NOTIFICATION_SNAPSHOT_BYTES as i64,
                 MAX_TURN_STARTED_SNAPSHOT_BYTES as i64
             ],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    if let Some(raw) = raw {
-        return Ok(raw.as_deref().and_then(decode));
-    }
-    let own: Option<String> = db
-        .query_row(
-            "SELECT payload_json FROM node
-         WHERE id=?1 AND kind='event' AND turn_id IS NOT NULL AND notification_event_id IS NULL
-           AND import_origin_json IS NULL AND payload_json IS NOT NULL
-           AND payload_bytes BETWEEN 1 AND ?2",
-            rusqlite::params![node, MAX_NOTIFICATION_SNAPSHOT_BYTES as i64],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(own.as_deref().and_then(decode_session_start))
+    Ok(match source {
+        Some((true, Some(snapshot))) => decode(&snapshot),
+        Some((false, Some(payload))) => decode_session_start(&payload),
+        _ => None,
+    })
+}
+
+/// A descriptor this module projected, read back from the encoded response.
+pub(super) fn is_projected(raw: &str) -> bool {
+    decode(raw).or_else(|| decode_session_start(raw)).is_some()
 }
 
 /// The one kind whose payload is itself the closed fact. The saved `cause` must be a known one
-/// but is not published.
+/// but is not published; the typed decode refuses any other field or value.
 fn decode_session_start(raw: &str) -> Option<NotificationDescriptor> {
     let mut value = crate::unique_json::parse(raw.as_bytes()).ok()?;
     let fields = value.as_object_mut()?;
-    if fields.get("kind")?.as_str()? != "agent_session_started_fresh" {
+    if fields.get("kind")?.as_str()? != "agent_session_started_fresh"
+        || fields.values().any(Value::is_null)
+    {
         return None;
     }
     if let Some(cause) = fields.remove("cause")
@@ -60,7 +63,7 @@ fn decode_session_start(raw: &str) -> Option<NotificationDescriptor> {
     {
         return None;
     }
-    admit(value)
+    serde_json::from_value(value).ok()
 }
 
 pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
@@ -68,20 +71,12 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
         return None;
     }
     let value = crate::unique_json::parse(raw.as_bytes()).ok()?;
-    if raw.len() > MAX_NOTIFICATION_SNAPSHOT_BYTES && !projected_turn_start(value.as_object()?) {
-        return None;
-    }
-    admit(value)
-}
-
-fn projected_turn_start(fields: &serde_json::Map<String, Value>) -> bool {
-    fields.get("kind").and_then(Value::as_str) == Some("turn_started")
-        && fields.contains_key("input_operation_id")
-}
-
-fn admit(value: Value) -> Option<NotificationDescriptor> {
     let fields = value.as_object()?;
     let kind = fields.get("kind")?.as_str()?;
+    let projected_turn_start = kind == "turn_started" && fields.contains_key("input_operation_id");
+    if raw.len() > MAX_NOTIFICATION_SNAPSHOT_BYTES && !projected_turn_start {
+        return None;
+    }
     let allowed: &[&str] = match kind {
         "turn_started" => &["kind", "input_operation_id"],
         "recovery_resumed" => &["kind"],
@@ -89,7 +84,6 @@ fn admit(value: Value) -> Option<NotificationDescriptor> {
         "instructions_observed" => &["kind", "observation"],
         "thread_settings_changed" => &["kind", "changed_fields", "agent_background_ended"],
         "shell_ended" => &["kind", "execution_id", "state", "exit_code"],
-        "agent_session_started_fresh" => &["kind", "start"],
         _ => return None,
     };
     if fields.keys().any(|key| !allowed.contains(&key.as_str()))
@@ -98,7 +92,7 @@ fn admit(value: Value) -> Option<NotificationDescriptor> {
         return None;
     }
     match kind {
-        "turn_started" if projected_turn_start(fields) => {
+        "turn_started" if projected_turn_start => {
             let id = fields.get("input_operation_id")?.as_str()?;
             if id.is_empty() || id.len() > MAX_OPAQUE_TOKEN_BYTES {
                 return None;
@@ -229,13 +223,20 @@ mod tests {
             db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").unwrap().query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?))).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
         };
         assert_eq!(objects(&fresh), objects(&upgraded));
-        fresh.execute_batch("PRAGMA foreign_keys=ON; INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('creator','/synthetic','/synthetic','p','m','now'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','creator','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('t','creator','r','completed','now'); INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,semantic_json,created_at) VALUES('e','context_changed','{}','creator','{}','{\"kind\":\"turn_started\"}','now'); INSERT INTO node(id,turn_id,kind,created_at,payload_json,notification_event_id) VALUES('n','t','event','now','{}','e'); INSERT INTO delivery(event_id,recipient_id,state) VALUES('e','r','pending');").unwrap();
-        let original = descriptor(&fresh, "n").unwrap().unwrap();
-        fresh.execute("DELETE FROM delivery", []).unwrap();
-        assert_eq!(descriptor(&fresh, "n").unwrap(), Some(original));
-        assert!(fresh.execute("DELETE FROM event WHERE id='e'", []).is_err());
+        // The reader knows the current schema only.
+        let current = Connection::open_in_memory().unwrap();
+        crate::storage::bootstrap_current(&current).unwrap();
+        current.execute_batch("PRAGMA foreign_keys=ON; INSERT INTO thread(id,cwd,agents_path,profile_id,model_id,updated_at) VALUES('creator','/synthetic','/synthetic','p','m','now'); INSERT INTO run(id,thread_id,state,created_at) VALUES('r','creator','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('t','creator','r','completed','now'); INSERT INTO event(id,kind,source_json,target_thread_id,payload_ref_json,semantic_json,created_at) VALUES('e','context_changed','{}','creator','{}','{\"kind\":\"turn_started\"}','now'); INSERT INTO node(id,turn_id,kind,created_at,payload_json,notification_event_id) VALUES('n','t','event','now','{}','e'); INSERT INTO delivery(event_id,recipient_id,state) VALUES('e','r','pending');").unwrap();
+        let original = descriptor(&current, "n").unwrap().unwrap();
+        current.execute("DELETE FROM delivery", []).unwrap();
+        assert_eq!(descriptor(&current, "n").unwrap(), Some(original));
+        assert!(
+            current
+                .execute("DELETE FROM event WHERE id='e'", [])
+                .is_err()
+        );
         assert_eq!(
-            fresh
+            current
                 .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
                     .get::<_, i64>(
                     0
@@ -267,6 +268,8 @@ mod tests {
         for raw in [
             r#"{"kind":"turn_started","secret":"sentinel"}"#,
             r#"{"kind":"future"}"#,
+            // Admitted from the node's own payload only, never from a linked snapshot.
+            r#"{"kind":"agent_session_started_fresh"}"#,
             r#"{"kind":"instructions_observed","observation":null}"#,
             r#"{"kind":"thread_settings_changed","changed_fields":["cwd","cwd"]}"#,
         ] {

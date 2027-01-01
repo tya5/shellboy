@@ -147,5 +147,7 @@ its own row here and its own reason.
 The decoder takes one shape with optional `start` and `cause`: v0.26 to v0.28
 saved only `kind`. Unknown values, other fields, nulls and duplicate keys are
 refused, and the row stays `unavailable`. `start` is published; `cause` is not,
-because no client shows it. An admitted row has an empty item list in
-`history.window`. There is no event row, migration or rewrite of saved records.
+because no client shows it. The linked-snapshot decoder refuses this kind: one
+lookup picks either the linked snapshot or the own payload, never both. An
+admitted row has an empty item list in `history.window`, also after the page's
+text budget is spent, because it has no text. There is no event row, migration or rewrite of saved records.
