@@ -470,8 +470,9 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
     };
     let captured = plan.instructions.as_ref();
     let connection = config.connections.get(&plan.profile);
-    let agent = connection.is_some_and(|connection| connection.agent.is_some());
-    let preamble = if plan.source == "next" && agent {
+    let agent_preview =
+        plan.source == "next" && connection.is_some_and(|connection| connection.agent.is_some());
+    let preamble = if agent_preview {
         Some(AGENT_PREAMBLE)
     } else {
         captured
@@ -593,7 +594,7 @@ fn assemble(config: &Config, tx: &Connection, plan: Plan) -> Result<Assembled> {
         }
         crate::model::configure_shell_description(&mut request, config.shell.describe_calls);
         match connection {
-            Some(_) if agent => {
+            Some(_) if agent_preview => {
                 unknown.push("wire form: agent connections do not send model HTTP requests".into());
                 None
             }
