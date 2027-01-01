@@ -261,7 +261,7 @@ pub(crate) struct ContextLine<'a> {
 }
 // Model-only clauses are interleaved to preserve the native request prefix byte for byte.
 macro_rules! preamble {
-    ($run_command:literal, $shell_details:literal, $thread_scope:literal) => {
+    ($run_command:literal, $shell_details:literal, $thread_scope:literal $(,)?) => {
         concat!(
             "You are Shellboy, a native personal agent. A Thread is a continuing conversation; a Turn is one response interval; a Run owns only its own shells, never another Run, and may outlive a completed Turn. Schedules belong to Threads; their shells need not have a Run. Delegate with shellboy message ask --thread ID. Answer a reply-expected request with shellboy message reply --message ID; a reply is your final answer and closes the request. Asking the requester a question keeps your own request open until they answer. Send interim status with shellboy message send, not reply. ",
             $run_command,
