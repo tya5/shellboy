@@ -21,7 +21,8 @@ use model::request_path::{
 };
 use overflow::OverflowBudget;
 pub(crate) use request::{
-    CORE_PREAMBLE, ContextLine, context_item, last_saved_context, leading_items, same_context,
+    AGENT_PREAMBLE, CORE_PREAMBLE, ContextLine, context_item, last_saved_context, leading_items,
+    same_context,
 };
 use request::{Instructions, model_client, prepare_attempt, stream_observer};
 use tools::run_tool_group;
