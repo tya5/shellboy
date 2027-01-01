@@ -922,14 +922,16 @@ Example: `{"status":"text","cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,
 | Field | Meaning |
 |---|---|
 | `status` | `text` when text is new and no change is; `changed` when both are. `baseline` and `resync_required` return all retained text |
-| `attempt_id` | The model attempt writing. A retry is a new attempt: discard what you showed |
+| `attempt_id` | The model attempt writing. A new one starts a new preview; it does not prove that the earlier text was lost |
+| `reply_id` | The node ID the reply has once it is saved; also in `attempt_ends` |
 | `gap` | `true`: text after your position was lost. Discard what you showed; what follows is only the retained tail |
 | `deltas[].offset` | Unicode scalar values (not bytes, not UTF-16 units) already streamed by this attempt, reasoning and refusal text included. Not a position in saved output |
 | `deltas[].reasoning` | `true` for model reasoning text |
 
 Start with a baseline (`--text` without `--change-cursor`): it returns the text already retained, so you join an answer under way.
-A Thread you were showing that is missing from `live_text` holds no text because its attempt ended. Discard the preview
-and read saved facts. While 16 attempts hold text, further attempts show no text; one enters later with `gap:true` when
+A Thread you were showing that is missing from `live_text` holds no text because its attempt ended. `attempt_ends`
+says how: on `adopted`, keep the preview until you have read the saved reply; on `not_adopted`, discard it.
+While 16 attempts hold text, further attempts show no text; one enters later with `gap:true` when
 room frees up. A looping client can get `Local IPC work capacity is busy` at once when all
 [wait permits](../design/protocol.md#ipc-admission) are in use.
 That is routine and nothing was applied: keep the preview and poll again with the same cursor. Each

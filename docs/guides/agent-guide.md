@@ -273,7 +273,8 @@ not apply to launch Docs sources. Use persisted layers or Docs registrations
 for declarations that should survive owner restarts.
 
 
-Use global layers for guidance shared across Threads. On upgrade an owner
+Use global layers for guidance shared across Threads. A layer of one Thread
+applies to that Thread only; its children, forks included, do not get it. On upgrade an owner
 copies eligible `extra_instructions` paths and `[[docs.sources]]` registrations
 from `config.toml`. Check `config get` or owner-wide `status` for the two move
 notices; only `moved_remove_from_config` confirms that the corresponding old
@@ -322,7 +323,9 @@ unanswered, the duty becomes `awaiting_own_ask` instead of being reminded or
 ignored; `reply.blocking_message_id` names that question. Its answer, or its
 cancelled or ignored outcome, wakes this Thread and the duty is owed again. The
 Run that appends the answer or outcome owns the duty; merely offering the
-input does not make a Run responsible for it.
+input does not make a Run responsible for it. A question that stands only in your
+own text does not count: if the Run ends without a reply, the duty becomes
+`ignored` after one reminder. To ask the person, use `message ask --to human`.
 
 If the target is unavailable, check `error.details.pending_duty_ids` for up to
 16 duties this Thread owes, not questions it sent. A missing ID prefix can
@@ -434,11 +437,16 @@ shellboy history read --node REPLY_NODE_ID --limit-bytes 65536
 
 Acceptance opens one reply duty. Check `delivery_status` on the same message for
 delivery and inspect its assigned `run_id` or `turn_id`, when present, for execution.
+If the answer of `message ask` already says `held`, for example because that Thread is in
+`recovery_wait`, the request is saved but not delivered: follow its `hint`.
 Check `reply.state` and use `reply.node_id` for the answer body. A closed duty
 without a reply is not an answer. Do not substitute a child's final Turn text. A reply closes one duty; use
 a separate ask for the next assignment. Use ordinary `message send` for progress.
 There are no automatic lifecycle notices for the recipient's Turn or Run; an unanswered applied duty
-can get a Run-end reminder. The recipient Thread's Run is independent: your Run ending neither
+can get a Run-end reminder. You are told when the duty closes without a reply: `run stop` on the Run
+that holds it and `message cancel` on your request each bring you a `reply_outcome` (`ignored`, `cancelled`).
+A cancel does not stop the recipient: a command it already runs goes on to its end.
+The recipient Thread's Run is independent: your Run ending neither
 waits for nor stops it. See [Delegation](delegation.md).
 
 ## How replies are displayed
@@ -1682,6 +1690,8 @@ not exactly 17.
 
 To find Threads waiting on a named recipient across the owner, pass the name to `--awaiting`. For the default recipient, use `shellboy thread list --awaiting human --limit 50` and continue with `--cursor NEXT_CURSOR`. Each item reports `awaiting_named_count` and `awaiting_named_count_exact`: counts through 16 are exact; count 17 with exact=false means 17 or more. Legacy pending receipts are retained and counted with a 17-row bound. `awaiting_named_oldest_at` is the minimum saved question time only when the count is exact; it is absent for 17-or-more. This is a paged read over pending replies for the selected name only; Thread-to-Thread reply duties are excluded. The `awaiting` filter is exclusive with query, tag, cwd, and state filters; archived mode remains available.
 
+To find a Thread by name, use `shellboy thread list --query TEXT`. TEXT must appear as one unbroken piece of the title, working directory or Thread ID (case is ignored); words that stand apart there do not match. It does not read conversations; `history search` does.
+
 To find or group Threads, use tags rather than parents. `shellboy thread tag --thread ID --add "customer A" --add "bug hunt"` labels a Thread (many tags per Thread, at most 64; up to 200 IDs per call; `--remove` takes a label off), `shellboy thread list --tag "customer A" --tag "bug hunt"` lists only the Threads that carry every given tag (AND; tag order does not matter), `shellboy thread list --cwd /path` lists the Threads of one working directory (the saved path after lexical cleanup; a parent directory does not match), `shellboy thread cwds` lists the working directories in use (archived Threads count), and `shellboy thread tags` lists the tag names in use. Tags are free text (trimmed, one line, 128 characters), case sensitive, not inherited by `thread create`, `fork` or `rewind`, and they change no history, search, usage or list order. Use the same spelling every time (look at `thread tags` before inventing a new name). `thread get` and `thread list` show each Thread's `tags`. To archive everything with a tag, list with `--tag`, then pass the IDs to `thread archive`. For updated-order lists, including search and tag filters, follow `next_cursor` with unchanged filters even if a page is empty; a request examines at most 200 candidate Threads plus one lookahead. `excerpt_complete: false` means the latest 32 selected history nodes had no excerpt; older history may contain prose.
 
 `parent_thread_id` is conversation hierarchy: delegation and reports, `--include-children` usage, `thread delete --descendants` and branch families. Do not use it only to file Threads; label them with tags instead. `shellboy thread set --thread ID --parent-thread PARENT_ID` moves a Thread with its subtree and `--parent-thread ''` detaches it; it changes no setting and no running work (only shells have an owning Run; Threads and Runs are independent, so the move changes no Run and stopping a parent's Run never stops a child's). Consequences to weigh before moving a Thread: it leaves its old parent's tree, a child's report to `parent_thread_id` then goes to the new parent, and `--include-children` usage and `thread delete --descendants` follow the new tree. A move that would make a Thread its own ancestor is refused.
@@ -2062,7 +2072,8 @@ reason to automatically compact unfinished work.
 With the current protocol, `events wait --text` reports a live attempt's
 `input_through_node_id` (the last selected input node, or `null` for no input)
 and cursor-ordered `attempt_ends`. Only a matching `not_adopted` proves that
-attempt was not saved. Keep adopted previews until saved history arrives;
+attempt was not saved; a new `attempt_id` alone does not. Keep adopted previews
+until saved history arrives: `reply_id` is the node ID of the saved reply;
 a resync is not evidence of discard. Order live previews by the saved input
 boundary, not by when the preview or a sent message arrived.
 

@@ -326,11 +326,12 @@ Client rule, complete:
    reasoning) text.
 2. `baseline` or `resync_required`: discard every preview, then apply the reply. These replies carry
    everything retained, so a client arriving mid-attempt starts from the retained tail.
-3. For each `live_text` entry: if `attempt_id` differs from the preview's or `gap` is true, discard
-   the preview first. Append `deltas`. A `gap` means text was lost: show the tail as incomplete or
-   hide it until saved output exists.
+3. For each `live_text` entry: a different `attempt_id` starts a new preview (rule 4 settles the
+   earlier one); if `gap` is true, discard the preview first. Append `deltas`. A `gap`
+   means text was lost: show the tail as incomplete or hide it until saved output exists.
 4. A Thread with a preview and no entry in a reply: no text is held for it, because the attempt ended.
-   Discard the preview and read saved facts; a `changes` hint follows the commit of any ended attempt. Text not yet read when an attempt ends is lost, by design.
+   `attempt_ends` settles it: keep an `adopted` preview until the saved reply (`reply_id`) is read, discard a
+   `not_adopted` one. Read saved facts; a `changes` hint follows the commit of any ended attempt. Text not yet read when an attempt ends is lost, by design.
 5. A Thread added to the filter later: take a new baseline, as with changes.
 6. Start with a baseline that asks for text. A cursor from a plain poll returns only text after that position, with no
    `gap`, so an attempt already under way would seem to begin at a later offset.
