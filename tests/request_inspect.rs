@@ -383,6 +383,34 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
     assert!(old["items"][0]["sha256"].is_null());
     assert_eq!(old["compare"]["common_prefix_items"], 0);
 
+    // An unresolved model reference suppresses the wire body while the
+    // model connection is still selected.
+    {
+        let mut loaded = shellboy::config::LoadedConfig {
+            config: loaded.config.clone(),
+            config_path: loaded.config_path.clone(),
+            data_dir: loaded.data_dir.clone(),
+        };
+        loaded
+            .config
+            .connections
+            .get_mut("fixture")
+            .unwrap()
+            .extra_body_env
+            .insert(
+                "provider_context".into(),
+                shellboy::config::EnvReference {
+                    env: "SB_TEST_554_UNRESOLVED".into(),
+                },
+            );
+        let projected = inspect(&loaded, &options(&thread, None, None, true)).unwrap();
+        assert_eq!(projected["connection"], "fixture");
+        assert_eq!(projected["form"], "canonical");
+        assert!(projected["total"].is_null());
+        assert!(projected.get("body").is_none());
+        assert!(!projected["unknown"].as_array().unwrap().is_empty());
+    }
+
     // Switching the Thread does not rewrite the earlier model attempt.
     request(
         &control,
@@ -404,28 +432,8 @@ async fn rebuilt_attempts_match_sent_bytes_and_consecutive_requests_share_the_co
     let saved_options = options(&thread, Some(&attempts[1]), None, true);
     assert_eq!(inspect(&loaded, &saved_options).unwrap(), reconstructed);
 
-    // Offline inspection must not treat an effective reference as part of a
-    // fully known wire body, even when the rest of the next request is known.
-    let mut loaded = loaded;
-    loaded
-        .config
-        .connections
-        .get_mut("fixture")
-        .unwrap()
-        .extra_body_env
-        .insert(
-            "provider_context".into(),
-            shellboy::config::EnvReference {
-                env: "SB_TEST_554_UNRESOLVED".into(),
-            },
-        );
-    let projected = inspect(&loaded, &options(&thread, None, None, true)).unwrap();
-    assert_eq!(projected["form"], "canonical");
-    assert!(projected["total"].is_null());
-    assert!(projected.get("body").is_none());
-    assert!(!projected["unknown"].as_array().unwrap().is_empty());
-
     // Reusing the saved connection name for an agent cannot reconstruct the old model wire body.
+    let mut loaded = loaded;
     let agent = loaded.config.connections["agent_fixture"].clone();
     loaded.config.connections.insert("fixture".into(), agent);
     assert_eq!(
