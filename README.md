@@ -8,7 +8,7 @@ Shellboy runs commands for you from a terminal conversation. Try asking, "Run th
 
 - Ask it to run a failing test, edit the code and run the test again. Open the command to see what it did.
 - An agent already running in another terminal can use the `shellboy` CLI to ask a particular conversation a question and fetch its reply. [External agents](docs/guides/external-agent.md)
-- Shellboy is [MIT-licensed](LICENSE). Connect a supported model API or a compatible local server. API usage may cost money. [Connections](#connect)
+- Shellboy is [MIT-licensed](LICENSE). Connect a supported model API or a compatible local server. API usage may cost money. [Connections](#3-connect-a-model)
 - To use an installed agent such as Claude Code or Codex, configure a compatible handler. [Agent connections](docs/guides/user-guide.md#use-an-external-agent-connection)
 
 > **Safety:** Commands run with Core's account permissions, without a sandbox or a prompt before each command. For a first test, use a restricted account, container or VM. [Safety model](docs/guides/user-guide.md#safety-model)
@@ -17,7 +17,9 @@ Shellboy runs commands for you from a terminal conversation. Try asking, "Run th
 
 ## Quick start
 
-**1. Install.** To read the script or check the archive yourself first, use [Download](#download).
+### 1. Install
+
+To read the script or check the archive yourself first, use [Download](#download).
 
 macOS (Apple Silicon) or Linux (x64, glibc):
 
@@ -33,7 +35,9 @@ irm https://github.com/tya5/shellboy/releases/latest/download/install.ps1 | iex
 
 If the install directory is missing from PATH, add it as the installer shows before continuing.
 
-**2. Look around without a model (optional).** If you already have a configuration file, skip this step, because Shellboy would use its connection. Otherwise this opens Shellboy with a separate data folder. It says that no connection is configured, and nothing goes to a model. Press F1 for help and type `/quit` to leave.
+### 2. Look around without a model (optional)
+
+If you already have a configuration file, skip this step, because Shellboy would use its connection. Otherwise this opens Shellboy with a separate data folder. It says that no connection is configured, and nothing goes to a model. Press F1 for help and type `/quit` to leave.
 
 ```sh
 shellboy --data-dir "$HOME/shellboy-look"
@@ -45,9 +49,9 @@ Core keeps running after `/quit`. Stop this one with:
 shellboy shutdown --data-dir "$HOME/shellboy-look"
 ```
 
-<a name="connect"></a>
+### 3. Connect a model
 
-**3. Connect a model.** Run `shellboy config init` and open the `config_path` it prints. The file has a block for OpenAI, Anthropic, OpenRouter, Ollama, LM Studio and an installed agent, all commented out. Uncomment one block and fill in your model ID. OpenAI, for example:
+Run `shellboy config init` and open the `config_path` it prints. The file has a block for OpenAI, Anthropic, OpenRouter, Ollama, LM Studio and an installed agent, all commented out. Uncomment one block and fill in your model ID. OpenAI, for example:
 
 ```toml
 default_connection = "openai"
@@ -76,7 +80,9 @@ $env:OPENAI_API_KEY = 'YOUR_KEY'
 
 Then run `shellboy config check`. It reads the model catalog and sends no conversation. A pass does not prove that the model can answer or use tools. It also tells you if Core is already running on the same data directory. If so, [stop it](docs/guides/user-guide.md#stop-core-and-confirm-it-exited) so that the next start reads the new settings and key.
 
-**4. Send a first request.** The working folder does not limit what commands can reach: they can read other files your account can read, including credentials, and use the network. "Do not change files" is a request to the model, not a lock. Use a restricted account or a disposable VM with no unrelated secrets.
+### 4. Send a first request
+
+The working folder does not limit what commands can reach: they can read other files your account can read, including credentials, and use the network. "Do not change files" is a request to the model, not a lock. Use a restricted account or a disposable VM with no unrelated secrets.
 
 In a folder whose README you are happy to share with that provider, run `shellboy`. Type "Summarize this folder's README in three bullets. Do not change files." and press Enter. This sends a model request and may incur charges.
 
