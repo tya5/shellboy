@@ -6069,6 +6069,13 @@ mod tests {
             assert!(content[2].1.contains("working on finish C again"));
             let thread = &turns["finish C"].2;
             assert_eq!(saved_session(&owner, thread, "fixture").await, (Some("finish C again".into()), vec![json!(["fresh","no_saved"]), json!(["handoff","no_saved"])]));
+            let named = invoke(Command::HistoryWindow(crate::protocol::HistoryWindowArgs {
+                thread_id: thread.clone(), ordinal: None, before: 199, after: 0, node_id: None, expect_node_id: None,
+                excerpt_chars: 32, items: true, include_placement: false, include_observation: false,
+                observe_node_ids: vec![], outstanding_operation_ids: vec![], terminal_reply_id: None,
+            })).await;
+            assert_eq!(named["items"].as_array().unwrap().iter().filter(|row| row.pointer("/provenance/notification/kind") == Some(&json!("agent_session_started_fresh")))
+                .map(|row| (row["provenance"]["notification"]["start"].as_str().unwrap(), &row["items"])).collect::<Vec<_>>(), [("fresh", &json!([])), ("handoff", &json!([]))], "{named}");
             invoke(Command::ThreadSet(Box::new(crate::protocol::ThreadSetArgs {
                 thread_id: Some(thread.clone()), agent_session_reset: true, ..Default::default()
             }))).await;

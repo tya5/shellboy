@@ -1,6 +1,6 @@
 //! Selected-path list filters, cursor binding and row projection.
 use super::*;
-use crate::protocol::HistoryListValidation;
+use crate::protocol::{HistoryListValidation, NotificationDescriptor};
 use sha2::{Digest, Sha256};
 
 pub fn list_nodes(
@@ -322,12 +322,22 @@ pub(super) fn history_snippet_with_items(
         None
     };
     let executions_truncated = !links.exact || links.count > links.rows.len() as u64;
+    let provenance = super::relations::projected_provenance(connection, &node_id, Some(thread_id))?;
+    // This record has no text, so nothing of it is unavailable once it is named.
+    let item_projection = item_projection.map(|mut projection| {
+        if let (Some(items), Some(NotificationDescriptor::AgentSessionStartedFresh { .. })) =
+            (&mut projection.items, &provenance.notification)
+        {
+            items.clear();
+        }
+        projection
+    });
     Ok(HistorySnippet {
         cwd,
         item_projection,
         spill_tools,
         payload_chars,
-        provenance: super::relations::projected_provenance(connection, &node_id, Some(thread_id))?,
+        provenance,
         context: crate::context::for_node(connection, &node_id)?,
         selection: HistorySelection {
             thread_id: thread_id.into(),

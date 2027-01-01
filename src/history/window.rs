@@ -661,4 +661,69 @@ mod items_source_guard_tests {
     }
 
     const ITEM_TEXT_BYTES_FOR_TEST: usize = 96;
+
+    /// #823: each row is (payload, creating Turn, import origin) -> the descriptor's wire form.
+    #[test]
+    fn a_saved_session_start_is_named_by_its_descriptor_and_nothing_else_is() {
+        const SAVED: &str =
+            r#"{"kind":"agent_session_started_fresh","start":"fresh","cause":"no_saved"}"#;
+        let window_of = |payload: &str, turn: Option<&str>, import: Option<&str>| {
+            let db = fixture("before".into());
+            db.execute_batch("INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
+            db.execute("UPDATE node SET kind='event',payload_json=?1,payload_bytes=octet_length(?1),turn_id=?2,import_origin_json=?3 WHERE id='n'", rusqlite::params![payload, turn, import]).unwrap();
+            window(&db, &args(true)).unwrap().items.remove(0)
+        };
+        for (payload, wire) in [
+            (
+                SAVED,
+                json!({"kind":"agent_session_started_fresh","start":"fresh"}),
+            ),
+            (
+                r#"{"kind":"agent_session_started_fresh","start":"handoff","cause":"not_found"}"#,
+                json!({"kind":"agent_session_started_fresh","start":"handoff"}),
+            ),
+            (
+                r#"{"kind":"agent_session_started_fresh"}"#,
+                json!({"kind":"agent_session_started_fresh"}),
+            ),
+        ] {
+            let row = window_of(payload, Some("u"), None);
+            assert_eq!(
+                serde_json::to_value(row.provenance.notification).unwrap(),
+                wire
+            );
+            assert_eq!(row.item_projection.unwrap().items, Some(Vec::new()));
+        }
+        for (payload, turn, import) in [
+            (
+                r#"{"kind":"agent_session_started_fresh","start":"resumed","cause":"no_saved"}"#,
+                Some("u"),
+                None,
+            ),
+            (
+                r#"{"kind":"agent_session_started_fresh","start":"fresh","cause":"future"}"#,
+                Some("u"),
+                None,
+            ),
+            (
+                r#"{"kind":"agent_session_started_fresh","start":"fresh","session":"private"}"#,
+                Some("u"),
+                None,
+            ),
+            (r#"{"kind":"recovery_resumed"}"#, Some("u"), None),
+            (SAVED, None, None),
+            (SAVED, Some("u"), Some("[]")),
+        ] {
+            let row = window_of(payload, turn, import);
+            assert_eq!(row.provenance.notification, None, "{payload}");
+            assert_eq!(
+                row.item_projection.unwrap().items.unwrap(),
+                [unavailable_node_item(
+                    "n",
+                    crate::protocol::HistoryItemUnavailableReason::Legacy
+                )],
+                "{payload}"
+            );
+        }
+    }
 }

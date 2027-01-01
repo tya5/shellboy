@@ -27,6 +27,19 @@ pub enum NotificationDescriptor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i32>,
     },
+    /// `start` is absent when the saved record does not say which start it was.
+    AgentSessionStartedFresh {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<NotificationSessionStart>,
+    },
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationSessionStart {
+    /// The first agent session of the Thread.
+    Fresh,
+    /// A new session that does not hold what the agent knew before.
+    Handoff,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

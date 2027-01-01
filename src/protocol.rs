@@ -4,7 +4,8 @@ pub use shellboy_protocol::layer::{
     LayerArgs, LayerListArgs, LayerReadArgs, LayerReadCursor, LayerReadResult, LayerResult,
 };
 pub use shellboy_protocol::notification::{
-    InstructionObservation, NotificationDescriptor, NotificationSetting, NotificationTerminal,
+    InstructionObservation, NotificationDescriptor, NotificationSessionStart, NotificationSetting,
+    NotificationTerminal,
 };
 pub use shellboy_protocol::outputs_reply::{ArtifactSummary, ArtifactVersion, AttachmentDetails};
 use shellboy_protocol::wire_defaults::is_false;
