@@ -11710,6 +11710,44 @@
             "state"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`start` is absent when the saved record does not say which start it was.",
+          "properties": {
+            "kind": {
+              "const": "agent_session_started_fresh",
+              "type": "string"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/NotificationSessionStart"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "NotificationSessionStart": {
+      "oneOf": [
+        {
+          "const": "fresh",
+          "description": "The first agent session of the Thread.",
+          "type": "string"
+        },
+        {
+          "const": "handoff",
+          "description": "A new session that does not hold what the agent knew before.",
+          "type": "string"
         }
       ]
     },

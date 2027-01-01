@@ -184,6 +184,13 @@ not change after Retry, answer, cancellation, or deletion of the asked Thread.
 Read the Thread or request for current state. Earlier notices without a saved
 descriptor remain unnamed; clients do not parse the model notice text.
 
+The same field is `{"kind":"agent_session_started_fresh","start":"fresh|handoff"}`
+for the record of a new external agent session, including records saved before the
+descriptor existed (`start` is absent where it was not saved). Such a row has an
+empty `items` list because the record has no text, unlike the other named
+notifications, which carry the model's notice as one `text` item. A client that
+does not know the kind skips the row; its ordinal stays in the page.
+
 
 `HistoryRelationsArgs` はnode_id、必須relation（previous/next/sources/replacements）、limit既定50・最大200、任意cursor。`Page<RelationItem>` の各要素はnode_id/provenanceと、置換関係に限るreplacement_id/source_revision/source_hashを持つ。previous/nextは会話辺、sourcesはcompleted置換出力→出典、replacementsは出典→completed置換出力である。relation item直下のsource_revision/hashは置換記録時の出典witness、provenance.source_revisionは返却nodeの現在版であり区別する。cursorは対象node・relation・revisionとwatermarkに束縛し、追加関係を途中pageへ混入させない。履歴変更・無制限の祖先/子孫探索は含めない。採用経路は既存history.listで取得する。
 

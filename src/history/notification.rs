@@ -1,4 +1,5 @@
-//! Bounded projection of a History notification through its canonical event link.
+//! Bounded projection of a History notification: through its canonical event link, or for the
+//! agent session start from the node's own closed payload (notification-producer-predicates.md).
 use crate::protocol::{
     MAX_NOTIFICATION_SNAPSHOT_BYTES, MAX_OPAQUE_TOKEN_BYTES, MAX_TURN_STARTED_SNAPSHOT_BYTES,
     NotificationDescriptor,
@@ -27,7 +28,39 @@ pub(super) fn descriptor(
             |r| r.get(0),
         )
         .optional()?;
-    Ok(raw.flatten().as_deref().and_then(decode))
+    if let Some(raw) = raw {
+        return Ok(raw.as_deref().and_then(decode));
+    }
+    let own: Option<String> = db
+        .query_row(
+            "SELECT payload_json FROM node
+         WHERE id=?1 AND kind='event' AND turn_id IS NOT NULL AND notification_event_id IS NULL
+           AND import_origin_json IS NULL AND payload_json IS NOT NULL
+           AND payload_bytes BETWEEN 1 AND ?2",
+            rusqlite::params![node, MAX_NOTIFICATION_SNAPSHOT_BYTES as i64],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(own.as_deref().and_then(decode_session_start))
+}
+
+/// The one kind whose payload is itself the closed fact. The saved `cause` must be a known one
+/// but is not published.
+fn decode_session_start(raw: &str) -> Option<NotificationDescriptor> {
+    let mut value = crate::unique_json::parse(raw.as_bytes()).ok()?;
+    let fields = value.as_object_mut()?;
+    if fields.get("kind")?.as_str()? != "agent_session_started_fresh" {
+        return None;
+    }
+    if let Some(cause) = fields.remove("cause")
+        && !matches!(
+            cause.as_str()?,
+            "not_found" | "identity_changed" | "no_saved"
+        )
+    {
+        return None;
+    }
+    admit(value)
 }
 
 pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
@@ -35,12 +68,20 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
         return None;
     }
     let value = crate::unique_json::parse(raw.as_bytes()).ok()?;
-    let fields = value.as_object()?;
-    let kind = fields.get("kind")?.as_str()?;
-    let projected_turn_start = kind == "turn_started" && fields.contains_key("input_operation_id");
-    if raw.len() > MAX_NOTIFICATION_SNAPSHOT_BYTES && !projected_turn_start {
+    if raw.len() > MAX_NOTIFICATION_SNAPSHOT_BYTES && !projected_turn_start(value.as_object()?) {
         return None;
     }
+    admit(value)
+}
+
+fn projected_turn_start(fields: &serde_json::Map<String, Value>) -> bool {
+    fields.get("kind").and_then(Value::as_str) == Some("turn_started")
+        && fields.contains_key("input_operation_id")
+}
+
+fn admit(value: Value) -> Option<NotificationDescriptor> {
+    let fields = value.as_object()?;
+    let kind = fields.get("kind")?.as_str()?;
     let allowed: &[&str] = match kind {
         "turn_started" => &["kind", "input_operation_id"],
         "recovery_resumed" => &["kind"],
@@ -48,6 +89,7 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
         "instructions_observed" => &["kind", "observation"],
         "thread_settings_changed" => &["kind", "changed_fields", "agent_background_ended"],
         "shell_ended" => &["kind", "execution_id", "state", "exit_code"],
+        "agent_session_started_fresh" => &["kind", "start"],
         _ => return None,
     };
     if fields.keys().any(|key| !allowed.contains(&key.as_str()))
@@ -56,7 +98,7 @@ pub(crate) fn decode(raw: &str) -> Option<NotificationDescriptor> {
         return None;
     }
     match kind {
-        "turn_started" if projected_turn_start => {
+        "turn_started" if projected_turn_start(fields) => {
             let id = fields.get("input_operation_id")?.as_str()?;
             if id.is_empty() || id.len() > MAX_OPAQUE_TOKEN_BYTES {
                 return None;
@@ -235,7 +277,7 @@ mod tests {
     #[test]
     fn historical_snapshot_survives_delivery_absence_and_rejects_foreign_creator() {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE node(id TEXT,kind TEXT,turn_id TEXT,notification_event_id TEXT); CREATE TABLE turn(id TEXT,thread_id TEXT); CREATE TABLE event(id TEXT,target_thread_id TEXT,semantic_json TEXT,kind TEXT); INSERT INTO turn VALUES('t','creator'); INSERT INTO event VALUES('e','creator','{\"kind\":\"turn_started\"}','context_changed'); INSERT INTO node VALUES('n','event','t','e');").unwrap();
+        db.execute_batch("CREATE TABLE node(id TEXT,kind TEXT,turn_id TEXT,notification_event_id TEXT,payload_json TEXT,payload_bytes INTEGER,import_origin_json TEXT); CREATE TABLE turn(id TEXT,thread_id TEXT); CREATE TABLE event(id TEXT,target_thread_id TEXT,semantic_json TEXT,kind TEXT); INSERT INTO turn VALUES('t','creator'); INSERT INTO event VALUES('e','creator','{\"kind\":\"turn_started\"}','context_changed'); INSERT INTO node(id,kind,turn_id,notification_event_id) VALUES('n','event','t','e');").unwrap();
         assert!(descriptor(&db, "n").unwrap().is_some());
         db.execute("UPDATE turn SET thread_id='foreign'", [])
             .unwrap();

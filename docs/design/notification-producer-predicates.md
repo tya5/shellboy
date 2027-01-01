@@ -130,3 +130,22 @@ all duplicate object keys recursively and validates closed semantic constraints
 before constructing ValidatedNotification. Only that wrapper may yield a typed
 history attachment. Do not replace this validation with from_value on arbitrary
 saved JSON. The private wrapper currently has no public history caller.
+
+## Second Admission Source: The Node's Own Payload (#823)
+
+One kind is admitted without an event row: `agent_session_started_fresh`. Its
+History node's payload is itself the closed fact (`kind`, `start`, `cause`),
+written by Core in `append_agent_session`. It holds no model text and is not
+private event JSON being repaired, so reading it is not payload-derived repair.
+That rule stays for every other kind. A further kind that wants this source needs
+its own row here and its own reason.
+
+| Variant | Writer and saved facts | Admission on read |
+| --- | --- | --- |
+| agent_session_started_fresh | driver/adoption.rs `append_agent_session` appends the node with the session binding in one transaction | Node kind `event`, a creating Turn, no notification link, not imported, and a payload the strict decoder accepts |
+
+The decoder takes one shape with optional `start` and `cause`: v0.26 to v0.28
+saved only `kind`. Unknown values, other fields, nulls and duplicate keys are
+refused, and the row stays `unavailable`. `start` is published; `cause` is not,
+because no client shows it. An admitted row has an empty item list in
+`history.window`. There is no event row, migration or rewrite of saved records.
