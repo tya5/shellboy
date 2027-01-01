@@ -33,7 +33,7 @@ irm https://github.com/tya5/shellboy/releases/latest/download/install.ps1 | iex
 
 If the install directory is missing from PATH, add it as the installer shows before continuing.
 
-**2. Look around without a model (optional).** This opens Shellboy with a separate, empty data folder. It says that no connection is configured, and nothing goes to a model. Press F1 for help and type `/quit` to leave.
+**2. Look around without a model (optional).** If you already have a configuration file, skip this step, because Shellboy would use its connection. Otherwise this opens Shellboy with a separate data folder. It says that no connection is configured, and nothing goes to a model. Press F1 for help and type `/quit` to leave.
 
 ```sh
 shellboy --data-dir "$HOME/shellboy-look"
@@ -80,7 +80,7 @@ Then run `shellboy config check`. It reads the model catalog and sends no conver
 
 In a folder whose README you are happy to share with that provider, run `shellboy`. Type "Summarize this folder's README in three bullets. Do not change files." and press Enter. This sends a model request and may incur charges.
 
-We checked these model connections against a test server, not the real services.
+We ran `shellboy config check` with each model block against a test server, not the real services. That reads the model list and sends no conversation.
 
 An installed agent such as Claude Code or Codex needs a compatible handler; put its command in the `agent` block. New agent conversations don't use `default_model`. `shellboy config check` checks only the form of an agent's settings. To see whether the handler answers, start Core and run `shellboy connection test --connection agent`. [Set up an agent connection](docs/guides/user-guide.md#use-an-external-agent-connection)
 
