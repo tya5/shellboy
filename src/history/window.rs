@@ -335,17 +335,25 @@ fn window_projected(
         let mut body: Option<serde_json::Value> = None;
         let mut payload_chars = None;
         let legacy_admission = is_legacy_admission_node(&row.node_id, &row.kind);
-        // Its descriptor is the whole record: it has no text, so no text budget applies to it.
+        // Its descriptor is the whole record: there is no text to admit, only an excerpt if asked.
         let textless = matches!(
             provenance.notification,
             Some(crate::protocol::NotificationDescriptor::AgentSessionStartedFresh { .. })
         );
-        let item_projection = if legacy_admission {
+        if textless
+            && args.excerpt_chars > 0
+            && let Some((payload, chars)) =
+                load_admitted_payload(snapshot, &row.node_id, row.payload_bytes)?
+        {
+            body = Some(payload);
+            payload_chars = Some(chars);
+        }
+        let item_projection = if legacy_admission || textless {
             shellboy_protocol::history_reply::HistoryNodeItems {
                 items: Some(Vec::new()),
                 items_unavailable_reason: None,
             }
-        } else if response_budget_exhausted && !textless {
+        } else if response_budget_exhausted {
             response_budget_projection()
         } else if row.deleted_reason.is_some() {
             unavailable_projection(&row.node_id, Unavailable::Pruned)
@@ -381,11 +389,7 @@ fn window_projected(
                 continue;
             };
             payload_chars = Some(chars);
-            let projected = if textless {
-                Vec::new()
-            } else {
-                items::project(&row.node_id, &row.kind, &payload, &links.rows)
-            };
+            let projected = items::project(&row.node_id, &row.kind, &payload, &links.rows);
             let projection_bytes = items::projection_bytes(&projected);
             if response_projection_bytes.saturating_add(projection_bytes)
                 > items::RESPONSE_TEXT_BYTES
@@ -686,7 +690,13 @@ mod items_source_guard_tests {
             let db = fixture("before".into());
             db.execute_batch("INSERT INTO run(id,thread_id,state,created_at) VALUES('r','t','completed','now'); INSERT INTO turn(id,thread_id,run_id,state,created_at) VALUES('u','t','r','completed','now');").unwrap();
             db.execute("UPDATE node SET kind='event',payload_json=?1,payload_bytes=octet_length(?1),turn_id=?2,import_origin_json=?3 WHERE id='n'", rusqlite::params![payload, turn, import]).unwrap();
-            window(&db, &args(true)).unwrap().items.remove(0)
+            let plain = window(&db, &args(false)).unwrap().items.remove(0);
+            let row = window(&db, &args(true)).unwrap().items.remove(0);
+            assert_eq!(
+                (&row.excerpt, row.excerpt_omitted, row.payload_chars),
+                (&plain.excerpt, false, plain.payload_chars)
+            );
+            row
         };
         for (payload, wire) in [
             (
