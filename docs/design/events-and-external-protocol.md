@@ -322,15 +322,17 @@ dropped. Text can still split a grapheme cluster between deltas; a client concat
 
 Client rule, complete:
 
-1. Keep one preview per reply, keyed by Thread, attempt ID and `reply_id`: the concatenated non-reasoning
-   (and if shown, reasoning) text. One attempt can write several replies, each with its own `reply_id`.
+1. Keep one preview per reply, keyed by Thread, attempt ID and `reply_id` when present: the concatenated
+   non-reasoning (and if shown, reasoning) text. One attempt can write several replies, each with its own `reply_id`.
 2. `baseline` or `resync_required`: discard every preview, then apply the reply. These replies carry
    everything retained, so a client arriving mid-attempt starts from the retained tail.
 3. For each `live_text` entry: a new key starts a new preview; if `gap` is true, discard that preview first.
    Append `deltas`. A `gap` means text was lost: show the tail as incomplete or hide it until saved output exists.
-4. What became of a reply comes only from `attempt_ends`, matched by the same key, never from its absence
-   in `live_text`. Keep an `adopted` preview until the saved reply (`reply_id`) is read; discard a
-   `not_adopted` one. After `adopted` the attempt can go on with another reply. Read saved facts; a `changes` hint follows the commit of any ended attempt. Text not yet read when an attempt ends is lost, by design.
+4. In a wait reply, only a matching `attempt_ends` entry (same key) says what became of a reply; its
+   absence from `live_text` says nothing. Keep an `adopted` preview until the saved reply (`reply_id`) is
+   read; discard a `not_adopted` one. After `adopted` the attempt can go on with another reply. An end
+   missed before a resync can still be read from History: `history.window` with `terminal_reply_id`, see
+   [Owner-assigned conversation rows](protocol.md#owner-assigned-conversation-rows-622).
 5. A Thread added to the filter later: take a new baseline, as with changes.
 6. Start with a baseline that asks for text. A cursor from a plain poll returns only text after that position, with no
    `gap`, so an attempt already under way would seem to begin at a later offset.

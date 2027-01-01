@@ -2072,9 +2072,10 @@ reason to automatically compact unfinished work.
 With the current protocol, `events wait --text` reports a live attempt's
 `input_through_node_id` (the last selected input node, or `null` for no input)
 and cursor-ordered `attempt_ends`. Each end settles one reply, not
-the whole attempt: match it by Thread, `attempt_id` and `reply_id`, the node ID
-reserved for that reply. Only a matching `not_adopted` proves that the reply was
-not saved. Keep adopted previews until saved history arrives;
+the whole attempt: match it by Thread, `attempt_id` and, when present,
+`reply_id`, the node ID reserved for that reply (see the
+[client rule](../design/events-and-external-protocol.md#25-live-model-text-on-eventswait-e3-plan-a)).
+In these replies, only a matching `not_adopted` proves that the reply was not saved. Keep adopted previews until saved history arrives;
 a resync is not evidence of discard. Order live previews by the saved input
 boundary, not by when the preview or a sent message arrived.
 
