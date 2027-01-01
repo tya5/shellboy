@@ -922,15 +922,15 @@ Example: `{"status":"text","cursor":"eyJ2IjoxLC4uLn0","changes":[],"more":false,
 | Field | Meaning |
 |---|---|
 | `status` | `text` when text is new and no change is; `changed` when both are. `baseline` and `resync_required` return all retained text |
-| `attempt_id` | The model attempt writing. A new one starts a new preview |
-| `reply_id` | The node ID reserved for the reply; the node exists only once the attempt is `adopted`. Also in `attempt_ends` |
+| `attempt_id` | The model attempt writing. One attempt can write several replies |
+| `reply_id` | The node ID reserved for the reply being written; the node exists only once that reply is `adopted`. A new one starts a new preview. Also in `attempt_ends` |
 | `gap` | `true`: text after your position was lost. Discard what you showed; what follows is only the retained tail |
 | `deltas[].offset` | Unicode scalar values (not bytes, not UTF-16 units) already streamed by this attempt, reasoning and refusal text included. Not a position in saved output |
 | `deltas[].reasoning` | `true` for model reasoning text |
 
 Start with a baseline (`--text` without `--change-cursor`): it returns the text already retained, so you join an answer under way.
-The end of an attempt comes only from `attempt_ends`, matched by Thread and `attempt_id`, never from `live_text`: on
-`adopted`, keep the preview until you have read the saved reply; on `not_adopted`, discard it.
+What became of a reply comes only from `attempt_ends`, matched by Thread, `attempt_id` and `reply_id`, never from its
+absence in `live_text`: on `adopted`, keep the preview until you have read the saved reply; on `not_adopted`, discard it.
 While 16 attempts hold text, further attempts show no text; one enters later with `gap:true` when
 room frees up. A looping client can get `Local IPC work capacity is busy` at once when all
 [wait permits](../design/protocol.md#ipc-admission) are in use.

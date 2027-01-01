@@ -1521,7 +1521,7 @@ Absent unless asked. `status` gains `text`, returned when text is new and no cha
 `resync_required` carry everything retained. `offset` counts Unicode scalar values already streamed by
 that attempt, including reasoning and refusal in the model stream; `live_text` omits reasoning deltas. The offset
 restarts with each attempt, and a retry has a new `attempt_id`. `gap:true` means text after the caller's position was lost. A Thread missing from
-`live_text` holds no text: its attempt ended, or 16 others hold text and it enters later with `gap:true`. Start with a baseline.
+`live_text` holds no text, which does not tell whether its reply was saved; while 16 others hold text it enters later with `gap:true`. Start with a baseline.
 A looping client can get "work capacity is busy" at once when all [wait permits](#ipc-admission) are in use; nothing was applied, so poll again with the same cursor. The text is never saved, not a position in saved output and not part of any
 receipt; retained text is limited to 64 KiB per attempt, counting 40 bytes per delta, and 16 attempts, and all of it
 fits one frame. Those limits are not a memory bound; the measured heap is in the validation record. Client rule
