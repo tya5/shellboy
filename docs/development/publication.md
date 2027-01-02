@@ -1,5 +1,7 @@
 # 公開用リポジトリの構成
 
+Core [v0.35.0](https://github.com/tya5/shellboy/releases/tag/v0.35.0) was published on 2027-01-02 UTC from tag commit `4ffb6766`; see the [release notes](../release-v0.35.0.md) and the [publication record](status.md#core-v0350-publication-825).
+
 Core [v0.34.0](https://github.com/tya5/shellboy/releases/tag/v0.34.0) was published on 2026-12-31 UTC from tag commit `b375cd88`; see the [release notes](../release-v0.34.0.md) and the [publication record](status.md#core-v0340-publication-817).
 
 Core [v0.14.0](https://github.com/tya5/shellboy/releases/tag/v0.14.0) was published on 2026-11-23 from tag commit `b644b3c`; see the [release notes](release-v0.14.0-draft.md).
