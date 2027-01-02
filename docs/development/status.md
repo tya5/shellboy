@@ -1,5 +1,11 @@
 # Development status
 
+## Core v0.35.0 publication (#825)
+
+Core v0.35.0 was published on 2027-01-02 UTC at tag `4ffb6766`. See the [release Issue](https://github.com/tya5/shellboy/issues/825). No installed Core on a real data directory was checked.
+
+- **Published:** [v0.35.0](https://github.com/tya5/shellboy/releases/tag/v0.35.0) tags `4ffb676683fc61cc932625e81540fcfbc8810419`, whose [source CI run 53266194849](https://github.com/tya5/shellboy/actions/runs/53266194849) passed. [Release run 53280100588](https://github.com/tya5/shellboy/actions/runs/53280100588) published the candidate of run `53271084127`. The six public files are byte-equal to the candidate; the SHA-256 of `SHA256SUMS` is `f9bdd1babfe2c3fa15b9d48c2445924764325f04ea023c38938c4947629683eb`, and that of the macOS arm64 executable is `839cc966b42d6195eef777049df9476fc8c7c418e0535d57a73fddc875bab4dc`. [Installers against the public release](https://github.com/tya5/shellboy/actions/runs/53280199714) passed on Ubuntu, macOS, Windows PowerShell and `pwsh`. Before publication, the synthetic macOS arm64 upgrade from v0.34.0 to the candidate passed (schema 108 before and after). Not tested: Threads on an external agent connection across the upgrade, a real provider or real data, and the upgrade on Linux and Windows.
+
 ## Core v0.34.0 publication (#817)
 
 Core v0.34.0 was published on 2026-12-31 UTC at tag `b375cd88`. See the [release Issue](https://github.com/tya5/shellboy/issues/817). No installed Core on a real data directory was checked.
