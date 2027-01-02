@@ -940,7 +940,7 @@ attempt keeps at most 64 KiB of text; text unread when an attempt ends is gone. 
 
 ### Calls external agents run now: `--calls` (#820)
 
-A call of an external agent is not in History while it runs. `--calls` shows it from the moment Shellboy accepts the call
+A call of an external agent is not in History while it runs. Since v0.35.0, `--calls` shows it from the moment Shellboy accepts the call
 until it accepts the result, or until the attempt ends. `open_calls` has one entry per Thread,
 `{thread_id, attempt_id, calls, omitted}`, and each call is `{id, name, display, received_at}`. `display`
 holds the call's `description` and `argument_excerpt`, as in saved history, and is absent when its arguments have
